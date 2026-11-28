@@ -1,0 +1,25 @@
+# --- OS / editor ---
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# --- Upstream repos cloned next to the app (see README "构建") ---
+/zectrix-local-push-sdk/
+/zectrix-agent-pet-ref/
+
+# --- Frontend ---
+zectrix-note4-companion/node_modules/
+zectrix-note4-companion/dist/
+
+# --- Rust / Tauri build output ---
+zectrix-note4-companion/src-tauri/target/
+zectrix-note4-companion/src-tauri/gen/
+
+# --- Release artifacts ---
+*.dmg
+*.app/
+
+# --- Logs / temp ---
+*.log
+*.tmp

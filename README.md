@@ -25,6 +25,19 @@
 
 ## 墨水屏版式与开箱贺卡
 
+共 14 套版式，每套都覆盖 总览 / 任务记录 / 额度详情 三页，以及 运行中 / 等你确认 / 已完成 / 异常 / 待机 / 多 Agent 并行 和 0–3 家额度的全部组合。
+
+| 系列 | 版式 | 设计语言 |
+| --- | --- | --- |
+| **时装屋**（默认） | MAISON · NOIR · COVER · STUDIO | 欧洲奢侈品与科技品牌海报：宽字距大写字标、Didone 巨型数字、黑色大片、杂志刊头、超细无衬线数字 |
+| 文艺 | 展签 · 数据山水 · 诗页 · 月令 | 美术馆展签、生成式水墨、按二十四节气轮换的古诗、带「宜 / 忌」的日历 |
+| 设计 | 极客调音台 · 像素点阵 · 晨报头版 | 调音台推子、1-bit 像素、报纸头版 |
+| 经典 | 瑞士极简杂志 · 博朗工业仪表 · 和风纸墨治愈 | 初版卡片式布局 |
+
+开箱贺卡共 12 款：MAISON 香氛卡、NOIR 黑卡、个展请柬、心意登机牌、火漆封缄、星夜晚安、瑞士大字海报、缎带礼盒、竖排信笺，以及 3 款初版样式。
+
+版式渲染只用 16 级灰阶与 ≥1px 的线条；Didone 数字在 52px 以下自动换用小字号光学尺寸，保证细笔画在墨水屏抖色后不丢失。
+
 所有版式和贺卡的离线渲染图都在 [`preview_gallery/`](preview_gallery/) 里：`theme_*` 是版式，`gift_*` 是贺卡。
 
 ## 目录结构
@@ -44,7 +57,7 @@ ai_display/
 │           ├── codex_watcher.rs  # Codex 会话自动跟随
 │           ├── events_server.rs  # 本地 Hook HTTP 服务
 │           ├── renderer.rs       # 渲染入口 + 经典版式
-│           ├── renderer/         # 新版式（artsy / themes）、贺卡（gifts）、排版工具（kit）
+│           ├── renderer/         # 版式（maison / artsy / themes）、贺卡（gifts）、排版工具（kit）
 │           └── bin/preview_gen.rs# 离线导出所有版式 / 贺卡预览图
 ├── preview_gallery/              # 预览图
 ├── GIFT_UNBOXING_GUIDE.md        # 送给朋友的「3 步上手」卡片文案
@@ -72,7 +85,7 @@ npm run tauri dev
 # 4. 测试
 (cd src-tauri && cargo test)
 
-# 5. 打包 .app + .dmg
+# 5. 打包 .app + .dmg（产物在 src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/）
 bash scripts/build_dmg.sh
 ```
 
@@ -80,7 +93,7 @@ bash scripts/build_dmg.sh
 
 ```bash
 cd zectrix-note4-companion/src-tauri
-cargo run --bin preview_gen -- ../../preview_gallery
+cargo run --features preview --bin preview_gen -- ../../preview_gallery
 ```
 
 ## 送礼使用

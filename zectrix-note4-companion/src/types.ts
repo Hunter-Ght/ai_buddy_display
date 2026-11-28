@@ -1,5 +1,9 @@
 export type ConnectionMode = "active" | "passive";
 export type EInkTheme =
+  | "maison"
+  | "noir"
+  | "cover"
+  | "studio"
   | "gallery_label"
   | "ink_landscape"
   | "poetry_page"
@@ -15,6 +19,8 @@ export type PageKind = "overview" | "timeline" | "quota_detail" | "gift_card";
 export type AgentStatus = "WORKING" | "WAITING" | "DONE" | "ERROR" | "IDLE";
 export type GiftCardFrame =
   | "exhibition"
+  | "maison_card"
+  | "noir_card"
   | "minimal_stamp"
   | "botanical_ink"
   | "tech_blueprint"

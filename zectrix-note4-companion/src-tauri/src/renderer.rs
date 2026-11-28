@@ -13,6 +13,7 @@ use crate::models::{
 mod artsy;
 mod gifts;
 mod kit;
+mod maison;
 mod themes;
 
 pub const CANVAS_W: u32 = 400;
@@ -102,7 +103,11 @@ struct Palette {
 fn theme_palette(theme: EInkTheme) -> Palette {
     match theme {
         // Literary themes draw every page themselves; this palette only backs fallbacks.
-        EInkTheme::GalleryLabel
+        EInkTheme::Maison
+        | EInkTheme::Noir
+        | EInkTheme::Cover
+        | EInkTheme::Studio
+        | EInkTheme::GalleryLabel
         | EInkTheme::InkLandscape
         | EInkTheme::PoetryPage
         | EInkTheme::Almanac => Palette {
@@ -199,8 +204,8 @@ fn build_svg(ctx: &RenderContext) -> String {
             .unwrap_or_else(|| build_gift_card_svg(&ctx.gift_card));
     }
 
-    // Literary themes own every page (overview, journal, allowance).
-    if let Some(svg) = artsy::render(ctx) {
+    // Literary / luxury themes own every page (overview, journal, allowance).
+    if let Some(svg) = maison::render(ctx).or_else(|| artsy::render(ctx)) {
         return svg;
     }
 
@@ -1230,6 +1235,10 @@ fn draw_progress_bar(
             }
         }
         EInkTheme::PaperZen
+        | EInkTheme::Maison
+        | EInkTheme::Noir
+        | EInkTheme::Cover
+        | EInkTheme::Studio
         | EInkTheme::GalleryLabel
         | EInkTheme::InkLandscape
         | EInkTheme::PoetryPage
@@ -1519,6 +1528,8 @@ fn build_gift_card_svg(cfg: &GiftCardConfig) -> String {
         }
         // Newer frames are fully composed in `gifts::build`; never reached.
         GiftCardFrame::Exhibition
+        | GiftCardFrame::MaisonCard
+        | GiftCardFrame::NoirCard
         | GiftCardFrame::BoardingPass
         | GiftCardFrame::WaxSeal
         | GiftCardFrame::PosterBold

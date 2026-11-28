@@ -363,6 +363,10 @@ fn main() -> anyhow::Result<()> {
         ..done_task.clone()
     };
     for theme in [
+        EInkTheme::Maison,
+        EInkTheme::Noir,
+        EInkTheme::Cover,
+        EInkTheme::Studio,
         EInkTheme::GalleryLabel,
         EInkTheme::InkLandscape,
         EInkTheme::PoetryPage,

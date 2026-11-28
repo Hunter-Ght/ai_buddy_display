@@ -37,6 +37,30 @@ type MainTab = "guide" | "appearance" | "gift" | "help";
 
 const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[] = [
   {
+    id: "maison",
+    title: "MAISON",
+    en: "香氛海报",
+    sub: "居中的 Didone 巨型数字 · 宽字距字标",
+  },
+  {
+    id: "noir",
+    title: "NOIR",
+    en: "黑幕",
+    sub: "黑色大片 · Agent 名即品牌字标",
+  },
+  {
+    id: "cover",
+    title: "COVER",
+    en: "杂志封面",
+    sub: "时装杂志刊头 · 额度写成封面标题",
+  },
+  {
+    id: "studio",
+    title: "STUDIO",
+    en: "极简科技",
+    sub: "双色标题 · 超细巨型数字",
+  },
+  {
     id: "gallery_label",
     title: "展签",
     en: "Gallery Label",
@@ -99,6 +123,8 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
 ];
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
+  { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },
+  { id: "noir_card", title: "NOIR 黑卡", sub: "黑底大字 · 照片可做右侧大片", photo: true },
   { id: "exhibition", title: "个展请柬", sub: "「挚友 个展」· 开幕日即拆箱日", photo: true },
   { id: "boarding_pass", title: "心意登机牌", sub: "我 → 你 · 撕线票根 + 条形码", photo: true },
   { id: "wax_seal", title: "火漆封缄", sub: "信封封舌 + 署名首字火漆印", photo: false },
@@ -786,7 +812,7 @@ export default function App() {
               title="点击体验：相当于长按 NOTE4 侧边键"
             >
               <span className="key-guide-k">侧键 · 长按</span>
-              <span className="key-guide-v">切换 10 套风格</span>
+              <span className="key-guide-v">切换 14 套风格</span>
             </button>
             <button
               className="key-guide-cell"
@@ -1354,7 +1380,7 @@ export default function App() {
                     <span className="toggle-title">可选：附带一张拍立得风格照片</span>
                     <span className="toggle-sub">
                       {FRAME_OPTIONS.find((f) => f.id === giftDraft.frame)?.photo === false
-                        ? "当前款式（火漆封缄 / 竖排信笺）不显示照片，换一款即可"
+                        ? "当前款式不显示照片，换一款即可"
                         : "自动压缩并转为 16 灰阶细腻纸感渲染"}
                     </span>
                   </div>
@@ -1399,7 +1425,7 @@ export default function App() {
                   <div className="faq-item">
                     <span className="faq-q">侧边上 / 下键 · 长按</span>
                     <span className="faq-a">
-                      直接在硬件上循环切换 10 套墨水屏风格：<strong>展签</strong> → <strong>数据山水</strong> → <strong>诗页</strong> → <strong>月令</strong> → <strong>瑞士极简</strong> → <strong>博朗仪表</strong> →{" "}
+                      直接在硬件上循环切换 14 套墨水屏风格：<strong>MAISON</strong> → <strong>NOIR</strong> → <strong>COVER</strong> → <strong>STUDIO</strong> → <strong>展签</strong> → <strong>数据山水</strong> → <strong>诗页</strong> → <strong>月令</strong> → <strong>瑞士极简</strong> → <strong>博朗仪表</strong> →{" "}
                       <strong>和风纸墨</strong> → <strong>极客调音台</strong> → <strong>像素点阵</strong> →{" "}
                       <strong>晨报头版</strong>，Mac 软件端同步更新。
                     </span>

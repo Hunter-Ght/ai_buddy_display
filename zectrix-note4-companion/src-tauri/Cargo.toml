@@ -17,6 +17,11 @@ path = "src/main.rs"
 [[bin]]
 name = "preview_gen"
 path = "src/bin/preview_gen.rs"
+# Dev-only tool: keep it out of the shipped .app (Tauri bundles every built binary).
+required-features = ["preview"]
+
+[features]
+preview = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

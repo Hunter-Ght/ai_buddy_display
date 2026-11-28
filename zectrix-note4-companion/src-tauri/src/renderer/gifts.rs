@@ -23,6 +23,16 @@ pub fn build(cfg: &GiftCardConfig, now_ts: i64) -> Option<String> {
         .with_timezone(&Local);
     let svg = match cfg.frame {
         GiftCardFrame::Exhibition => exhibition(cfg, &now),
+        GiftCardFrame::MaisonCard => {
+            super::maison::gift_maison(&card_name(cfg), &cfg.message, &cfg.signature, now_ts)
+        }
+        GiftCardFrame::NoirCard => super::maison::gift_noir(
+            &card_name(cfg),
+            &cfg.message,
+            &cfg.signature,
+            photo_uri(cfg).as_deref(),
+            now_ts,
+        ),
         GiftCardFrame::BoardingPass => boarding_pass(cfg, &now),
         GiftCardFrame::WaxSeal => wax_seal(cfg, &now),
         GiftCardFrame::PosterBold => poster_bold(cfg, &now),
@@ -34,6 +44,16 @@ pub fn build(cfg: &GiftCardConfig, now_ts: i64) -> Option<String> {
         }
     };
     Some(svg)
+}
+
+/// Recipient name for name-centred cards: "致 挚友" → "挚友"; otherwise the whole title.
+fn card_name(cfg: &GiftCardConfig) -> String {
+    let t = cfg.title.trim();
+    t.strip_prefix('致')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(if t.is_empty() { "你" } else { t })
+        .to_string()
 }
 
 fn photo_uri(cfg: &GiftCardConfig) -> Option<String> {

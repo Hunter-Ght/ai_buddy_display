@@ -16,8 +16,16 @@ pub enum ConnectionMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EInkTheme {
-    /// Museum wall label: the running task is "the work", the agent its co-author.
+    /// Luxury-poster collection: centred Didone figure, tracked wordmarks.
     #[default]
+    Maison,
+    /// Black campaign block with the agent as a bold tracked wordmark.
+    Noir,
+    /// Fashion-magazine cover with Didone masthead and quota cover lines.
+    Cover,
+    /// Product-page minimalism: two-tone headline, ultra-thin giant numerals.
+    Studio,
+    /// Museum wall label: the running task is "the work", the agent its co-author.
     GalleryLabel,
     /// Generated ink-wash landscape: quota = mountain heights, boat = working, moon = done.
     InkLandscape,
@@ -37,7 +45,11 @@ pub enum EInkTheme {
 }
 
 impl EInkTheme {
-    pub const ALL: [EInkTheme; 10] = [
+    pub const ALL: [EInkTheme; 14] = [
+        EInkTheme::Maison,
+        EInkTheme::Noir,
+        EInkTheme::Cover,
+        EInkTheme::Studio,
         EInkTheme::GalleryLabel,
         EInkTheme::InkLandscape,
         EInkTheme::PoetryPage,
@@ -52,6 +64,10 @@ impl EInkTheme {
 
     pub fn label(&self) -> &'static str {
         match self {
+            EInkTheme::Maison => "MAISON 香氛海报",
+            EInkTheme::Noir => "NOIR 黑幕",
+            EInkTheme::Cover => "COVER 杂志封面",
+            EInkTheme::Studio => "STUDIO 极简科技",
             EInkTheme::GalleryLabel => "展签",
             EInkTheme::InkLandscape => "数据山水",
             EInkTheme::PoetryPage => "诗页",
@@ -68,6 +84,10 @@ impl EInkTheme {
     /// Stable snake_case key (matches serde) used by tray menu ids and thumbnails.
     pub fn key(&self) -> &'static str {
         match self {
+            EInkTheme::Maison => "maison",
+            EInkTheme::Noir => "noir",
+            EInkTheme::Cover => "cover",
+            EInkTheme::Studio => "studio",
             EInkTheme::GalleryLabel => "gallery_label",
             EInkTheme::InkLandscape => "ink_landscape",
             EInkTheme::PoetryPage => "poetry_page",
@@ -297,6 +317,10 @@ pub enum GiftCardFrame {
     /// Solo-exhibition opening invitation addressed to the recipient.
     #[default]
     Exhibition,
+    /// Perfume-box style centred card ("pour 挚友").
+    MaisonCard,
+    /// Black campaign card; photo bleeds off the right edge.
+    NoirCard,
     MinimalStamp,
     BotanicalInk,
     TechBlueprint,
@@ -315,8 +339,10 @@ pub enum GiftCardFrame {
 }
 
 impl GiftCardFrame {
-    pub const ALL: [GiftCardFrame; 10] = [
+    pub const ALL: [GiftCardFrame; 12] = [
         GiftCardFrame::Exhibition,
+        GiftCardFrame::MaisonCard,
+        GiftCardFrame::NoirCard,
         GiftCardFrame::MinimalStamp,
         GiftCardFrame::BotanicalInk,
         GiftCardFrame::TechBlueprint,
@@ -331,6 +357,8 @@ impl GiftCardFrame {
     pub fn key(&self) -> &'static str {
         match self {
             GiftCardFrame::Exhibition => "exhibition",
+            GiftCardFrame::MaisonCard => "maison_card",
+            GiftCardFrame::NoirCard => "noir_card",
             GiftCardFrame::MinimalStamp => "minimal_stamp",
             GiftCardFrame::BotanicalInk => "botanical_ink",
             GiftCardFrame::TechBlueprint => "tech_blueprint",
@@ -410,7 +438,7 @@ impl Default for Settings {
             device_ip: String::new(),
             connection_mode: ConnectionMode::Active,
             auto_connect: false,
-            theme: EInkTheme::GalleryLabel,
+            theme: EInkTheme::Maison,
             image_format: EInkImageFormat::Gray16,
             animation_enabled: true,
             poll_interval_secs: 90,

@@ -177,7 +177,7 @@ const shrinkPhoto = (file: File): Promise<string> =>
 
 const GIFT_PRESETS: { label: string; title: string; message: string; signature: string }[] = [
   {
-    label: "送挚友",
+    label: "致挚友",
     title: "致 挚友",
     message: "愿这块安静的小屏，像一面只属于你的展墙：\n挂上灵感，也替你守望每一件作品完成的时刻。",
     signature: "你的朋友",
@@ -1265,6 +1265,34 @@ export default function App() {
 
                     <div className="status-item">
                       <div className="status-meta">
+                        <span className="status-name">Cindy</span>
+                        <span className="status-reason">
+                          {hooks.cindy_installed
+                            ? "已检测到本机 Cindy（零配置只读跟随工作状态、最新消息与实时额度）"
+                            : "本机未安装，墨水屏自动隐藏"}
+                        </span>
+                      </div>
+                      <span
+                        className={`badge ${
+                          hooks.cindy_installed && snap.settings.cindy_auto_follow
+                            ? "badge-ok"
+                            : "badge-muted"
+                        }`}
+                      >
+                        {(() => {
+                          const cindyQ = snap.quotas.find((q) => q.id === "cindy");
+                          if (cindyQ?.active && cindyQ.primary) {
+                            return `实时跟随 · 剩 ${Math.round(cindyQ.primary.remaining_percent)}%`;
+                          }
+                          return hooks.cindy_installed && snap.settings.cindy_auto_follow
+                            ? "自动跟随中"
+                            : "未安装";
+                        })()}
+                      </span>
+                    </div>
+
+                    <div className="status-item">
+                      <div className="status-meta">
                         <span className="status-name">Claude Code</span>
                         <span className="status-reason">
                           {hooks.claude_installed
@@ -1390,6 +1418,21 @@ export default function App() {
                     className={`switch ${snap.settings.codex_auto_follow ? "on" : ""}`}
                     onClick={() =>
                       updateSettings({ codex_auto_follow: !snap.settings.codex_auto_follow })
+                    }
+                  />
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label">
+                    <span className="toggle-title">本机 Cindy 自动跟随（状态 + 最新消息）</span>
+                    <span className="toggle-sub">
+                      只读同步 Cindy 活跃任务状态、子任务进度与最新回复摘要到小屏
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.cindy_auto_follow ? "on" : ""}`}
+                    onClick={() =>
+                      updateSettings({ cindy_auto_follow: !snap.settings.cindy_auto_follow })
                     }
                   />
                 </div>

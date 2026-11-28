@@ -29,6 +29,7 @@ impl QuotaRegistry {
                 Box::new(AntigravityQuotaProvider {
                     gemini_home: home.join(".gemini"),
                 }),
+                Box::new(CindyQuotaProvider { home: home.clone() }),
                 Box::new(ClaudeCodeQuotaProvider {
                     claude_home: home.join(".claude"),
                     cache_path: claude_cache,
@@ -376,7 +377,7 @@ fn probe_agy_cli_usage(agy_bin: &Path, now: i64) -> Option<ProviderQuota> {
 
 /// Runs a command with stdin closed and kills it if it does not finish within `timeout`.
 /// Returns stdout only on a successful exit.
-fn run_with_timeout(cmd: &mut Command, timeout: std::time::Duration) -> Option<Vec<u8>> {
+pub(crate) fn run_with_timeout(cmd: &mut Command, timeout: std::time::Duration) -> Option<Vec<u8>> {
     use std::process::Stdio;
     let mut child = cmd
         .stdin(Stdio::null())
@@ -701,6 +702,144 @@ fn read_cached_quota_json(
     })
 }
 
+// ---------------------------------------------------------------------------
+// 4. Cindy Provider (read-only local SQLite account_usage_snapshots)
+// ---------------------------------------------------------------------------
+
+pub struct CindyQuotaProvider {
+    pub home: PathBuf,
+}
+
+impl QuotaProvider for CindyQuotaProvider {
+    fn id(&self) -> &'static str {
+        "cindy"
+    }
+
+    fn probe(&self) -> ProviderQuota {
+        let now = Utc::now().timestamp();
+        let installed = crate::cindy_watcher::is_cindy_installed(&self.home);
+        if !installed {
+            return inactive_quota("cindy", "Cindy", "CND", false, false, "未检测到 Cindy");
+        }
+
+        let Some(db_path) = crate::cindy_watcher::find_cindy_db(&self.home) else {
+            return inactive_quota(
+                "cindy",
+                "Cindy",
+                "CND",
+                true,
+                false,
+                "未找到 Cindy 本地数据库",
+            );
+        };
+
+        let sql = "SELECT agent_kind, snapshot, updated_at FROM account_usage_snapshots ORDER BY updated_at DESC LIMIT 8;";
+        let Some(rows) = crate::cindy_watcher::query_sqlite_json(&db_path, sql) else {
+            return inactive_quota(
+                "cindy",
+                "Cindy",
+                "CND",
+                true,
+                false,
+                "Cindy 额度数据暂不可读",
+            );
+        };
+
+        // Optional today's spend note from daily_spend
+        let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let spend_sql = format!(
+            "SELECT cost_amount, cost_usd, cost_currency FROM daily_spend WHERE day = '{today_str}' ORDER BY updated_at DESC LIMIT 1;"
+        );
+        let spend_note = crate::cindy_watcher::query_sqlite_json(&db_path, &spend_sql)
+            .and_then(|r| r.into_iter().next())
+            .and_then(|row| {
+                let amt = row["cost_amount"]
+                    .as_f64()
+                    .filter(|v| *v > 0.0)
+                    .or_else(|| row["cost_usd"].as_f64().filter(|v| *v > 0.0))?;
+                let cur = row["cost_currency"].as_str().unwrap_or("USD");
+                let sym = if cur == "CNY" { "¥" } else { "$" };
+                Some(format!("今日 {sym}{amt:.2}"))
+            });
+
+        for row in rows {
+            let Some(snap_str) = row["snapshot"].as_str() else {
+                continue;
+            };
+            let Ok(snap_json) = serde_json::from_str::<Value>(snap_str) else {
+                continue;
+            };
+            if let Some(mut q) = parse_cindy_usage_snapshot(&snap_json, now) {
+                if q.extra_note.is_none() {
+                    q.extra_note = spend_note;
+                }
+                return q;
+            }
+        }
+
+        inactive_quota(
+            "cindy",
+            "Cindy",
+            "CND",
+            true,
+            true,
+            "等待 Cindy 同步账号额度快照",
+        )
+    }
+}
+
+pub fn parse_cindy_usage_snapshot(v: &Value, now: i64) -> Option<ProviderQuota> {
+    let parse_win = |obj: &Value, label: &str| -> Option<QuotaWindow> {
+        let util = obj["utilization"].as_f64()? as f32;
+        let rem = (100.0 - util).clamp(0.0, 100.0);
+        let raw_reset = obj["resetsAt"].as_i64().or_else(|| obj["resets_at"].as_i64());
+        let resets_at = raw_reset.map(|ts| if ts > 10_000_000_000 { ts / 1000 } else { ts });
+        Some(QuotaWindow {
+            label: label.into(),
+            remaining_percent: rem,
+            resets_at,
+        })
+    };
+
+    let primary = parse_win(&v["fiveHour"], "5h")
+        .or_else(|| parse_win(&v["legacySnapshot"]["fiveHour"], "5h"));
+    let secondary = parse_win(&v["sevenDay"], "7d")
+        .or_else(|| parse_win(&v["legacySnapshot"]["sevenDay"], "7d"));
+
+    if primary.is_none() && secondary.is_none() {
+        return None;
+    }
+
+    let plan = v["planDisplayName"]
+        .as_str()
+        .or_else(|| v["planTier"].as_str())
+        .or_else(|| v["subscriptionType"].as_str())
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty());
+
+    let updated_raw = v["updatedAt"].as_i64().unwrap_or(now);
+    let updated_at = if updated_raw > 10_000_000_000 {
+        updated_raw / 1000
+    } else {
+        updated_raw
+    };
+
+    Some(ProviderQuota {
+        id: "cindy".into(),
+        name: "Cindy".into(),
+        short_name: "CND".into(),
+        active: true,
+        installed: true,
+        logged_in: true,
+        plan,
+        primary: normalize_window(primary.or_else(|| secondary.clone()), now),
+        secondary: normalize_window(secondary, now),
+        extra_note: None,
+        updated_at,
+        status_reason: "来自本机 Cindy 实时额度快照".into(),
+    })
+}
+
 fn inactive_quota(
     id: &str,
     name: &str,
@@ -898,5 +1037,22 @@ mod tests {
         assert_eq!(q.primary.as_ref().unwrap().remaining_rounded(), 74);
         assert_eq!(q.secondary.as_ref().unwrap().label, "Claude/GPT");
         assert_eq!(q.secondary.as_ref().unwrap().remaining_rounded(), 51);
+    }
+
+    #[test]
+    fn cindy_parses_account_usage_snapshot_accurately() {
+        let now = 1_795_888_900;
+        let payload: Value = serde_json::json!({
+            "fiveHour": { "utilization": 49, "resetsAt": 1795899000, "severity": "normal" },
+            "sevenDay": { "utilization": 32, "resetsAt": 1796040000, "severity": "normal" },
+            "planDisplayName": "Pro",
+            "updatedAt": 1795888855071i64
+        });
+        let q = parse_cindy_usage_snapshot(&payload, now).unwrap();
+        assert!(q.active);
+        assert_eq!(q.id, "cindy");
+        assert_eq!(q.plan.as_deref(), Some("PRO"));
+        assert_eq!(q.primary.as_ref().unwrap().remaining_rounded(), 51);
+        assert_eq!(q.secondary.as_ref().unwrap().remaining_rounded(), 68);
     }
 }

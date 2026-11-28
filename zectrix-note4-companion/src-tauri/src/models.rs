@@ -419,10 +419,19 @@ impl Default for GiftCardConfig {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderVisibility {
+    #[serde(default = "default_true")]
     pub codex: bool,
+    #[serde(default = "default_true")]
     pub antigravity: bool,
+    #[serde(default = "default_true")]
+    pub cindy: bool,
+    #[serde(default = "default_true")]
     pub claude_code: bool,
 }
 
@@ -431,6 +440,7 @@ impl Default for ProviderVisibility {
         Self {
             codex: true,
             antigravity: true,
+            cindy: true,
             claude_code: true,
         }
     }
@@ -530,6 +540,8 @@ pub struct Settings {
     pub dnd_end_hour: u8,
     pub launch_at_login: bool,
     pub codex_auto_follow: bool,
+    #[serde(default = "default_true")]
+    pub cindy_auto_follow: bool,
     pub provider_visibility: ProviderVisibility,
     pub onboarding_completed: bool,
     pub gift_card: GiftCardConfig,
@@ -553,6 +565,7 @@ impl Default for Settings {
             dnd_end_hour: 8,
             launch_at_login: false,
             codex_auto_follow: true,
+            cindy_auto_follow: true,
             provider_visibility: ProviderVisibility::default(),
             onboarding_completed: false,
             gift_card: GiftCardConfig::default(),
@@ -600,6 +613,7 @@ impl Settings {
         match id {
             "codex" => self.provider_visibility.codex,
             "antigravity" => self.provider_visibility.antigravity,
+            "cindy" => self.provider_visibility.cindy,
             "claude_code" => self.provider_visibility.claude_code,
             _ => true,
         }
@@ -677,6 +691,7 @@ pub struct HookStatusReport {
     pub claude_installed: bool,
     pub claude_hook_configured: bool,
     pub claude_statusline_configured: bool,
+    pub cindy_installed: bool,
     pub backup_files: HashMap<String, String>,
 }
 

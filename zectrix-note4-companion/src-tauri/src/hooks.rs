@@ -92,6 +92,7 @@ pub fn inspect_hooks(paths: &HookPaths) -> HookStatusReport {
 
     let agy_cli_path = crate::quota::find_agy_binary();
     let antigravity_cli_installed = agy_cli_path.is_some();
+    let cindy_installed = crate::cindy_watcher::is_cindy_installed(&paths.home);
 
     HookStatusReport {
         codex_installed,
@@ -103,6 +104,7 @@ pub fn inspect_hooks(paths: &HookPaths) -> HookStatusReport {
         claude_installed,
         claude_hook_configured,
         claude_statusline_configured,
+        cindy_installed,
         backup_files,
     }
 }

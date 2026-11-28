@@ -58,8 +58,8 @@
 
 | 能力 | 体验细节 |
 | :--- | :--- |
-| **🤖 多 Agent 状态实时伴随** | 本地 Hook 服务（`127.0.0.1:47890`）+ `~/.codex/sessions` 自动跟随，实时捕捉 **Codex / Antigravity / Claude Code** 的「运行中 / 等你确认 / 已完成 / 异常 / 待机」与双 Agent 并行状态，抬头一眼掌握全局。 |
-| **📊 剩余额度「自动藏拙」** | Codex 读取本地会话遥测、Claude Code 无损旁路 `statusLine`、Antigravity 内置 2 步免命令行 `agy` 引导。**未安装或未登录的平台自动隐藏**，剩余卡片自动拉伸填满；过期重置窗口自动归满。 |
+| **🤖 多 Agent 状态实时伴随** | 本地 Hook 服务（`127.0.0.1:47890`）+ 本机自动跟随，实时捕捉 **Codex / Antigravity / Cindy / Claude Code** 的「运行中 / 等你确认 / 已完成 / 异常 / 待机」、子任务进度与 **Cindy 最新消息摘要**，抬头一眼掌握全局。 |
+| **📊 剩余额度「自动藏拙」** | Codex 读取本地会话遥测、Cindy 零配置只读同步实时 OAuth 额度快照与今日花费、Claude Code 无损旁路 `statusLine`、Antigravity 内置 2 步免命令行 `agy` 引导。**未安装或未登录的平台自动隐藏**，剩余卡片自动拉伸填满；过期重置窗口自动归满。 |
 | **🖼️ 图片库 & `⌘V` 极速贴图** | 看到一张架构图、截图或喜欢的照片？直接 **`⌘V`** 贴入画廊即刻在左侧 400×300 预览并推屏；支持 **文档锐化**、**美术馆 / 拍立得装裱**、**定时轮播**，以及 **Agent 活跃自动让路**。 |
 | **🎨 14 套墨水屏审美版式** | 从时装屋海报、东方水墨山水到极客调音台与晨报头版，每套均覆盖「总览 / 任务记事 / 额度详情」全部页面与 0–3 家额度自适应布局。 |
 | **🎁 12 款开箱电子墨水贺卡** | 利用电子墨水屏**断电常显**的浪漫特性，送出前写好祝福或贴上照片推到小屏上，朋友拆箱第一眼就能看见你的心意。 |
@@ -276,12 +276,13 @@ flowchart LR
     subgraph Sources["本机 AI 信号源（零侵入）"]
         A1["Codex<br/>会话遥测 + Hooks"]
         A2["Antigravity (Gemini)<br/>agy CLI /usage + Hooks"]
-        A3["Claude Code<br/>无损 statusLine + Hooks"]
-        A4["图片库 & ⌘V 剪贴板<br/>架构图 / 照片 / 贺卡"]
+        A3["Cindy<br/>只读状态 · 额度 · 最新消息"]
+        A4["Claude Code<br/>无损 statusLine + Hooks"]
+        A5["图片库 & ⌘V 剪贴板<br/>架构图 / 照片 / 贺卡"]
     end
 
     subgraph App["NOTE4 AI 桌搭伴侣（Tauri v2 · macOS 菜单栏）"]
-        B1["本地 Hook 服务<br/>127.0.0.1:47890"]
+        B1["本地 Hook 服务 & 监听器<br/>127.0.0.1:47890"]
         B2["状态机与智能让路<br/>防抖 · 去重 · 定时轮播"]
         B3["Rust E-Ink 渲染引擎<br/>SVG + resvg + 锐化/纸感<br/>400×300 Gray16 PNG"]
         B4["16 kHz PCM 提示音合成"]
@@ -292,8 +293,8 @@ flowchart LR
         C2["物理按键回传<br/>翻页 · 换肤 · 确认切图"]
     end
 
-    A1 & A2 & A3 --> B1 --> B2
-    A4 --> B2
+    A1 & A2 & A3 & A4 --> B1 --> B2
+    A5 --> B2
     B2 --> B3 -->|"zectrix-sdk (LAN)"| C1
     B2 --> B4 -.->|"完成 / 待确认三和弦"| C1
     C2 -.->|"按键事件回调"| B2
@@ -313,8 +314,9 @@ ai_display/
 │           ├── lib.rs                # 应用状态、IPC 命令、托盘菜单、轮播与后台任务
 │           ├── device.rs             # NOTE4 连接（主动 / 被动）、推图去重与退避重连
 │           ├── hooks.rs              # Hook 一键安装 / 还原（JSON + TOML 无损合并）
-│           ├── quota.rs              # Codex / Antigravity / Claude Code 额度探测
+│           ├── quota.rs              # Codex / Antigravity / Cindy / Claude Code 额度探测
 │           ├── codex_watcher.rs      # ~/.codex/sessions 零配置自动跟随
+│           ├── cindy_watcher.rs      # Cindy 只读状态、子任务与最新消息跟随
 │           ├── events_server.rs      # 本地 Hook HTTP 服务（127.0.0.1:47890）
 │           ├── gallery.rs            # 本地图片库持久化、缩略图与轮播步进
 │           ├── sound.rs              # 16 kHz PCM 提示音与 Mac 本地 WAV 试听

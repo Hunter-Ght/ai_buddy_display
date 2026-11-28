@@ -1,3 +1,4 @@
+pub mod cindy_watcher;
 pub mod codex_watcher;
 pub mod device;
 pub mod events_server;
@@ -22,6 +23,7 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tokio::sync::{mpsc, RwLock};
 use zectrix_sdk::{Key, KeyAction};
 
+use crate::cindy_watcher::CindySessionWatcher;
 use crate::codex_watcher::CodexSessionWatcher;
 use crate::device::{spawn_device_manager, DeviceCallbackEvent, DeviceCommand, DeviceManagerHandle};
 use crate::events_server::{is_pid_alive, spawn_event_server, IncomingAgentEvent};
@@ -1594,30 +1596,39 @@ pub fn run() {
                 }
             });
 
-            // 3d. Quota polling + Built-in Codex Session Watcher + Stale Task Watchdog
+            // 3d. Quota polling + Built-in Codex & Cindy Session Watchers + Stale Task Watchdog
             let ctrl_poll = controller.clone();
             let app_poll = app_handle.clone();
             tauri::async_runtime::spawn(async move {
-                let mut watcher = CodexSessionWatcher::new(home.join(".codex"));
+                let mut codex_watcher = CodexSessionWatcher::new(home.join(".codex"));
+                let mut cindy_watcher = CindySessionWatcher::new(home.clone());
                 let mut last_quota_poll = tokio::time::Instant::now();
                 let mut tick = tokio::time::interval(Duration::from_secs(4));
 
                 loop {
                     tick.tick().await;
 
-                    // Local Codex session auto-follow
-                    let (follow_codex, poll_secs) = {
+                    // Local Codex & Cindy session auto-follow
+                    let (follow_codex, follow_cindy, poll_secs) = {
                         let core = ctrl_poll.core.read().await;
                         (
                             core.settings.codex_auto_follow,
+                            core.settings.cindy_auto_follow,
                             core.settings.poll_interval_secs.max(30),
                         )
                     };
 
                     if follow_codex {
-                        let events = watcher.scan();
+                        let events = codex_watcher.scan();
                         for ev in events {
                             ctrl_poll.ingest_agent_event(ev, "codex_session").await;
+                        }
+                    }
+
+                    if follow_cindy {
+                        let events = cindy_watcher.scan();
+                        for ev in events {
+                            ctrl_poll.ingest_agent_event(ev, "cindy_session").await;
                         }
                     }
 

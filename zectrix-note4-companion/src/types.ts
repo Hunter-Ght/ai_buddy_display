@@ -106,6 +106,7 @@ export interface GiftCardConfig {
 export interface ProviderVisibility {
   codex: boolean;
   antigravity: boolean;
+  cindy: boolean;
   claude_code: boolean;
 }
 
@@ -124,6 +125,7 @@ export interface Settings {
   dnd_end_hour: number;
   launch_at_login: boolean;
   codex_auto_follow: boolean;
+  cindy_auto_follow: boolean;
   provider_visibility: ProviderVisibility;
   onboarding_completed: boolean;
   gift_card: GiftCardConfig;
@@ -166,5 +168,6 @@ export interface HookStatusReport {
   claude_installed: boolean;
   claude_hook_configured: boolean;
   claude_statusline_configured: boolean;
+  cindy_installed: boolean;
   backup_files: Record<string, string>;
 }

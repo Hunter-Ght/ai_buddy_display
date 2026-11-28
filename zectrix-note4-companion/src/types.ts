@@ -15,7 +15,28 @@ export type EInkTheme =
   | "dot_matrix"
   | "broadsheet";
 export type EInkImageFormat = "mono" | "gray4" | "gray16";
-export type PageKind = "overview" | "timeline" | "quota_detail" | "gift_card";
+export type PageKind = "overview" | "timeline" | "quota_detail" | "gallery" | "gift_card";
+export type GalleryFit = "contain" | "cover";
+export type GalleryTone = "photo" | "document";
+export type GalleryFrame = "borderless" | "gallery_mat" | "polaroid";
+
+export interface GalleryItemView {
+  id: string;
+  title: string;
+  caption: string;
+  fit: GalleryFit;
+  tone: GalleryTone;
+  frame: GalleryFrame;
+  created_at: number;
+  thumb_base64: string;
+}
+
+export interface GallerySettings {
+  active_item_id: string | null;
+  slideshow_enabled: boolean;
+  slideshow_interval_mins: number;
+  yield_to_agent: boolean;
+}
 export type AgentStatus = "WORKING" | "WAITING" | "DONE" | "ERROR" | "IDLE";
 export type GiftCardFrame =
   | "exhibition"
@@ -106,6 +127,7 @@ export interface Settings {
   provider_visibility: ProviderVisibility;
   onboarding_completed: boolean;
   gift_card: GiftCardConfig;
+  gallery: GallerySettings;
 }
 
 export interface DeviceState {
@@ -131,6 +153,7 @@ export interface AppSnapshot {
   demo_active: boolean;
   hook_port: number;
   last_updated: number;
+  gallery_count: number;
 }
 
 export interface HookStatusReport {

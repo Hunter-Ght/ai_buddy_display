@@ -1,6 +1,7 @@
 pub mod codex_watcher;
 pub mod device;
 pub mod events_server;
+pub mod gallery;
 pub mod hooks;
 pub mod models;
 pub mod quota;
@@ -24,11 +25,13 @@ use zectrix_sdk::{Key, KeyAction};
 use crate::codex_watcher::CodexSessionWatcher;
 use crate::device::{spawn_device_manager, DeviceCallbackEvent, DeviceCommand, DeviceManagerHandle};
 use crate::events_server::{is_pid_alive, spawn_event_server, IncomingAgentEvent};
+use crate::gallery::GalleryStore;
 use crate::hooks::{inspect_hooks, install_all_hooks, uninstall_all_hooks, HookPaths};
 use crate::models::{
     AgentStatus, AgentTask, AppSnapshot, ConnectionMode, DeviceLinkStatus, DeviceState, EInkTheme,
-    GiftCardConfig, GiftCardFrame, HookStatusReport, PageKind, ProviderQuota, QuotaWindow, RenderContext,
-    Settings, DEFAULT_EVENT_PORT,
+    GalleryFit, GalleryFrame, GalleryItemView, GalleryTone, GiftCardConfig, GiftCardFrame,
+    HookStatusReport, PageKind, ProviderQuota, QuotaWindow, RenderContext, Settings,
+    DEFAULT_EVENT_PORT,
 };
 use crate::quota::{filter_active_quotas, QuotaRegistry};
 use crate::renderer::{png_to_base64, EInkRenderer};
@@ -51,6 +54,7 @@ pub struct AppController {
     pub core: RwLock<CoreState>,
     pub device: DeviceManagerHandle,
     pub renderer: Arc<EInkRenderer>,
+    pub gallery: Arc<GalleryStore>,
     pub quota_registry: Arc<QuotaRegistry>,
     pub render_trigger_tx: mpsc::UnboundedSender<bool>,
 }
@@ -85,8 +89,32 @@ impl AppController {
 
     pub async fn render_and_push(&self, force_push: bool) -> anyhow::Result<Vec<u8>> {
         let ctx = self.build_render_context().await;
+        let active_gallery_id = self.core.read().await.settings.gallery.active_item_id.clone();
         let renderer = self.renderer.clone();
-        let png = tokio::task::spawn_blocking(move || renderer.render_png(&ctx)).await??;
+        let gallery = self.gallery.clone();
+
+        let png = tokio::task::spawn_blocking(move || {
+            if ctx.page == PageKind::Gallery {
+                let target_id = active_gallery_id.or_else(|| {
+                    gallery.load_items().into_iter().next().map(|it| it.id)
+                });
+                if let Some(id) = target_id {
+                    if let Ok((item, bytes)) = gallery.load_image_bytes(&id) {
+                        return crate::renderer::gallery::render_gallery_png(
+                            &renderer,
+                            &bytes,
+                            item.fit,
+                            item.tone,
+                            item.frame,
+                            &item.caption,
+                        );
+                    }
+                }
+            }
+            renderer.render_png(&ctx)
+        })
+        .await??;
+
         let format = {
             let mut core = self.core.write().await;
             core.last_preview_png = png.clone();
@@ -123,6 +151,7 @@ impl AppController {
         } else {
             filter_active_quotas(&core.quotas, &core.settings).len()
         };
+        let gallery_count = self.gallery.load_items().len();
 
         AppSnapshot {
             settings: core.settings.clone(),
@@ -135,6 +164,7 @@ impl AppController {
             demo_active,
             hook_port: core.hook_port,
             last_updated: core.last_updated,
+            gallery_count,
         }
     }
 
@@ -219,6 +249,20 @@ impl AppController {
             // Replayed history (e.g. the Codex session watcher seeding recent sessions on
             // launch) must not trigger a burst of chimes; only ring for fresh transitions.
             let is_fresh_event = Utc::now().timestamp().saturating_sub(now) < 120;
+
+            // Smart yield: if NOTE4 is displaying the Photo/Diagram Gallery and a fresh Agent
+            // event arrives, switch to Overview so the user never misses Working/Waiting/Done!
+            if is_fresh_event
+                && core.current_page == PageKind::Gallery
+                && core.settings.gallery.yield_to_agent
+                && matches!(
+                    new_status,
+                    AgentStatus::Working | AgentStatus::Waiting | AgentStatus::Done
+                )
+            {
+                core.current_page = PageKind::Overview;
+            }
+
             let chime = if is_fresh_event
                 && core.settings.sound_enabled
                 && !is_in_dnd(&core.settings)
@@ -243,6 +287,18 @@ impl AppController {
     }
 
     pub async fn acknowledge_and_refresh(&self) {
+        let on_gallery = self.core.read().await.current_page == PageKind::Gallery;
+        if on_gallery {
+            // Confirm key on the Gallery page steps to the next saved photo/diagram!
+            let current_id = self.core.read().await.settings.gallery.active_item_id.clone();
+            if let Some(next_id) = self.gallery.step_active_id(current_id.as_deref(), 1) {
+                let mut core = self.core.write().await;
+                core.settings.gallery.active_item_id = Some(next_id);
+                let _ = core.settings.save();
+            }
+            let _ = self.render_and_push(true).await;
+            return;
+        }
         {
             let mut core = self.core.write().await;
             for task in &mut core.tasks {
@@ -437,12 +493,13 @@ async fn cycle_page(
     ctrl: State<'_, Arc<AppController>>,
     direction: i32,
 ) -> Result<AppSnapshot, String> {
+    let has_gallery = !ctrl.gallery.load_items().is_empty();
     {
         let mut core = ctrl.core.write().await;
         core.current_page = if direction >= 0 {
-            core.current_page.cycle_next()
+            core.current_page.cycle_next_with_gallery(has_gallery)
         } else {
-            core.current_page.cycle_prev()
+            core.current_page.cycle_prev_with_gallery(has_gallery)
         };
     }
     let _ = ctrl.render_and_push(true).await;
@@ -556,6 +613,214 @@ async fn launch_antigravity_login() -> Result<(), String> {
         return Err("打开 macOS 终端失败，请检查自动化权限或手动打开终端运行 agy".into());
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Photo & Diagram Gallery IPC Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn list_gallery_cmd(
+    ctrl: State<'_, Arc<AppController>>,
+) -> Result<Vec<GalleryItemView>, String> {
+    let gallery = ctrl.gallery.clone();
+    tokio::task::spawn_blocking(move || gallery.list_views())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct AddGalleryResult {
+    item: GalleryItemView,
+    items: Vec<GalleryItemView>,
+    snapshot: AppSnapshot,
+}
+
+#[tauri::command]
+async fn add_gallery_item_cmd(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    image_base64: String,
+    title: Option<String>,
+    caption: Option<String>,
+    fit: GalleryFit,
+    tone: GalleryTone,
+    frame: GalleryFrame,
+    push_now: bool,
+) -> Result<AddGalleryResult, String> {
+    let gallery = ctrl.gallery.clone();
+    let (item, items) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let item = gallery.add_from_base64(&image_base64, title, caption, fit, tone, frame)?;
+        let items = gallery.list_views();
+        Ok((item, items))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.gallery.active_item_id = Some(item.id.clone());
+        if push_now {
+            core.current_page = PageKind::Gallery;
+        }
+        let _ = core.settings.save();
+    }
+    if push_now {
+        let _ = ctrl.render_and_push(true).await;
+    }
+    let snapshot = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snapshot);
+    Ok(AddGalleryResult {
+        item,
+        items,
+        snapshot,
+    })
+}
+
+#[tauri::command]
+async fn update_gallery_item_cmd(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    id: String,
+    title: Option<String>,
+    caption: Option<String>,
+    fit: GalleryFit,
+    tone: GalleryTone,
+    frame: GalleryFrame,
+) -> Result<GalleryItemView, String> {
+    let gallery = ctrl.gallery.clone();
+    let id_for_update = id.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        gallery.update_item(&id_for_update, title, caption, fit, tone, frame)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    let is_active_on_screen = {
+        let core = ctrl.core.read().await;
+        core.current_page == PageKind::Gallery
+            && core.settings.gallery.active_item_id.as_deref() == Some(id.as_str())
+    };
+    if is_active_on_screen {
+        let _ = ctrl.render_and_push(true).await;
+        emit_state_update(&app, ctrl.inner().clone());
+    }
+    Ok(updated)
+}
+
+#[derive(serde::Serialize)]
+struct DeleteGalleryResult {
+    items: Vec<GalleryItemView>,
+    snapshot: AppSnapshot,
+}
+
+#[tauri::command]
+async fn delete_gallery_item_cmd(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    id: String,
+) -> Result<DeleteGalleryResult, String> {
+    let gallery = ctrl.gallery.clone();
+    let id_clone = id.clone();
+    let items = tokio::task::spawn_blocking(move || gallery.delete_item(&id_clone))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+
+    let mut need_rerender = false;
+    {
+        let mut core = ctrl.core.write().await;
+        if core.settings.gallery.active_item_id.as_deref() == Some(id.as_str()) {
+            core.settings.gallery.active_item_id = items.first().map(|it| it.id.clone());
+            if core.current_page == PageKind::Gallery && items.is_empty() {
+                core.current_page = PageKind::Overview;
+            }
+            let _ = core.settings.save();
+            need_rerender = true;
+        }
+    }
+    if need_rerender {
+        let _ = ctrl.render_and_push(true).await;
+    }
+    let snapshot = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snapshot);
+    Ok(DeleteGalleryResult { items, snapshot })
+}
+
+#[tauri::command]
+async fn preview_gallery_item_cmd(
+    ctrl: State<'_, Arc<AppController>>,
+    id: String,
+    fit: GalleryFit,
+    tone: GalleryTone,
+    frame: GalleryFrame,
+    caption: String,
+) -> Result<String, String> {
+    let gallery = ctrl.gallery.clone();
+    let renderer = ctrl.renderer.clone();
+    let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let (_item, bytes) = gallery.load_image_bytes(&id)?;
+        crate::renderer::gallery::render_gallery_png(&renderer, &bytes, fit, tone, frame, &caption)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(png_to_base64(&png))
+}
+
+#[tauri::command]
+async fn push_gallery_item_cmd(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    id: String,
+    title: Option<String>,
+    caption: Option<String>,
+    fit: GalleryFit,
+    tone: GalleryTone,
+    frame: GalleryFrame,
+) -> Result<AppSnapshot, String> {
+    let gallery = ctrl.gallery.clone();
+    let id_clone = id.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        gallery.update_item(&id_clone, title, caption, fit, tone, frame)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.gallery.active_item_id = Some(id);
+        core.current_page = PageKind::Gallery;
+        let _ = core.settings.save();
+    }
+    let _ = ctrl.render_and_push(true).await;
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn step_gallery_item_cmd(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    direction: i32,
+) -> Result<AppSnapshot, String> {
+    let current_id = ctrl.core.read().await.settings.gallery.active_item_id.clone();
+    if let Some(next_id) = ctrl.gallery.step_active_id(current_id.as_deref(), direction) {
+        {
+            let mut core = ctrl.core.write().await;
+            core.settings.gallery.active_item_id = Some(next_id);
+            core.current_page = PageKind::Gallery;
+            let _ = core.settings.save();
+        }
+        let _ = ctrl.render_and_push(true).await;
+    }
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -1032,6 +1297,7 @@ pub fn run() {
             let (render_tx, mut render_rx) = mpsc::unbounded_channel::<bool>();
 
             let device = spawn_device_manager(dev_ev_tx);
+            let gallery = Arc::new(GalleryStore::default_system());
 
             let controller = Arc::new(AppController {
                 core: RwLock::new(CoreState {
@@ -1048,6 +1314,7 @@ pub fn run() {
                 }),
                 device,
                 renderer,
+                gallery,
                 quota_registry,
                 render_trigger_tx: render_tx,
             });
@@ -1097,7 +1364,7 @@ pub fn run() {
             let next_page_item = MenuItem::with_id(
                 app,
                 "next_page",
-                "切换下一页 (总览 / 记录 / 额度)",
+                "切换下一页 (总览 / 记录 / 额度 / 画廊)",
                 true,
                 None::<&str>,
             )?;
@@ -1166,9 +1433,11 @@ pub fn run() {
                         "next_page" => {
                             let app_h = app.clone();
                             tauri::async_runtime::spawn(async move {
+                                let has_gallery = !ctrl.gallery.load_items().is_empty();
                                 {
                                     let mut core = ctrl.core.write().await;
-                                    core.current_page = core.current_page.cycle_next();
+                                    core.current_page =
+                                        core.current_page.cycle_next_with_gallery(has_gallery);
                                 }
                                 let _ = ctrl.render_and_push(true).await;
                                 emit_state_update(&app_h, ctrl);
@@ -1278,18 +1547,21 @@ pub fn run() {
                             emit_state_update(&app_dev, ctrl_dev.clone());
                         }
                         DeviceCallbackEvent::KeyPressed { key, action } => {
+                            let has_gallery = !ctrl_dev.gallery.load_items().is_empty();
                             match (key, action) {
                                 (Key::Up, KeyAction::Short) => {
                                     {
                                         let mut core = ctrl_dev.core.write().await;
-                                        core.current_page = core.current_page.cycle_prev();
+                                        core.current_page =
+                                            core.current_page.cycle_prev_with_gallery(has_gallery);
                                     }
                                     let _ = ctrl_dev.render_and_push(true).await;
                                 }
                                 (Key::Down, KeyAction::Short) => {
                                     {
                                         let mut core = ctrl_dev.core.write().await;
-                                        core.current_page = core.current_page.cycle_next();
+                                        core.current_page =
+                                            core.current_page.cycle_next_with_gallery(has_gallery);
                                     }
                                     let _ = ctrl_dev.render_and_push(true).await;
                                 }
@@ -1396,6 +1668,46 @@ pub fn run() {
                 }
             });
 
+            // 3f. Photo Wall Slideshow Loop (advances Gallery page on configured interval)
+            let ctrl_slide = controller.clone();
+            let app_slide = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(30));
+                let mut last_advance = tokio::time::Instant::now();
+                loop {
+                    tick.tick().await;
+                    let (on_gallery, enabled, interval_mins, current_id) = {
+                        let core = ctrl_slide.core.read().await;
+                        (
+                            core.current_page == PageKind::Gallery,
+                            core.settings.gallery.slideshow_enabled,
+                            core.settings.gallery.slideshow_interval_mins.max(1),
+                            core.settings.gallery.active_item_id.clone(),
+                        )
+                    };
+                    if !on_gallery || !enabled {
+                        last_advance = tokio::time::Instant::now();
+                        continue;
+                    }
+                    if last_advance.elapsed() >= Duration::from_secs(interval_mins * 60) {
+                        last_advance = tokio::time::Instant::now();
+                        if let Some(next_id) =
+                            ctrl_slide.gallery.step_active_id(current_id.as_deref(), 1)
+                        {
+                            if Some(next_id.as_str()) != current_id.as_deref() {
+                                {
+                                    let mut core = ctrl_slide.core.write().await;
+                                    core.settings.gallery.active_item_id = Some(next_id);
+                                    let _ = core.settings.save();
+                                }
+                                let _ = ctrl_slide.render_and_push(true).await;
+                                emit_state_update(&app_slide, ctrl_slide.clone());
+                            }
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1412,6 +1724,13 @@ pub fn run() {
             uninstall_hooks_cmd,
             install_antigravity_cli,
             launch_antigravity_login,
+            list_gallery_cmd,
+            add_gallery_item_cmd,
+            update_gallery_item_cmd,
+            delete_gallery_item_cmd,
+            preview_gallery_item_cmd,
+            push_gallery_item_cmd,
+            step_gallery_item_cmd,
             preview_gift_card,
             push_gift_card,
             get_gift_card_thumbnails,

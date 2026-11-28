@@ -11,6 +11,7 @@ use crate::models::{
 };
 
 mod artsy;
+pub mod gallery;
 mod gifts;
 mod kit;
 mod maison;
@@ -42,6 +43,12 @@ impl EInkRenderer {
                         }
                     }
                 }
+            }
+            // Stop once bundled fonts are loaded so packaged .app bundles never
+            // probe the build-time CARGO_MANIFEST_DIR (which may live inside ~/Documents
+            // and trigger a blocking macOS TCC permission prompt).
+            if loaded > 0 {
+                break;
             }
         }
         // Fallback: load system fonts only if bundled fonts weren't found
@@ -203,6 +210,9 @@ fn build_svg(ctx: &RenderContext) -> String {
         return gifts::build(&ctx.gift_card, ctx.now_ts)
             .unwrap_or_else(|| build_gift_card_svg(&ctx.gift_card));
     }
+    if ctx.page == PageKind::Gallery {
+        return gallery::render_empty_gallery_svg();
+    }
 
     // Literary / luxury themes own every page (overview, journal, allowance).
     if let Some(svg) = maison::render(ctx).or_else(|| artsy::render(ctx)) {
@@ -251,7 +261,7 @@ fn build_svg(ctx: &RenderContext) -> String {
         PageKind::Overview => draw_overview_page(&mut s, ctx, &p),
         PageKind::Timeline => draw_timeline_page(&mut s, ctx, &p),
         PageKind::QuotaDetail => draw_quota_detail_page(&mut s, ctx, &p),
-        PageKind::GiftCard => {}
+        PageKind::Gallery | PageKind::GiftCard => {}
     }
 
     s.push_str("</svg>");

@@ -144,23 +144,46 @@ pub enum PageKind {
     Overview,
     Timeline,
     QuotaDetail,
+    Gallery,
     GiftCard,
 }
 
 impl PageKind {
     pub fn cycle_next(self) -> Self {
-        match self {
-            PageKind::Overview => PageKind::Timeline,
-            PageKind::Timeline => PageKind::QuotaDetail,
-            PageKind::QuotaDetail | PageKind::GiftCard => PageKind::Overview,
-        }
+        self.cycle_next_with_gallery(false)
     }
 
     pub fn cycle_prev(self) -> Self {
+        self.cycle_prev_with_gallery(false)
+    }
+
+    pub fn cycle_next_with_gallery(self, has_gallery: bool) -> Self {
         match self {
-            PageKind::Overview => PageKind::QuotaDetail,
+            PageKind::Overview => PageKind::Timeline,
+            PageKind::Timeline => PageKind::QuotaDetail,
+            PageKind::QuotaDetail => {
+                if has_gallery {
+                    PageKind::Gallery
+                } else {
+                    PageKind::Overview
+                }
+            }
+            PageKind::Gallery | PageKind::GiftCard => PageKind::Overview,
+        }
+    }
+
+    pub fn cycle_prev_with_gallery(self, has_gallery: bool) -> Self {
+        match self {
+            PageKind::Overview => {
+                if has_gallery {
+                    PageKind::Gallery
+                } else {
+                    PageKind::QuotaDetail
+                }
+            }
             PageKind::Timeline => PageKind::Overview,
-            PageKind::QuotaDetail | PageKind::GiftCard => PageKind::Timeline,
+            PageKind::QuotaDetail => PageKind::Timeline,
+            PageKind::Gallery | PageKind::GiftCard => PageKind::QuotaDetail,
         }
     }
 
@@ -169,6 +192,7 @@ impl PageKind {
             PageKind::Overview => "总览",
             PageKind::Timeline => "任务记录",
             PageKind::QuotaDetail => "额度详情",
+            PageKind::Gallery => "图片画廊",
             PageKind::GiftCard => "开箱贺卡",
         }
     }
@@ -178,6 +202,7 @@ impl PageKind {
             PageKind::Overview => "1/3",
             PageKind::Timeline => "2/3",
             PageKind::QuotaDetail => "3/3",
+            PageKind::Gallery => "IMG",
             PageKind::GiftCard => "GIFT",
         }
     }
@@ -411,7 +436,85 @@ impl Default for ProviderVisibility {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GalleryFit {
+    /// Fit entire image inside canvas with clean white margins (ideal for diagrams & screenshots).
+    #[default]
+    Contain,
+    /// Center-crop to fill canvas edge-to-edge (ideal for photos & artwork).
+    Cover,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GalleryTone {
+    /// Fine-art 16-level grayscale photographic tone curve.
+    #[default]
+    Photo,
+    /// High-contrast paper-white lift + crisp black-line sharpening for diagrams & docs.
+    Document,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GalleryFrame {
+    #[default]
+    Borderless,
+    GalleryMat,
+    Polaroid,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub caption: String,
+    pub filename: String,
+    #[serde(default)]
+    pub fit: GalleryFit,
+    #[serde(default)]
+    pub tone: GalleryTone,
+    #[serde(default)]
+    pub frame: GalleryFrame,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GalleryItemView {
+    pub id: String,
+    pub title: String,
+    pub caption: String,
+    pub fit: GalleryFit,
+    pub tone: GalleryTone,
+    pub frame: GalleryFrame,
+    pub created_at: i64,
+    pub thumb_base64: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GallerySettings {
+    pub active_item_id: Option<String>,
+    pub slideshow_enabled: bool,
+    pub slideshow_interval_mins: u64,
+    pub yield_to_agent: bool,
+}
+
+impl Default for GallerySettings {
+    fn default() -> Self {
+        Self {
+            active_item_id: None,
+            slideshow_enabled: false,
+            slideshow_interval_mins: 15,
+            yield_to_agent: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub device_ip: String,
     pub connection_mode: ConnectionMode,
@@ -430,6 +533,7 @@ pub struct Settings {
     pub provider_visibility: ProviderVisibility,
     pub onboarding_completed: bool,
     pub gift_card: GiftCardConfig,
+    pub gallery: GallerySettings,
 }
 
 impl Default for Settings {
@@ -452,6 +556,7 @@ impl Default for Settings {
             provider_visibility: ProviderVisibility::default(),
             onboarding_completed: false,
             gift_card: GiftCardConfig::default(),
+            gallery: GallerySettings::default(),
         }
     }
 }
@@ -558,6 +663,7 @@ pub struct AppSnapshot {
     pub demo_active: bool,
     pub hook_port: u16,
     pub last_updated: i64,
+    pub gallery_count: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

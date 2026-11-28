@@ -10,12 +10,15 @@ import {
   Copy,
   Download,
   Gift,
+  ImagePlus,
+  Images,
   Palette,
   Power,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Terminal,
+  Trash2,
   Volume2,
   Wifi,
   Wrench,
@@ -26,6 +29,10 @@ import type {
   ConnectionMode,
   EInkImageFormat,
   EInkTheme,
+  GalleryFit,
+  GalleryFrame,
+  GalleryItemView,
+  GalleryTone,
   GiftCardConfig,
   GiftCardFrame,
   HookStatusReport,
@@ -34,6 +41,7 @@ import type {
 } from "./types";
 
 type MainTab = "guide" | "appearance" | "gift" | "help";
+type StudioSubTab = "gallery" | "gift";
 
 const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[] = [
   {
@@ -199,6 +207,15 @@ export default function App() {
   const [hooks, setHooks] = useState<HookStatusReport | null>(null);
   const [themeThumbs, setThemeThumbs] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<MainTab>("guide");
+  const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>("gallery");
+  const [galleryItems, setGalleryItems] = useState<GalleryItemView[]>([]);
+  const [selectedGalleryId, setSelectedGalleryId] = useState<string | null>(null);
+  const [galleryFit, setGalleryFit] = useState<GalleryFit>("contain");
+  const [galleryTone, setGalleryTone] = useState<GalleryTone>("document");
+  const [galleryFrame, setGalleryFrame] = useState<GalleryFrame>("borderless");
+  const [galleryCaption, setGalleryCaption] = useState("");
+  const [galleryPreviewB64, setGalleryPreviewB64] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [ipDraft, setIpDraft] = useState("");
   const [modeDraft, setModeDraft] = useState<ConnectionMode>("active");
   const [giftDraft, setGiftDraft] = useState<GiftCardConfig>({
@@ -225,10 +242,11 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     (async () => {
       try {
-        const [s, h, thumbs] = await Promise.all([
+        const [s, h, thumbs, gal] = await Promise.all([
           invoke<AppSnapshot>("get_snapshot"),
           invoke<HookStatusReport>("inspect_hooks_cmd"),
           invoke<Record<string, string>>("get_theme_thumbnails"),
+          invoke<GalleryItemView[]>("list_gallery_cmd"),
         ]);
         setSnap(s);
         setIpDraft(s.settings.device_ip);
@@ -236,6 +254,18 @@ export default function App() {
         setGiftDraft(s.settings.gift_card);
         setHooks(h);
         setThemeThumbs(thumbs);
+        setGalleryItems(gal);
+        const initialId = s.settings.gallery?.active_item_id ?? gal[0]?.id ?? null;
+        if (initialId) {
+          const found = gal.find((it) => it.id === initialId) ?? gal[0];
+          if (found) {
+            setSelectedGalleryId(found.id);
+            setGalleryFit(found.fit);
+            setGalleryTone(found.tone);
+            setGalleryFrame(found.frame);
+            setGalleryCaption(found.caption);
+          }
+        }
       } catch (e) {
         console.error(e);
       }
@@ -258,9 +288,9 @@ export default function App() {
     };
   }, []);
 
-  // Live 400x300 preview on the left NOTE4 bezel whenever user is editing the Gift Card tab!
+  // Live 400x300 preview on the left NOTE4 bezel whenever user is editing the Gift Card sub-tab!
   useEffect(() => {
-    if (tab !== "gift") {
+    if (tab !== "gift" || studioSubTab !== "gift") {
       setGiftPreviewB64(null);
       return;
     }
@@ -277,11 +307,59 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [tab, giftDraft]);
+  }, [tab, studioSubTab, giftDraft]);
+
+  // Live 400x300 preview for the selected Gallery photo/diagram!
+  useEffect(() => {
+    if (tab !== "gift" || studioSubTab !== "gallery" || !selectedGalleryId) {
+      setGalleryPreviewB64(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const b64 = await invoke<string>("preview_gallery_item_cmd", {
+          id: selectedGalleryId,
+          fit: galleryFit,
+          tone: galleryTone,
+          frame: galleryFrame,
+          caption: galleryCaption,
+        });
+        if (!cancelled) setGalleryPreviewB64(b64);
+      } catch (e) {
+        console.error("Gallery live preview failed:", e);
+      }
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [tab, studioSubTab, selectedGalleryId, galleryFit, galleryTone, galleryFrame, galleryCaption]);
+
+  // Global Cmd+V clipboard image paste whenever user is in Gallery sub-tab
+  useEffect(() => {
+    if (tab !== "gift" || studioSubTab !== "gallery") return;
+    const onPaste = async (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            await ingestGalleryFiles([file], true);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [tab, studioSubTab, galleryFit, galleryTone, galleryFrame]);
 
   // Real rendered thumbnails for every gift-card design, using the current wording/photo.
   useEffect(() => {
-    if (tab !== "gift") return;
+    if (tab !== "gift" || studioSubTab !== "gift") return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -297,7 +375,14 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [tab, giftDraft.title, giftDraft.message, giftDraft.signature, giftDraft.photo_base64]);
+  }, [
+    tab,
+    studioSubTab,
+    giftDraft.title,
+    giftDraft.message,
+    giftDraft.signature,
+    giftDraft.photo_base64,
+  ]);
 
   const updateSettings = async (patch: Partial<Settings>, msg?: string) => {
     if (!snap) return;
@@ -473,7 +558,133 @@ export default function App() {
   const handleConfirmKey = async () => {
     const updated = await invoke<AppSnapshot>("press_confirm");
     setSnap(updated);
-    showToast("正面确认键：已刷新额度并标记已完成为已读");
+    if (updated.current_page === "gallery") {
+      const activeId = updated.settings.gallery?.active_item_id;
+      const found = galleryItems.find((it) => it.id === activeId);
+      if (found) selectGalleryItem(found);
+      showToast("正面确认键：已切换到下一张画廊图片");
+    } else {
+      showToast("正面确认键：已刷新额度并标记已完成为已读");
+    }
+  };
+
+  const handleStepGallery = async (direction: number) => {
+    setBusy(true);
+    try {
+      const updated = await invoke<AppSnapshot>("step_gallery_item_cmd", { direction });
+      setSnap(updated);
+      const activeId = updated.settings.gallery?.active_item_id;
+      const found = galleryItems.find((it) => it.id === activeId);
+      if (found) selectGalleryItem(found);
+      showToast(direction > 0 ? "已切换并推送下一张图片" : "已切换并推送上一张图片");
+    } catch (e) {
+      showToast(`切图失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectGalleryItem = (item: GalleryItemView) => {
+    setSelectedGalleryId(item.id);
+    setGalleryFit(item.fit);
+    setGalleryTone(item.tone);
+    setGalleryFrame(item.frame);
+    setGalleryCaption(item.caption);
+  };
+
+  const ingestGalleryFiles = async (files: File[], isPaste = false) => {
+    const valid = files.filter((f) => f.type.startsWith("image/"));
+    if (valid.length === 0) {
+      showToast("请拖入或粘贴 PNG / JPG / WebP 图片");
+      return;
+    }
+    setBusy(true);
+    try {
+      let lastRes: { item: GalleryItemView; items: GalleryItemView[]; snapshot: AppSnapshot } | null =
+        null;
+      for (const file of valid) {
+        const dataUrl = await shrinkPhoto(file);
+        const cleanTitle = isPaste
+          ? "剪贴板贴图"
+          : file.name.replace(/\.[^/.]+$/, "").slice(0, 24);
+        // Pasted screenshots default to Contain + Document sharpening; uploaded photos keep current settings
+        const fitToUse: GalleryFit = isPaste ? "contain" : galleryFit;
+        const toneToUse: GalleryTone = isPaste ? "document" : galleryTone;
+        lastRes = await invoke<{
+          item: GalleryItemView;
+          items: GalleryItemView[];
+          snapshot: AppSnapshot;
+        }>("add_gallery_item_cmd", {
+          imageBase64: dataUrl,
+          title: cleanTitle || null,
+          caption: null,
+          fit: fitToUse,
+          tone: toneToUse,
+          frame: galleryFrame,
+          pushNow: false,
+        });
+      }
+      if (lastRes) {
+        setGalleryItems(lastRes.items);
+        setSnap(lastRes.snapshot);
+        selectGalleryItem(lastRes.item);
+        showToast(
+          isPaste
+            ? "已从剪贴板粘贴入库！左侧实时预览，满意可一键推上 NOTE4"
+            : `已添加 ${valid.length} 张图片到画廊`
+        );
+      }
+    } catch (e) {
+      showToast(`添加图片失败：${String(e instanceof Error ? e.message : e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePushGalleryItem = async () => {
+    if (!selectedGalleryId) return;
+    setBusy(true);
+    try {
+      const updated = await invoke<AppSnapshot>("push_gallery_item_cmd", {
+        id: selectedGalleryId,
+        title: null,
+        caption: galleryCaption,
+        fit: galleryFit,
+        tone: galleryTone,
+        frame: galleryFrame,
+      });
+      setSnap(updated);
+      const refreshed = await invoke<GalleryItemView[]>("list_gallery_cmd");
+      setGalleryItems(refreshed);
+      showToast("已将当前图片推到 NOTE4 小屏！");
+    } catch (e) {
+      showToast(`推屏失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteGalleryItem = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const res = await invoke<{ items: GalleryItemView[]; snapshot: AppSnapshot }>(
+        "delete_gallery_item_cmd",
+        { id }
+      );
+      setGalleryItems(res.items);
+      setSnap(res.snapshot);
+      if (selectedGalleryId === id) {
+        if (res.items[0]) {
+          selectGalleryItem(res.items[0]);
+        } else {
+          setSelectedGalleryId(null);
+          setGalleryPreviewB64(null);
+        }
+      }
+      showToast("已从图片库移除");
+    } catch (err) {
+      showToast(`删除失败：${String(err)}`);
+    }
   };
 
   const handlePushGiftCard = async () => {
@@ -686,8 +897,8 @@ export default function App() {
               className={`tab-btn ${tab === "gift" ? "active" : ""}`}
               onClick={() => setTab("gift")}
             >
-              <Gift size={13} />
-              开箱贺卡
+              <Images size={13} />
+              画廊与贺卡
             </button>
             <button
               className={`tab-btn ${tab === "help" ? "active" : ""}`}
@@ -716,18 +927,20 @@ export default function App() {
             <div className="note4-body">
               <div className="note4-bezel">
                 <div className="note4-screen">
-                  {(tab === "gift" && giftPreviewB64
-                    ? giftPreviewB64
-                    : snap.preview_png_base64) && (
-                    <img
-                      src={`data:image/png;base64,${
-                        tab === "gift" && giftPreviewB64
-                          ? giftPreviewB64
-                          : snap.preview_png_base64
-                      }`}
-                      alt="NOTE4 400x300 实时墨水屏预览"
-                    />
-                  )}
+                  {(() => {
+                    const activePreview =
+                      tab === "gift" && studioSubTab === "gift" && giftPreviewB64
+                        ? giftPreviewB64
+                        : tab === "gift" && studioSubTab === "gallery" && galleryPreviewB64
+                        ? galleryPreviewB64
+                        : snap.preview_png_base64;
+                    return activePreview ? (
+                      <img
+                        src={`data:image/png;base64,${activePreview}`}
+                        alt="NOTE4 400x300 实时墨水屏预览"
+                      />
+                    ) : null;
+                  })()}
                 </div>
               </div>
 
@@ -771,6 +984,7 @@ export default function App() {
                   ["overview", "总览"],
                   ["timeline", "记录"],
                   ["quota_detail", "额度"],
+                  ...(snap.gallery_count > 0 ? ([["gallery", "画廊"]] as [PageKind, string][]) : []),
                 ] as [PageKind, string][]
               ).map(([p, label]) => (
                 <button
@@ -804,7 +1018,9 @@ export default function App() {
               title="点击体验：相当于短按 NOTE4 侧边键"
             >
               <span className="key-guide-k">侧键 · 短按</span>
-              <span className="key-guide-v">切换 3 个页面</span>
+              <span className="key-guide-v">
+                {snap.gallery_count > 0 ? "切换 4 个页面" : "切换 3 个页面"}
+              </span>
             </button>
             <button
               className="key-guide-cell"
@@ -820,7 +1036,9 @@ export default function App() {
               title="点击体验：相当于短按 NOTE4 正面圆键"
             >
               <span className="key-guide-k">正面 · 圆键</span>
-              <span className="key-guide-v">刷新 / 标已读</span>
+              <span className="key-guide-v">
+                {snap.current_page === "gallery" ? "画廊下一张" : "刷新 / 标已读"}
+              </span>
             </button>
           </div>
 
@@ -1300,112 +1518,435 @@ export default function App() {
           )}
 
           {tab === "gift" && (
-            <div className="card">
-              <div className="card-header">
-                <div className="card-title">
-                  <Gift size={15} />
-                  送礼彩蛋 · 定制开箱电子墨水贺卡
-                </div>
-                <button className="btn btn-accent" onClick={handlePushGiftCard} disabled={busy}>
-                  <Sparkles size={13} />
-                  生成并推到 NOTE4
+            <>
+              <div className="subtab-bar">
+                <button
+                  className={`subtab-btn ${studioSubTab === "gallery" ? "active" : ""}`}
+                  onClick={() => setStudioSubTab("gallery")}
+                >
+                  <Images size={13} />
+                  图片库 &amp; ⌘V 极速贴图
+                  {galleryItems.length > 0 && (
+                    <span className="badge badge-muted" style={{ padding: "1px 6px", fontSize: 10 }}>
+                      {galleryItems.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  className={`subtab-btn ${studioSubTab === "gift" ? "active" : ""}`}
+                  onClick={() => setStudioSubTab("gift")}
+                >
+                  <Gift size={13} />
+                  开箱贺卡（12 款）
                 </button>
               </div>
-              <p className="card-desc">
-                利用电子墨水屏「断电依然常显」的浪漫特性：送出前写好祝福或贴一张照片推到小屏上，朋友拆箱第一眼就能看到你的心意。
-              </p>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>一键灵感文案：</span>
-                {GIFT_PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    className="chip"
-                    onClick={() =>
-                      setGiftDraft((prev) => ({
-                        ...prev,
-                        title: p.title,
-                        message: p.message,
-                        signature: p.signature,
-                      }))
-                    }
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
+              {studioSubTab === "gallery" && (
+                <>
+                  {/* Card 1: Drag & Drop + Cmd+V Instant Paste */}
+                  <div className="card">
+                    <div className="card-header">
+                      <div className="card-title">
+                        <ImagePlus size={15} />
+                        极速贴图 &amp; 照片画廊
+                      </div>
+                      <label className="btn btn-primary" style={{ cursor: "pointer" }}>
+                        <ImagePlus size={12} />
+                        批量添加图片
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/png,image/jpeg,image/webp"
+                          style={{ display: "none" }}
+                          onChange={async (e) => {
+                            const files = Array.from(e.target.files ?? []);
+                            e.target.value = "";
+                            if (files.length > 0) await ingestGalleryFiles(files, false);
+                          }}
+                        />
+                      </label>
+                    </div>
 
-              <div className="gift-frame-grid">
-                {FRAME_OPTIONS.map((f) => (
-                  <button
-                    key={f.id}
-                    className={`gift-frame-card ${giftDraft.frame === f.id ? "active" : ""}`}
-                    onClick={() => setGiftDraft((prev) => ({ ...prev, frame: f.id }))}
-                  >
-                    <div className="gift-frame-thumb">
-                      {giftThumbs[f.id] && (
-                        <img src={`data:image/png;base64,${giftThumbs[f.id]}`} alt={f.title} />
+                    <div
+                      className={`paste-dropzone ${isDraggingFile ? "dragging" : ""}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(true);
+                      }}
+                      onDragLeave={() => setIsDraggingFile(false)}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(false);
+                        const files = Array.from(e.dataTransfer.files ?? []);
+                        if (files.length > 0) await ingestGalleryFiles(files, false);
+                      }}
+                    >
+                      <span className="paste-dropzone-title">
+                        <Sparkles size={14} color="var(--accent)" />
+                        直接按 <span className="kbd">⌘V</span> 粘贴截图 / 架构图，或拖拽图片到这里
+                      </span>
+                      <span className="paste-dropzone-sub">
+                        系统截图、Mermaid 架构图、备忘清单、摄影照片皆可入库。粘贴截图自动启用「完整不裁切 + 文档锐化」，左侧即刻 400×300 墨水屏实时预览。
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Selected Image E-Ink Studio Controls */}
+                  {selectedGalleryId && (
+                    <div className="card">
+                      <div className="card-header">
+                        <div className="card-title">单图墨水屏精修与推屏</div>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          {galleryItems.length > 1 && (
+                            <>
+                              <button
+                                className="btn"
+                                onClick={() => handleStepGallery(-1)}
+                                disabled={busy}
+                                title="上一张并推屏"
+                              >
+                                上一张
+                              </button>
+                              <button
+                                className="btn"
+                                onClick={() => handleStepGallery(1)}
+                                disabled={busy}
+                                title="下一张并推屏"
+                              >
+                                下一张
+                              </button>
+                            </>
+                          )}
+                          <button
+                            className="btn btn-accent"
+                            onClick={handlePushGalleryItem}
+                            disabled={busy}
+                          >
+                            <Zap size={13} />
+                            推到 NOTE4 小屏
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="segmented">
+                        <button
+                          className={`option-tile ${galleryFit === "contain" ? "active" : ""}`}
+                          onClick={() => setGalleryFit("contain")}
+                        >
+                          <span className="option-tile-title">完整适配 · 不裁切</span>
+                          <span className="option-tile-sub">适合架构图、代码截图与白板笔记</span>
+                        </button>
+                        <button
+                          className={`option-tile ${galleryFit === "cover" ? "active" : ""}`}
+                          onClick={() => setGalleryFit("cover")}
+                        >
+                          <span className="option-tile-title">铺满画框 · 居中裁切</span>
+                          <span className="option-tile-sub">适合人像、风景与海报摄影照片</span>
+                        </button>
+                      </div>
+
+                      <div className="segmented">
+                        <button
+                          className={`option-tile ${galleryTone === "document" ? "active" : ""}`}
+                          onClick={() => setGalleryTone("document")}
+                        >
+                          <span className="option-tile-title">文档 / 架构图锐化</span>
+                          <span className="option-tile-sub">提亮纸底、加深线条与文字对比度</span>
+                        </button>
+                        <button
+                          className={`option-tile ${galleryTone === "photo" ? "active" : ""}`}
+                          onClick={() => setGalleryTone("photo")}
+                        >
+                          <span className="option-tile-title">照片 16 灰阶纸感</span>
+                          <span className="option-tile-sub">柔和胶片 S 曲线，保留细腻暗部层次</span>
+                        </button>
+                      </div>
+
+                      <div className="segmented-3">
+                        {(
+                          [
+                            ["borderless", "无边框满屏", "最大化展示面积"],
+                            ["gallery_mat", "美术馆白边", "画廊留白 + 衬线展签"],
+                            ["polaroid", "拍立得相框", "复古相纸 + 手写注脚"],
+                          ] as [GalleryFrame, string, string][]
+                        ).map(([fId, fTitle, fSub]) => (
+                          <button
+                            key={fId}
+                            className={`option-tile ${galleryFrame === fId ? "active" : ""}`}
+                            onClick={() => setGalleryFrame(fId)}
+                          >
+                            <span className="option-tile-title">{fTitle}</span>
+                            <span className="option-tile-sub">{fSub}</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {galleryFrame !== "borderless" && (
+                        <div className="field-row">
+                          <input
+                            className="input"
+                            placeholder="可选：在相框底部留一句短注脚（如「微服务拓扑 v2 · 2026」）"
+                            value={galleryCaption}
+                            onChange={(e) => setGalleryCaption(e.target.value)}
+                          />
+                        </div>
                       )}
                     </div>
-                    <span className="option-tile-title">{f.title}</span>
-                    <span className="option-tile-sub">{f.sub}</span>
-                  </button>
-                ))}
-              </div>
+                  )}
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <label style={{ fontSize: 11.5, fontWeight: 600 }}>祝福标题</label>
-                <input
-                  className="input"
-                  value={giftDraft.title}
-                  onChange={(e) => setGiftDraft((p) => ({ ...p, title: e.target.value }))}
-                />
+                  {/* Card 3: Local Photo Wall Grid */}
+                  <div className="card">
+                    <div className="card-header">
+                      <div className="card-title">
+                        我的图片库（{galleryItems.length} 张）
+                      </div>
+                      {galleryItems.length > 0 && (
+                        <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                          点选预览 · NOTE4 处于画廊页时按正面圆键切下一张
+                        </span>
+                      )}
+                    </div>
 
-                <label style={{ fontSize: 11.5, fontWeight: 600 }}>祝福正文（支持换行）</label>
-                <textarea
-                  className="textarea"
-                  value={giftDraft.message}
-                  onChange={(e) => setGiftDraft((p) => ({ ...p, message: e.target.value }))}
-                />
-
-                <label style={{ fontSize: 11.5, fontWeight: 600 }}>落款署名</label>
-                <input
-                  className="input"
-                  value={giftDraft.signature}
-                  onChange={(e) => setGiftDraft((p) => ({ ...p, signature: e.target.value }))}
-                />
-
-                <div className="toggle-row" style={{ marginTop: 4 }}>
-                  <div className="toggle-label">
-                    <span className="toggle-title">可选：附带一张拍立得风格照片</span>
-                    <span className="toggle-sub">
-                      {FRAME_OPTIONS.find((f) => f.id === giftDraft.frame)?.photo === false
-                        ? "当前款式不显示照片，换一款即可"
-                        : "自动压缩并转为 16 灰阶细腻纸感渲染"}
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <label className="btn" style={{ cursor: "pointer" }}>
-                      选择图片
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        style={{ display: "none" }}
-                        onChange={handlePhotoUpload}
-                      />
-                    </label>
-                    {giftDraft.photo_base64 && (
-                      <button
-                        className="btn btn-ghost"
-                        onClick={() => setGiftDraft((p) => ({ ...p, photo_base64: null }))}
-                      >
-                        移除照片
-                      </button>
+                    {galleryItems.length === 0 ? (
+                      <p className="card-desc">
+                        画廊还是空的——现在复制任意一张架构图或喜欢的照片，在这里按{" "}
+                        <span className="kbd">⌘V</span> 试试看！
+                      </p>
+                    ) : (
+                      <div className="gallery-grid">
+                        {galleryItems.map((item) => {
+                          const isSelected = selectedGalleryId === item.id;
+                          const isLiveOnDevice =
+                            snap.current_page === "gallery" &&
+                            snap.settings.gallery?.active_item_id === item.id;
+                          return (
+                            <div
+                              key={item.id}
+                              role="button"
+                              tabIndex={0}
+                              className={`gallery-tile ${isSelected ? "selected" : ""}`}
+                              onClick={() => selectGalleryItem(item)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  selectGalleryItem(item);
+                                }
+                              }}
+                            >
+                              {isLiveOnDevice && (
+                                <span className="gallery-live-pill">屏幕上</span>
+                              )}
+                              <div className="gallery-tile-thumb">
+                                <img
+                                  src={`data:image/jpeg;base64,${item.thumb_base64}`}
+                                  alt={item.title}
+                                />
+                              </div>
+                              <div className="gallery-tile-footer">
+                                <span className="gallery-tile-name" title={item.title}>
+                                  {item.title}
+                                </span>
+                                <button
+                                  className="gallery-tile-del"
+                                  title="从图片库移除"
+                                  onClick={(e) => handleDeleteGalleryItem(item.id, e)}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
+
+                  {/* Card 4: Slideshow & Smart Agent Yield */}
+                  <div className="card">
+                    <div className="card-header">
+                      <div className="card-title">电子相框轮播 &amp; 智能让路</div>
+                    </div>
+
+                    <div className="toggle-row">
+                      <div className="toggle-label">
+                        <span className="toggle-title">Agent 工作时自动切回状态页（智能让路）</span>
+                        <span className="toggle-sub">
+                          画廊展示期间，一旦 Codex / Antigravity / Claude 开始干活或完成任务，自动切回 AI 看板提醒你
+                        </span>
+                      </div>
+                      <button
+                        className={`switch ${snap.settings.gallery?.yield_to_agent ? "on" : ""}`}
+                        onClick={() =>
+                          updateSettings({
+                            gallery: {
+                              ...snap.settings.gallery,
+                              yield_to_agent: !snap.settings.gallery?.yield_to_agent,
+                            },
+                          })
+                        }
+                      />
+                    </div>
+
+                    <div className="toggle-row">
+                      <div className="toggle-label">
+                        <span className="toggle-title">停留在画廊页时定时自动换图</span>
+                        <span className="toggle-sub">
+                          低频静态刷新保护墨水屏与电池，把 NOTE4 变成桌边艺术相框
+                        </span>
+                      </div>
+                      <button
+                        className={`switch ${snap.settings.gallery?.slideshow_enabled ? "on" : ""}`}
+                        onClick={() =>
+                          updateSettings({
+                            gallery: {
+                              ...snap.settings.gallery,
+                              slideshow_enabled: !snap.settings.gallery?.slideshow_enabled,
+                            },
+                          })
+                        }
+                      />
+                    </div>
+
+                    {snap.settings.gallery?.slideshow_enabled && (
+                      <div className="toggle-row">
+                        <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>自动轮播间隔</span>
+                        <div className="page-pills">
+                          {[5, 15, 30, 60].map((mins) => (
+                            <button
+                              key={mins}
+                              className={`pill-btn ${
+                                snap.settings.gallery?.slideshow_interval_mins === mins
+                                  ? "active"
+                                  : ""
+                              }`}
+                              onClick={() =>
+                                updateSettings({
+                                  gallery: {
+                                    ...snap.settings.gallery,
+                                    slideshow_interval_mins: mins,
+                                  },
+                                })
+                              }
+                            >
+                              {mins} 分钟
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {studioSubTab === "gift" && (
+                <div className="card">
+                  <div className="card-header">
+                    <div className="card-title">
+                      <Gift size={15} />
+                      送礼彩蛋 · 定制开箱电子墨水贺卡
+                    </div>
+                    <button className="btn btn-accent" onClick={handlePushGiftCard} disabled={busy}>
+                      <Sparkles size={13} />
+                      生成并推到 NOTE4
+                    </button>
+                  </div>
+                  <p className="card-desc">
+                    利用电子墨水屏「断电依然常显」的浪漫特性：送出前写好祝福或贴一张照片推到小屏上，朋友拆箱第一眼就能看到你的心意。
+                  </p>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>一键灵感文案：</span>
+                    {GIFT_PRESETS.map((p) => (
+                      <button
+                        key={p.label}
+                        className="chip"
+                        onClick={() =>
+                          setGiftDraft((prev) => ({
+                            ...prev,
+                            title: p.title,
+                            message: p.message,
+                            signature: p.signature,
+                          }))
+                        }
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="gift-frame-grid">
+                    {FRAME_OPTIONS.map((f) => (
+                      <button
+                        key={f.id}
+                        className={`gift-frame-card ${giftDraft.frame === f.id ? "active" : ""}`}
+                        onClick={() => setGiftDraft((prev) => ({ ...prev, frame: f.id }))}
+                      >
+                        <div className="gift-frame-thumb">
+                          {giftThumbs[f.id] && (
+                            <img src={`data:image/png;base64,${giftThumbs[f.id]}`} alt={f.title} />
+                          )}
+                        </div>
+                        <span className="option-tile-title">{f.title}</span>
+                        <span className="option-tile-sub">{f.sub}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <label style={{ fontSize: 11.5, fontWeight: 600 }}>祝福标题</label>
+                    <input
+                      className="input"
+                      value={giftDraft.title}
+                      onChange={(e) => setGiftDraft((p) => ({ ...p, title: e.target.value }))}
+                    />
+
+                    <label style={{ fontSize: 11.5, fontWeight: 600 }}>祝福正文（支持换行）</label>
+                    <textarea
+                      className="textarea"
+                      value={giftDraft.message}
+                      onChange={(e) => setGiftDraft((p) => ({ ...p, message: e.target.value }))}
+                    />
+
+                    <label style={{ fontSize: 11.5, fontWeight: 600 }}>落款署名</label>
+                    <input
+                      className="input"
+                      value={giftDraft.signature}
+                      onChange={(e) => setGiftDraft((p) => ({ ...p, signature: e.target.value }))}
+                    />
+
+                    <div className="toggle-row" style={{ marginTop: 4 }}>
+                      <div className="toggle-label">
+                        <span className="toggle-title">可选：附带一张拍立得风格照片</span>
+                        <span className="toggle-sub">
+                          {FRAME_OPTIONS.find((f) => f.id === giftDraft.frame)?.photo === false
+                            ? "当前款式不显示照片，换一款即可"
+                            : "自动压缩并转为 16 灰阶细腻纸感渲染"}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <label className="btn" style={{ cursor: "pointer" }}>
+                          选择图片
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            style={{ display: "none" }}
+                            onChange={handlePhotoUpload}
+                          />
+                        </label>
+                        {giftDraft.photo_base64 && (
+                          <button
+                            className="btn btn-ghost"
+                            onClick={() => setGiftDraft((p) => ({ ...p, photo_base64: null }))}
+                          >
+                            移除照片
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
+              )}
+            </>
           )}
 
           {tab === "help" && (
@@ -1418,8 +1959,8 @@ export default function App() {
                   <div className="faq-item">
                     <span className="faq-q">侧边上 / 下键 · 短按</span>
                     <span className="faq-a">
-                      循环切换 3 大页面：<strong>① 综合总览</strong> → <strong>② Agent 任务时间线</strong> →{" "}
-                      <strong>③ 额度重置详情</strong>。
+                      循环切换主要页面：<strong>① 综合总览</strong> → <strong>② Agent 任务时间线</strong> →{" "}
+                      <strong>③ 额度重置详情</strong>（图片库有图时自动加入 <strong>④ 照片画廊</strong>）。
                     </span>
                   </div>
                   <div className="faq-item">
@@ -1433,7 +1974,7 @@ export default function App() {
                   <div className="faq-item">
                     <span className="faq-q">正面圆形确认键 · 短按</span>
                     <span className="faq-a">
-                      立即拉取最新额度并刷屏；如果屏幕正高亮「✓ 完成于 HH:MM」，按一下即可标记已读。
+                      在 AI 看板页立即拉取最新额度并标记「已完成」为已读；<strong>处于照片画廊页时，按一下直接切换下一张图片</strong>。
                     </span>
                   </div>
                   <div className="faq-item">
@@ -1472,6 +2013,12 @@ export default function App() {
                     <span className="faq-q">如何显示 Gemini / Antigravity 额度？</span>
                     <span className="faq-a">
                       在 <strong>「上手与连接 → STEP 2」</strong> 中，应用会自动弹出专属 2 步引导卡片：点「一键安装 agy」再点「打开登录窗口」完成 Google 授权，刷新即可同时显示 Gemini 与 Claude/GPT 组额度。
+                    </span>
+                  </div>
+                  <div className="faq-item">
+                    <span className="faq-q">如何把架构图或照片快速贴到小屏？</span>
+                    <span className="faq-a">
+                      切到顶部 <strong>「画廊与贺卡」</strong>，直接按 <code>⌘V</code> 粘贴截图或拖入照片即可入库并实时预览；支持「文档锐化」和「美术馆 / 拍立得」相框，开启「智能让路」后，Agent 一干活会自动切回提醒你。
                     </span>
                   </div>
                   <div className="faq-item">

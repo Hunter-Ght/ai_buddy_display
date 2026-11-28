@@ -2,9 +2,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use zectrix_note4_companion_lib::models::{
-    AgentStatus, AgentTask, DeviceLinkStatus, DeviceState, EInkTheme, GiftCardConfig,
-    GiftCardFrame, PageKind, ProviderQuota, QuotaWindow, RenderContext,
+    AgentStatus, AgentTask, DeviceLinkStatus, DeviceState, EInkTheme, GalleryFit, GalleryFrame,
+    GalleryTone, GiftCardConfig, GiftCardFrame, PageKind, ProviderQuota, QuotaWindow,
+    RenderContext,
 };
+use zectrix_note4_companion_lib::renderer::gallery::render_gallery_png;
 use zectrix_note4_companion_lib::renderer::EInkRenderer;
 
 fn sample_quotas(now: i64) -> Vec<ProviderQuota> {
@@ -78,20 +80,26 @@ fn sample_quotas(now: i64) -> Vec<ProviderQuota> {
     ]
 }
 
-/// Synthetic "photo" (soft sun over hills) so photo layouts can be checked offline.
-fn sample_photo_base64() -> String {
-    use base64::Engine as _;
-    let (w, h) = (240u32, 240u32);
+fn sample_photo_png_bytes() -> Vec<u8> {
+    let (w, h) = (480u32, 360u32);
     let img = image::GrayImage::from_fn(w, h, |x, y| {
         let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
-        let sun = ((fx - 0.62).powi(2) + (fy - 0.34).powi(2)).sqrt();
-        let hill = 0.68 + 0.08 * (fx * 7.0).sin();
-        let v = if fy > hill {
-            60.0 + 40.0 * fy
-        } else if sun < 0.13 {
-            250.0
+        let sun = ((fx - 0.66).powi(2) * 1.4 + (fy - 0.30).powi(2)).sqrt();
+        let far_ridge = 0.50 + 0.07 * (fx * 5.2 + 0.4).sin() + 0.03 * (fx * 13.0).cos();
+        let mid_ridge = 0.64 + 0.06 * (fx * 6.8 + 1.8).sin() + 0.025 * (fx * 17.0).sin();
+        let near_ridge = 0.78 + 0.04 * (fx * 4.5 + 3.1).cos();
+        let v = if fy > near_ridge {
+            34.0 + 36.0 * (fy - near_ridge) / 0.25
+        } else if fy > mid_ridge {
+            88.0 + 55.0 * (fy - mid_ridge) / 0.20
+        } else if fy > far_ridge {
+            155.0 + 42.0 * (fy - far_ridge) / 0.22
+        } else if sun < 0.095 {
+            252.0
         } else {
-            150.0 + 90.0 * fy - 40.0 * (1.0 - sun).max(0.0)
+            let sky = 195.0 + 46.0 * (fy / 0.55).min(1.0);
+            let glow = (1.0 - (sun / 0.35).min(1.0)).powi(2) * 32.0;
+            sky + glow
         };
         image::Luma([v.clamp(0.0, 255.0) as u8])
     });
@@ -99,21 +107,120 @@ fn sample_photo_base64() -> String {
     image::DynamicImage::ImageLuma8(img)
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .expect("encode sample photo");
+    png
+}
+
+/// Synthetic "photo" (soft sun over hills) so photo layouts can be checked offline.
+fn sample_photo_base64() -> String {
+    use base64::Engine as _;
     format!(
         "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(png)
+        base64::engine::general_purpose::STANDARD.encode(sample_photo_png_bytes())
     )
 }
 
+/// Synthetic architecture diagram PNG (like a pasted Mermaid/Excalidraw screenshot) for gallery QA.
+fn sample_diagram_png_bytes(renderer: &EInkRenderer) -> anyhow::Result<Vec<u8>> {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+      <rect x="0" y="0" width="400" height="300" fill="#F8F8F8"/>
+      <text x="200" y="34" text-anchor="middle" font-family="Noto Sans CJK SC" font-size="14" font-weight="700" fill="#222222">NOTE4 AI 伴侣 · 架构示意</text>
+      <text x="200" y="50" text-anchor="middle" font-family="JetBrains Mono" font-size="9" fill="#666666">LOCAL HOOKS → RUST E-INK PIPELINE → LAN PUSH</text>
+
+      <!-- Left column: Agents -->
+      <rect x="20" y="76" width="96" height="38" rx="6" fill="#FFFFFF" stroke="#333333" stroke-width="1.5"/>
+      <text x="68" y="99" text-anchor="middle" font-family="JetBrains Mono" font-size="11" font-weight="600" fill="#1A1A1A">Codex</text>
+
+      <rect x="20" y="132" width="96" height="38" rx="6" fill="#FFFFFF" stroke="#333333" stroke-width="1.5"/>
+      <text x="68" y="155" text-anchor="middle" font-family="JetBrains Mono" font-size="10.5" font-weight="600" fill="#1A1A1A">Antigravity</text>
+
+      <rect x="20" y="188" width="96" height="38" rx="6" fill="#FFFFFF" stroke="#333333" stroke-width="1.5"/>
+      <text x="68" y="211" text-anchor="middle" font-family="JetBrains Mono" font-size="10.5" font-weight="600" fill="#1A1A1A">Claude Code</text>
+
+      <!-- Center: Companion -->
+      <rect x="150" y="96" width="106" height="110" rx="8" fill="#1E1E1E" stroke="#111111" stroke-width="1.5"/>
+      <text x="203" y="132" text-anchor="middle" font-family="Noto Sans CJK SC" font-size="12" font-weight="700" fill="#FFFFFF">NOTE4 伴侣</text>
+      <text x="203" y="152" text-anchor="middle" font-family="JetBrains Mono" font-size="9" fill="#CCCCCC">Rust + resvg</text>
+      <text x="203" y="168" text-anchor="middle" font-family="JetBrains Mono" font-size="9" fill="#CCCCCC">400×300 Gray16</text>
+      <text x="203" y="186" text-anchor="middle" font-family="JetBrains Mono" font-size="8.5" fill="#AAAAAA">127.0.0.1:47890</text>
+
+      <!-- Right: Hardware -->
+      <rect x="290" y="106" width="90" height="90" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2"/>
+      <rect x="298" y="114" width="74" height="54" rx="3" fill="#ECECEC" stroke="#555555" stroke-width="1"/>
+      <text x="335" y="145" text-anchor="middle" font-family="JetBrains Mono" font-size="10" font-weight="700" fill="#111111">4.2" E-Ink</text>
+      <circle cx="335" cy="182" r="7" fill="none" stroke="#222222" stroke-width="1.5"/>
+
+      <!-- Arrows -->
+      <g stroke="#333333" stroke-width="1.4" fill="none">
+        <path d="M116 95 H133 V130 H148"/>
+        <path d="M116 151 H148"/>
+        <path d="M116 207 H133 V172 H148"/>
+        <path d="M256 151 H288"/>
+      </g>
+      <text x="272" y="143" text-anchor="middle" font-family="JetBrains Mono" font-size="8.5" fill="#444444">LAN</text>
+
+      <!-- Footer badge -->
+      <rect x="70" y="248" width="260" height="28" rx="14" fill="#FFFFFF" stroke="#888888" stroke-width="1" stroke-dasharray="3 2"/>
+      <text x="200" y="266" text-anchor="middle" font-family="Noto Sans CJK SC" font-size="10" fill="#333333">⌘V 截图 / 架构图自动文档锐化 · 零裁切直推小屏</text>
+    </svg>"##;
+    renderer.rasterize_svg(svg)
+}
+
+fn generate_gallery_samples(renderer: &EInkRenderer, out_dir: &std::path::Path) -> anyhow::Result<()> {
+    let diagram_png = sample_diagram_png_bytes(renderer)?;
+    let photo_png = sample_photo_png_bytes();
+
+    let gallery_cases = [
+        (
+            "gallery_01_diagram_doc.png",
+            &diagram_png[..],
+            GalleryFit::Contain,
+            GalleryTone::Document,
+            GalleryFrame::Borderless,
+            "",
+        ),
+        (
+            "gallery_02_photo_mat.png",
+            &photo_png[..],
+            GalleryFit::Cover,
+            GalleryTone::Photo,
+            GalleryFrame::GalleryMat,
+            "MORNING MIST — 2026",
+        ),
+        (
+            "gallery_03_photo_polaroid.png",
+            &photo_png[..],
+            GalleryFit::Cover,
+            GalleryTone::Photo,
+            GalleryFrame::Polaroid,
+            "写完代码，抬头看看远山",
+        ),
+    ];
+
+    for (name, bytes, fit, tone, frame, caption) in gallery_cases {
+        let png = render_gallery_png(renderer, bytes, fit, tone, frame, caption)?;
+        let path = out_dir.join(name);
+        fs::write(&path, &png)?;
+        println!("Generated {} ({} bytes)", path.display(), png.len());
+    }
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let gallery_only = args.iter().any(|a| a == "--gallery-only");
     let out_dir = PathBuf::from(
-        std::env::args()
-            .nth(1)
+        args.iter()
+            .find(|a| !a.starts_with("--"))
+            .cloned()
             .unwrap_or_else(|| "../preview_gallery".into()),
     );
     fs::create_dir_all(&out_dir)?;
 
     let renderer = EInkRenderer::default_with_bundled_fonts(None);
+    if gallery_only {
+        generate_gallery_samples(&renderer, &out_dir)?;
+        return Ok(());
+    }
     let now = chrono::Utc::now().timestamp();
     let quotas = sample_quotas(now);
     let dev = DeviceState {
@@ -452,6 +559,8 @@ fn main() -> anyhow::Result<()> {
         fs::write(&path, &png)?;
         println!("Generated {} ({} bytes)", path.display(), png.len());
     }
+
+    generate_gallery_samples(&renderer, &out_dir)?;
 
     Ok(())
 }

@@ -722,7 +722,8 @@ impl QuotaProvider for CindyQuotaProvider {
             return inactive_quota("cindy", "Cindy", "CND", false, false, "未检测到 Cindy");
         }
 
-        let Some(db_path) = crate::cindy_watcher::find_cindy_db(&self.home) else {
+        let dbs = crate::cindy_watcher::find_cindy_dbs(&self.home);
+        if dbs.is_empty() {
             return inactive_quota(
                 "cindy",
                 "Cindy",
@@ -731,49 +732,60 @@ impl QuotaProvider for CindyQuotaProvider {
                 false,
                 "未找到 Cindy 本地数据库",
             );
-        };
+        }
 
-        let sql = "SELECT agent_kind, snapshot, updated_at FROM account_usage_snapshots ORDER BY updated_at DESC LIMIT 8;";
-        let Some(rows) = crate::cindy_watcher::query_sqlite_json(&db_path, sql) else {
-            return inactive_quota(
-                "cindy",
-                "Cindy",
-                "CND",
-                true,
-                false,
-                "Cindy 额度数据暂不可读",
-            );
-        };
-
-        // Optional today's spend note from daily_spend
         let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let spend_sql = format!(
-            "SELECT cost_amount, cost_usd, cost_currency FROM daily_spend WHERE day = '{today_str}' ORDER BY updated_at DESC LIMIT 1;"
-        );
-        let spend_note = crate::cindy_watcher::query_sqlite_json(&db_path, &spend_sql)
-            .and_then(|r| r.into_iter().next())
-            .and_then(|row| {
-                let amt = row["cost_amount"]
-                    .as_f64()
-                    .filter(|v| *v > 0.0)
-                    .or_else(|| row["cost_usd"].as_f64().filter(|v| *v > 0.0))?;
-                let cur = row["cost_currency"].as_str().unwrap_or("USD");
-                let sym = if cur == "CNY" { "¥" } else { "$" };
-                Some(format!("今日 {sym}{amt:.2}"))
-            });
 
-        for row in rows {
-            let Some(snap_str) = row["snapshot"].as_str() else {
+        // Scan freshest Cindy DBs first (supports both open-source Cindy / CindyCN / CindyDev
+        // and customized CindyGlobal builds side-by-side).
+        for db_path in dbs.into_iter().take(4) {
+            let caps = crate::cindy_watcher::probe_schema_caps(&db_path);
+            if !caps.has_usage_snapshots {
+                continue;
+            }
+            let sql = "SELECT agent_kind, snapshot, updated_at FROM account_usage_snapshots ORDER BY updated_at DESC LIMIT 8;";
+            let Some(rows) = crate::cindy_watcher::query_sqlite_json(&db_path, sql) else {
                 continue;
             };
-            let Ok(snap_json) = serde_json::from_str::<Value>(snap_str) else {
-                continue;
+
+            let spend_note = if caps.has_daily_spend {
+                let spend_sql = if caps.daily_spend_has_cost_amount && caps.daily_spend_has_cost_currency {
+                    format!(
+                        "SELECT cost_amount, cost_usd, cost_currency FROM daily_spend WHERE day = '{today_str}' ORDER BY updated_at DESC LIMIT 1;"
+                    )
+                } else {
+                    format!(
+                        "SELECT cost_usd FROM daily_spend WHERE day = '{today_str}' ORDER BY updated_at DESC LIMIT 1;"
+                    )
+                };
+                crate::cindy_watcher::query_sqlite_json(&db_path, &spend_sql)
+                    .and_then(|r| r.into_iter().next())
+                    .and_then(|row| {
+                        let amt = row["cost_amount"]
+                            .as_f64()
+                            .filter(|v| *v > 0.0)
+                            .or_else(|| row["cost_usd"].as_f64().filter(|v| *v > 0.0))?;
+                        let cur = row["cost_currency"].as_str().unwrap_or("USD");
+                        let sym = if cur == "CNY" { "¥" } else { "$" };
+                        Some(format!("今日 {sym}{amt:.2}"))
+                    })
+            } else {
+                None
             };
-            if let Some(mut q) = parse_cindy_usage_snapshot(&snap_json, now) {
-                if q.extra_note.is_none() {
-                    q.extra_note = spend_note;
+
+            for row in rows {
+                let Some(snap_str) = row["snapshot"].as_str() else {
+                    continue;
+                };
+                let Ok(snap_json) = serde_json::from_str::<Value>(snap_str) else {
+                    continue;
+                };
+                if let Some(mut q) = parse_cindy_usage_snapshot(&snap_json, now) {
+                    if q.extra_note.is_none() {
+                        q.extra_note = spend_note;
+                    }
+                    return q;
                 }
-                return q;
             }
         }
 
@@ -802,8 +814,10 @@ pub fn parse_cindy_usage_snapshot(v: &Value, now: i64) -> Option<ProviderQuota> 
     };
 
     let primary = parse_win(&v["fiveHour"], "5h")
+        .or_else(|| parse_win(&v["five_hour"], "5h"))
         .or_else(|| parse_win(&v["legacySnapshot"]["fiveHour"], "5h"));
     let secondary = parse_win(&v["sevenDay"], "7d")
+        .or_else(|| parse_win(&v["seven_day"], "7d"))
         .or_else(|| parse_win(&v["legacySnapshot"]["sevenDay"], "7d"));
 
     if primary.is_none() && secondary.is_none() {

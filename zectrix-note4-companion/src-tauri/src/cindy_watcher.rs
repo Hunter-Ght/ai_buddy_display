@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,50 +10,120 @@ use crate::events_server::IncomingAgentEvent;
 use crate::models::AgentStatus;
 use crate::quota::run_with_timeout;
 
-/// Locate the active Cindy SQLite database (`~/Library/Application Support/CindyGlobal/cindy-*.db`).
-pub fn find_cindy_db(home: &Path) -> Option<PathBuf> {
-    let dirs = [
-        home.join("Library/Application Support/CindyGlobal"),
-        home.join("Library/Application Support/Cindy"),
-    ];
-    let mut best: Option<(u64, PathBuf)> = None;
-    for dir in dirs {
+/// Discover all candidate Cindy SQLite databases across BOTH standard open-source
+/// `makecindy/cindy` (`Cindy`, `CindyCN`, `CindyDev`, `cindy.db`, `cindy-local.db`)
+/// and customized/global builds (`CindyGlobal`, `cindy-<ownerId>.db`), sorted
+/// freshest-first using `max(mtime(db), mtime(db-wal))`.
+pub fn find_cindy_dbs(home: &Path) -> Vec<PathBuf> {
+    let app_support = home.join("Library/Application Support");
+    let mut dirs_to_scan = Vec::new();
+    if let Ok(entries) = fs::read_dir(&app_support) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with("cindy") || lower.contains(".cindy") {
+                dirs_to_scan.push(path);
+            }
+        }
+    }
+
+    let mut candidates: Vec<(u64, PathBuf)> = Vec::new();
+    for dir in dirs_to_scan {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if !name.starts_with("cindy-") || !name.ends_with(".db") {
-                continue;
-            }
-            if name.contains(".bak") || name.contains(".lock") {
-                continue;
-            }
             if !path.is_file() {
                 continue;
             }
-            let mtime = entry
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            if best.as_ref().is_none_or(|(b, _)| mtime > *b) {
-                best = Some((mtime, path));
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            let is_db_ext = lower.ends_with(".db") || lower.ends_with(".sqlite");
+            if !is_db_ext {
+                continue;
             }
+            // Skip backups, lock files, Chromium/Electron internal stores, and non-Cindy dbs
+            if lower.contains(".bak")
+                || lower.contains("lock")
+                || lower.contains("device-link")
+                || lower.contains("cookies")
+                || lower.contains("dips")
+                || lower.contains("sharedstorage")
+                || lower.contains("trust")
+            {
+                continue;
+            }
+            if !(lower == "cindy.db"
+                || lower == "cindy.sqlite"
+                || lower.starts_with("cindy-")
+                || lower.starts_with("cindy_")
+                || lower == "local.db")
+            {
+                continue;
+            }
+
+            let mtime = effective_sqlite_mtime(&path);
+            candidates.push((mtime, path));
         }
     }
-    best.map(|(_, p)| p)
+
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().map(|(_, p)| p).collect()
+}
+
+pub fn find_cindy_db(home: &Path) -> Option<PathBuf> {
+    find_cindy_dbs(home).into_iter().next()
+}
+
+/// In SQLite WAL mode, active writes update `<db>-wal` long before checkpointing the main `.db`.
+fn effective_sqlite_mtime(db_path: &Path) -> u64 {
+    let file_mtime = |p: &Path| -> u64 {
+        fs::metadata(p)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    };
+    let mut best = file_mtime(db_path);
+    let mut wal_os = db_path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal_path = PathBuf::from(wal_os);
+    best = best.max(file_mtime(&wal_path));
+    best
 }
 
 pub fn is_cindy_installed(home: &Path) -> bool {
-    find_cindy_db(home).is_some()
-        || Path::new("/Applications/Cindy.app").is_dir()
-        || home.join("Library/Application Support/CindyGlobal").is_dir()
+    if !find_cindy_dbs(home).is_empty() {
+        return true;
+    }
+    if Path::new("/Applications/Cindy.app").is_dir()
+        || home.join("Applications/Cindy.app").is_dir()
+    {
+        return true;
+    }
+    let app_support = home.join("Library/Application Support");
+    if let Ok(entries) = fs::read_dir(&app_support) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                let lower = name.to_ascii_lowercase();
+                if entry.path().is_dir() && (lower.starts_with("cindy") || lower.contains(".cindy"))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Execute a strictly read-only SQLite query via macOS `/usr/bin/sqlite3 -readonly -json`
@@ -75,6 +145,64 @@ pub fn query_sqlite_json(db_path: &Path, sql: &str) -> Option<Vec<Value>> {
     serde_json::from_str::<Vec<Value>>(trimmed).ok()
 }
 
+/// Schema capability flags so we cleanly support BOTH the open-source `makecindy/cindy`
+/// schema (including older or lighter builds) and customized builds with extra tables/columns.
+#[derive(Clone, Debug, Default)]
+pub struct CindySchemaCaps {
+    pub has_sessions: bool,
+    pub has_messages: bool,
+    pub has_subagent_runs: bool,
+    pub has_usage_snapshots: bool,
+    pub has_daily_spend: bool,
+    pub messages_has_rewind_at: bool,
+    pub subagent_has_deleted_at: bool,
+    pub daily_spend_has_cost_amount: bool,
+    pub daily_spend_has_cost_currency: bool,
+}
+
+pub fn probe_schema_caps(db_path: &Path) -> CindySchemaCaps {
+    let mut caps = CindySchemaCaps::default();
+    let Some(tables_rows) = query_sqlite_json(
+        db_path,
+        "SELECT name FROM sqlite_master WHERE type='table';",
+    ) else {
+        return caps;
+    };
+    let tables: HashSet<String> = tables_rows
+        .into_iter()
+        .filter_map(|r| r["name"].as_str().map(str::to_string))
+        .collect();
+
+    caps.has_sessions = tables.contains("sessions");
+    caps.has_messages = tables.contains("messages");
+    caps.has_subagent_runs = tables.contains("subagent_runs");
+    caps.has_usage_snapshots = tables.contains("account_usage_snapshots");
+    caps.has_daily_spend = tables.contains("daily_spend");
+
+    let table_cols = |tbl: &str| -> HashSet<String> {
+        query_sqlite_json(db_path, &format!("PRAGMA table_info({tbl});"))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| r["name"].as_str().map(str::to_string))
+            .collect()
+    };
+
+    if caps.has_messages {
+        let cols = table_cols("messages");
+        caps.messages_has_rewind_at = cols.contains("rewind_at");
+    }
+    if caps.has_subagent_runs {
+        let cols = table_cols("subagent_runs");
+        caps.subagent_has_deleted_at = cols.contains("deleted_at");
+    }
+    if caps.has_daily_spend {
+        let cols = table_cols("daily_spend");
+        caps.daily_spend_has_cost_amount = cols.contains("cost_amount");
+        caps.daily_spend_has_cost_currency = cols.contains("cost_currency");
+    }
+    caps
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct SeenSessionState {
     last_msg_id: String,
@@ -83,10 +211,11 @@ struct SeenSessionState {
 }
 
 /// Zero-config read-only watcher for Cindy desktop sessions, live working status,
-/// and latest assistant/user message summaries.
+/// and latest assistant/user message summaries (compatible with open-source and custom builds).
 pub struct CindySessionWatcher {
     home: PathBuf,
     seen: HashMap<String, SeenSessionState>,
+    schema_cache: HashMap<PathBuf, CindySchemaCaps>,
     seeded: bool,
 }
 
@@ -95,16 +224,54 @@ impl CindySessionWatcher {
         Self {
             home,
             seen: HashMap::new(),
+            schema_cache: HashMap::new(),
             seeded: false,
         }
     }
 
     pub fn scan(&mut self) -> Vec<IncomingAgentEvent> {
-        let Some(db_path) = find_cindy_db(&self.home) else {
+        let dbs = find_cindy_dbs(&self.home);
+        if dbs.is_empty() {
+            return Vec::new();
+        }
+
+        // Pick the freshest database that actually has `sessions` and `messages`
+        let mut chosen: Option<(PathBuf, CindySchemaCaps)> = None;
+        for db in dbs.into_iter().take(4) {
+            let caps = self
+                .schema_cache
+                .entry(db.clone())
+                .or_insert_with(|| probe_schema_caps(&db))
+                .clone();
+            if caps.has_sessions && caps.has_messages {
+                chosen = Some((db, caps));
+                break;
+            }
+        }
+        let Some((db_path, caps)) = chosen else {
             return Vec::new();
         };
 
-        let sql = r#"
+        let rewind_filter = if caps.messages_has_rewind_at {
+            "AND m.rewind_at IS NULL"
+        } else {
+            ""
+        };
+        let subagent_expr = if caps.has_subagent_runs {
+            let del_filter = if caps.subagent_has_deleted_at {
+                "AND sr.deleted_at IS NULL"
+            } else {
+                ""
+            };
+            format!(
+                "COALESCE((SELECT count(*) FROM subagent_runs sr WHERE sr.session_id = s.id AND sr.status = 'running' {del_filter}), 0)"
+            )
+        } else {
+            "0".to_string()
+        };
+
+        let sql = format!(
+            r#"
 SELECT
   s.id AS session_id,
   s.title AS title,
@@ -116,31 +283,29 @@ SELECT
   COALESCE(lm.created_at, 0) AS last_created_at,
   COALESCE(la.id, '') AS last_assistant_id,
   COALESCE(substr(la.content, 1, 500), '') AS last_assistant_content,
-  COALESCE((
-    SELECT count(*) FROM subagent_runs sr
-    WHERE sr.session_id = s.id AND sr.status = 'running' AND sr.deleted_at IS NULL
-  ), 0) AS running_subagents
+  {subagent_expr} AS running_subagents
 FROM sessions s
 LEFT JOIN messages lm ON lm.id = (
   SELECT m.id FROM messages m
   WHERE m.session_id = s.id
-    AND m.rewind_at IS NULL
+    {rewind_filter}
     AND m.role NOT IN ('message_tombstone', 'context_rebuild', 'agent_switch')
   ORDER BY m.created_at DESC LIMIT 1
 )
 LEFT JOIN messages la ON la.id = (
   SELECT m.id FROM messages m
   WHERE m.session_id = s.id
-    AND m.rewind_at IS NULL
+    {rewind_filter}
     AND m.role = 'assistant'
   ORDER BY m.created_at DESC LIMIT 1
 )
 WHERE s.status = 'active'
 ORDER BY COALESCE(lm.created_at, s.updated_at) DESC
 LIMIT 6;
-"#;
+"#
+        );
 
-        let Some(rows) = query_sqlite_json(&db_path, sql) else {
+        let Some(rows) = query_sqlite_json(&db_path, &sql) else {
             return Vec::new();
         };
 
@@ -214,7 +379,7 @@ LIMIT 6;
                 clean_title
             };
             // On Done / Waiting, promote Cindy's latest message / question into `title`
-            // so even minimalist Maison/Artsy themes surface the latest message prominently!
+            // so even minimalist Maison/Artsy/Mascot themes surface the latest message prominently!
             let (display_title, display_detail) = match status {
                 AgentStatus::Done | AgentStatus::Waiting => (detail, session_label),
                 _ => (session_label, detail),
@@ -387,6 +552,7 @@ pub fn clean_one_line(raw: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
 
     #[test]
     fn cindy_message_cleaning_and_state_mapping_work() {
@@ -427,5 +593,39 @@ mod tests {
         let (st4, _, detail4) = map_cindy_state("assistant", "ok", "", 2, 10).unwrap();
         assert_eq!(st4, AgentStatus::Working);
         assert!(detail4.contains("2 个子任务"));
+    }
+
+    #[test]
+    fn cindy_watcher_supports_both_opensource_minimal_and_custom_schemas() {
+        let dir = tempdir().unwrap();
+        let oss_dir = dir.path().join("Library/Application Support/CindyCN");
+        fs::create_dir_all(&oss_dir).unwrap();
+        let db = oss_dir.join("cindy.db");
+        let now_ms = Utc::now().timestamp_millis();
+
+        // Minimal open-source schema WITHOUT `subagent_runs` or `messages.rewind_at`
+        let init_sql = format!(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, working_dir TEXT, status TEXT, updated_at INTEGER);\
+             CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, created_at INTEGER);\
+             INSERT INTO sessions VALUES ('s1','开源版测试','/tmp/demo','active',{now_ms});\
+             INSERT INTO messages VALUES ('m1','s1','assistant','代码已整理完毕，请查收！',{now_ms});"
+        );
+        let st = Command::new("/usr/bin/sqlite3")
+            .arg(&db)
+            .arg(&init_sql)
+            .status()
+            .unwrap();
+        assert!(st.success());
+
+        assert!(is_cindy_installed(dir.path()));
+        let found = find_cindy_dbs(dir.path());
+        assert_eq!(found.len(), 1);
+
+        let mut watcher = CindySessionWatcher::new(dir.path().to_path_buf());
+        let events = watcher.scan();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].agent, "Cindy");
+        assert_eq!(events[0].event, "done");
+        assert_eq!(events[0].title.as_deref(), Some("代码已整理完毕，请查收！"));
     }
 }

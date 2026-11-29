@@ -46,31 +46,31 @@ pub fn render(ctx: &RenderContext) -> Option<String> {
 // Shared vocabulary
 // ---------------------------------------------------------------------------
 
-fn local(ts: i64) -> DateTime<Local> {
+pub(super) fn local(ts: i64) -> DateTime<Local> {
     DateTime::<Utc>::from_timestamp(ts, 0)
         .unwrap_or_default()
         .with_timezone(&Local)
 }
 
-fn hhmm(ts: i64) -> String {
+pub(super) fn hhmm(ts: i64) -> String {
     local(ts).format("%H:%M").to_string()
 }
 
 const WEEK: [&str; 7] = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
 
-fn date_cn(ts: i64) -> String {
+pub(super) fn date_cn(ts: i64) -> String {
     let d = local(ts);
     format!("{}月{}日 {}", d.month(), d.day(), WEEK[d.weekday().num_days_from_monday() as usize])
 }
 
-struct Hero<'a> {
-    status: AgentStatus,
-    task: Option<&'a AgentTask>,
-    active: Vec<&'a AgentTask>,
-    fresh: bool,
+pub(super) struct Hero<'a> {
+    pub(super) status: AgentStatus,
+    pub(super) task: Option<&'a AgentTask>,
+    pub(super) active: Vec<&'a AgentTask>,
+    pub(super) fresh: bool,
 }
 
-fn hero(ctx: &RenderContext) -> Hero<'_> {
+pub(super) fn hero(ctx: &RenderContext) -> Hero<'_> {
     let (active, task) = select_primary_and_active_tasks(&ctx.tasks);
     let status = task.map(|t| t.status).unwrap_or(AgentStatus::Idle);
     Hero {
@@ -82,7 +82,7 @@ fn hero(ctx: &RenderContext) -> Hero<'_> {
 }
 
 /// The one Chinese verb for each state.
-fn verb(s: AgentStatus) -> &'static str {
+pub(super) fn verb(s: AgentStatus) -> &'static str {
     match s {
         AgentStatus::Working => "正在写代码",
         AgentStatus::Waiting => "等你确认",
@@ -92,7 +92,7 @@ fn verb(s: AgentStatus) -> &'static str {
     }
 }
 
-fn pct(q: &ProviderQuota) -> u8 {
+pub(super) fn pct(q: &ProviderQuota) -> u8 {
     q.primary
         .as_ref()
         .or(q.secondary.as_ref())
@@ -100,7 +100,7 @@ fn pct(q: &ProviderQuota) -> u8 {
         .unwrap_or(0)
 }
 
-fn name(q: &ProviderQuota) -> &str {
+pub(super) fn name(q: &ProviderQuota) -> &str {
     if q.id == "claude_code" {
         "Claude"
     } else {
@@ -109,7 +109,7 @@ fn name(q: &ProviderQuota) -> &str {
 }
 
 /// "2 小时后回满" / "55 分钟后回满" / "3 天后回满".
-fn refill(q: &ProviderQuota, now: i64) -> Option<String> {
+pub(super) fn refill(q: &ProviderQuota, now: i64) -> Option<String> {
     let reset = q.primary.as_ref().or(q.secondary.as_ref())?.resets_at?;
     let d = reset - now;
     Some(if d <= 60 {
@@ -124,7 +124,7 @@ fn refill(q: &ProviderQuota, now: i64) -> Option<String> {
     })
 }
 
-fn duration(t: &AgentTask, now: i64) -> String {
+pub(super) fn duration(t: &AgentTask, now: i64) -> String {
     let m = (t.finished_at.unwrap_or(now) - t.started_at).max(0) / 60;
     if m < 1 {
         "不到 1 分钟".into()
@@ -135,7 +135,7 @@ fn duration(t: &AgentTask, now: i64) -> String {
     }
 }
 
-fn ago(ts: i64, now: i64) -> String {
+pub(super) fn ago(ts: i64, now: i64) -> String {
     let d = now - ts;
     if d < 60 {
         "刚刚".into()
@@ -146,7 +146,7 @@ fn ago(ts: i64, now: i64) -> String {
     }
 }
 
-fn event_ts(t: &AgentTask) -> i64 {
+pub(super) fn event_ts(t: &AgentTask) -> i64 {
     if t.status.is_terminal() {
         t.finished_at.unwrap_or(t.updated_at)
     } else {
@@ -154,20 +154,20 @@ fn event_ts(t: &AgentTask) -> i64 {
     }
 }
 
-fn t(s: &mut String, x: f32, y: f32, size: f32, weight: u16, fill: &str, content: &str) {
+pub(super) fn t(s: &mut String, x: f32, y: f32, size: f32, weight: u16, fill: &str, content: &str) {
     kit::text(s, x, y, TextStyle::new(UI, size, weight, fill), content);
 }
 
-fn tc(s: &mut String, x: f32, y: f32, size: f32, weight: u16, fill: &str, content: &str) {
+pub(super) fn tc(s: &mut String, x: f32, y: f32, size: f32, weight: u16, fill: &str, content: &str) {
     kit::text(s, x, y, TextStyle::new(UI, size, weight, fill).middle(), content);
 }
 
-fn te(s: &mut String, x: f32, y: f32, size: f32, weight: u16, fill: &str, content: &str) {
+pub(super) fn te(s: &mut String, x: f32, y: f32, size: f32, weight: u16, fill: &str, content: &str) {
     kit::text(s, x, y, TextStyle::new(UI, size, weight, fill).end(), content);
 }
 
 /// Status glyph inside a circle of radius `r`: ⋯ ! ✓ ✕ ☾.
-fn status_icon(s: &mut String, cx: f32, cy: f32, r: f32, status: AgentStatus, frame: usize, ink: &str, bg: &str) {
+pub(super) fn status_icon(s: &mut String, cx: f32, cy: f32, r: f32, status: AgentStatus, frame: usize, ink: &str, bg: &str) {
     let sw = (r * 0.16).max(2.0);
     kit::ring(s, cx, cy, r, ink, sw);
     match status {
@@ -628,7 +628,7 @@ fn page_title(s: &mut String, ctx: &RenderContext, title: &str) {
     te(s, 382.0, 52.0, 11.0, 400, GREY, &date_cn(ctx.now_ts));
 }
 
-fn journal(ctx: &RenderContext) -> String {
+pub(super) fn journal(ctx: &RenderContext) -> String {
     let mut s = String::with_capacity(9_000);
     kit::svg_open(&mut s, WHITE);
     page_title(&mut s, ctx, "最近任务");
@@ -655,7 +655,7 @@ fn journal(ctx: &RenderContext) -> String {
     s
 }
 
-fn allowance(ctx: &RenderContext) -> String {
+pub(super) fn allowance(ctx: &RenderContext) -> String {
     let mut s = String::with_capacity(9_000);
     kit::svg_open(&mut s, WHITE);
     page_title(&mut s, ctx, "AI 额度");

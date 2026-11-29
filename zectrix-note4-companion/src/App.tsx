@@ -87,6 +87,18 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
     sub: "像外卖进度卡 · 四步进度 + 额度电池",
   },
   {
+    id: "lulu",
+    title: "噜噜",
+    en: "Lulu",
+    sub: "噜噜陪你写代码 · 对话气泡说出进度",
+  },
+  {
+    id: "doujie",
+    title: "豆姐",
+    en: "Doujie",
+    sub: "豆姐陪你写代码 · 完成时举杯「辛苦啦」",
+  },
+  {
     id: "rhythm",
     title: "节奏",
     en: "Rhythm",
@@ -161,7 +173,7 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
 ];
 
 /** The curated set shown by default; must match `EInkTheme::FEATURED_COUNT` on the Rust side. */
-const FEATURED_THEME_COUNT = 8;
+const FEATURED_THEME_COUNT = 9;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },
@@ -1009,34 +1021,36 @@ export default function App() {
               </div>
 
               <div className="note4-chin">
-                <span className="note4-brand-mark">ZECTRIX</span>
+                <span className="note4-speaker" aria-hidden="true" />
+                <span className="note4-led" aria-hidden="true" />
                 <button
                   className="note4-confirm-btn"
-                  title="正面确认键：短按刷新额度并标记已读"
+                  title="正面圆键：短按刷新额度并标记已读"
+                  aria-label="正面圆键"
                   onClick={handleConfirmKey}
-                >
-                  <Check size={16} />
-                </button>
-                <span className="note4-brand-mark">NOTE 4</span>
+                />
               </div>
-            </div>
+              <span className="note4-usb" aria-hidden="true" />
 
-            {/* Interactive physical side keys */}
-            <div className="side-keys">
-              <button
-                className="side-key-btn"
-                title="侧边上键：短按上一页 / 长按切换风格"
-                onClick={() => handleCyclePage(-1)}
-              >
-                <ChevronUp size={11} />
-              </button>
-              <button
-                className="side-key-btn"
-                title="侧边下键：短按下一页 / 长按切换风格"
-                onClick={() => handleCyclePage(1)}
-              >
-                <ChevronDown size={11} />
-              </button>
+              {/* Physical side keys on the right edge, lower half (as on the real device) */}
+              <div className="side-keys">
+                <button
+                  className="side-key-btn"
+                  title="侧边上键：短按上一页 / 长按切换风格"
+                  aria-label="侧边上键"
+                  onClick={() => handleCyclePage(-1)}
+                >
+                  <ChevronUp size={10} />
+                </button>
+                <button
+                  className="side-key-btn"
+                  title="侧边下键：短按下一页 / 长按切换风格"
+                  aria-label="侧边下键"
+                  onClick={() => handleCyclePage(1)}
+                >
+                  <ChevronDown size={10} />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1092,7 +1106,7 @@ export default function App() {
               title="点击体验：相当于长按 NOTE4 侧边键"
             >
               <span className="key-guide-k">侧键 · 长按</span>
-              <span className="key-guide-v">切换 8 套精选风格</span>
+              <span className="key-guide-v">切换 9 套精选风格</span>
             </button>
             <button
               className="key-guide-cell"
@@ -2082,7 +2096,7 @@ export default function App() {
                   <div className="faq-item">
                     <span className="faq-q">侧边上 / 下键 · 长按</span>
                     <span className="faq-a">
-                      直接在硬件上循环切换 8 套精选墨水屏风格：<strong>瑞士极简</strong> → <strong>博朗仪表</strong> → <strong>和风纸墨</strong> → <strong>锁屏</strong> → <strong>杂志锁屏</strong> → <strong>便签</strong> → <strong>实时活动</strong> → <strong>节奏</strong>，Mac 软件端同步更新。
+                      直接在硬件上循环切换 9 套精选墨水屏风格：<strong>瑞士极简</strong> → <strong>博朗仪表</strong> → <strong>和风纸墨</strong> → <strong>锁屏</strong> → <strong>杂志锁屏</strong> → <strong>便签</strong> → <strong>实时活动</strong> → <strong>噜噜</strong> → <strong>豆姐</strong>，Mac 软件端同步更新。
                     </span>
                   </div>
                   <div className="faq-item">

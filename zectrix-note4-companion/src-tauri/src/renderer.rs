@@ -11,6 +11,7 @@ use crate::models::{
 };
 
 mod apple;
+mod mascot;
 mod artsy;
 pub mod gallery;
 mod gifts;
@@ -121,6 +122,8 @@ fn theme_palette(theme: EInkTheme) -> Palette {
         | EInkTheme::LiveActivity
         | EInkTheme::EditorialLock
         | EInkTheme::Note
+        | EInkTheme::Lulu
+        | EInkTheme::Doujie
         | EInkTheme::Rhythm
         | EInkTheme::Grid
         | EInkTheme::PoetryPage
@@ -222,7 +225,8 @@ fn build_svg(ctx: &RenderContext) -> String {
     }
 
     // Literary / luxury themes own every page (overview, journal, allowance).
-    if let Some(svg) = apple::render(ctx)
+    if let Some(svg) = mascot::render(ctx)
+        .or_else(|| apple::render(ctx))
         .or_else(|| modern::render(ctx))
         .or_else(|| maison::render(ctx))
         .or_else(|| artsy::render(ctx))
@@ -1265,6 +1269,8 @@ fn draw_progress_bar(
         | EInkTheme::LiveActivity
         | EInkTheme::EditorialLock
         | EInkTheme::Note
+        | EInkTheme::Lulu
+        | EInkTheme::Doujie
         | EInkTheme::Rhythm
         | EInkTheme::Grid
         | EInkTheme::PoetryPage

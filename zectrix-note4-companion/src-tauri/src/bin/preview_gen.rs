@@ -479,6 +479,8 @@ fn main() -> anyhow::Result<()> {
         EInkTheme::LiveActivity,
         EInkTheme::EditorialLock,
         EInkTheme::Note,
+        EInkTheme::Lulu,
+        EInkTheme::Doujie,
         EInkTheme::Rhythm,
         EInkTheme::Grid,
         EInkTheme::PoetryPage,

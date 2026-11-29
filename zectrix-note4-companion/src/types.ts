@@ -4,6 +4,8 @@ export type EInkTheme =
   | "live_activity"
   | "editorial_lock"
   | "note"
+  | "lulu"
+  | "doujie"
   | "maison"
   | "noir"
   | "cover"

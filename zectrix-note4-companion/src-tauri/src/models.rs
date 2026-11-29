@@ -25,6 +25,10 @@ pub enum EInkTheme {
     EditorialLock,
     /// Handwritten note from the agent: one plain sentence with greeting and signature.
     Note,
+    /// 噜噜 keeps you company: character sticker + speech bubble + quota bars.
+    Lulu,
+    /// 豆姐 keeps you company: character sticker + speech bubble + quota bars.
+    Doujie,
     /// Classic card layout.
     #[serde(alias = "ink_landscape")] // removed theme: old settings fall back here
     EditorialSwiss,
@@ -58,7 +62,7 @@ pub enum EInkTheme {
 
 impl EInkTheme {
     /// Gallery / tray / hardware-key order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 19] = [
+    pub const ALL: [EInkTheme; 21] = [
         EInkTheme::EditorialSwiss,
         EInkTheme::BraunHardware,
         EInkTheme::PaperZen,
@@ -66,6 +70,8 @@ impl EInkTheme {
         EInkTheme::EditorialLock,
         EInkTheme::Note,
         EInkTheme::LiveActivity,
+        EInkTheme::Lulu,
+        EInkTheme::Doujie,
         EInkTheme::Rhythm,
         EInkTheme::Grid,
         EInkTheme::Studio,
@@ -79,7 +85,7 @@ impl EInkTheme {
         EInkTheme::DotMatrix,
         EInkTheme::Broadsheet,
     ];
-    pub const FEATURED_COUNT: usize = 8;
+    pub const FEATURED_COUNT: usize = 9;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -91,6 +97,8 @@ impl EInkTheme {
             EInkTheme::LiveActivity => "实时活动",
             EInkTheme::EditorialLock => "杂志锁屏",
             EInkTheme::Note => "便签",
+            EInkTheme::Lulu => "噜噜",
+            EInkTheme::Doujie => "豆姐",
             EInkTheme::EditorialSwiss => "瑞士极简杂志",
             EInkTheme::BraunHardware => "博朗工业仪表",
             EInkTheme::PaperZen => "和风纸墨治愈",
@@ -116,6 +124,8 @@ impl EInkTheme {
             EInkTheme::LiveActivity => "live_activity",
             EInkTheme::EditorialLock => "editorial_lock",
             EInkTheme::Note => "note",
+            EInkTheme::Lulu => "lulu",
+            EInkTheme::Doujie => "doujie",
             EInkTheme::EditorialSwiss => "editorial_swiss",
             EInkTheme::BraunHardware => "braun_hardware",
             EInkTheme::PaperZen => "paper_zen",

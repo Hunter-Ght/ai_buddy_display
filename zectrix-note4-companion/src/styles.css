@@ -169,29 +169,31 @@ body,
   margin-top: 2px;
 }
 
-/* Realistic 97mm x 97mm NOTE4 Matte ABS Body */
+/* NOTE4 as in the product photos: warm-white matte body, light grey screen frame,
+   wide chin with speaker grille (left), status LED + round key (right),
+   two slim side keys on the lower right edge, USB-C on the bottom edge. */
 .note4-body {
-  width: 326px;
-  height: 316px;
-  background: linear-gradient(155deg, #fbfaf7 0%, #eae8e0 100%);
-  border-radius: 26px;
-  border: 1px solid #d7d4c9;
-  box-shadow: var(--shadow-device), inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
-  padding: 17px 17px 13px;
+  width: 330px;
+  height: 332px;
+  background: linear-gradient(160deg, #fbfaf6 0%, #f1efe9 55%, #e8e6df 100%);
+  border-radius: 24px;
+  border: 1px solid #dcd9d0;
+  box-shadow: var(--shadow-device), inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.04);
+  padding: 16px 16px 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
   position: relative;
 }
 
 .note4-bezel {
-  width: 292px;
-  height: 223px;
-  background: #181817;
-  border-radius: 10px;
-  padding: 7px;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
+  width: 298px;
+  height: 232px;
+  background: #e4e3de;
+  border-radius: 14px;
+  padding: 11px 10px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.16), 0 1px 0 rgba(255, 255, 255, 0.9);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -199,11 +201,12 @@ body,
 
 .note4-screen {
   width: 278px;
-  height: 208px;
-  background: #eceee8;
-  border-radius: 4px;
+  height: 209px;
+  background: #e9e9e4;
+  border-radius: 3px;
   overflow: hidden;
   position: relative;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
 }
 
 .note4-screen > [role="status"] {
@@ -223,75 +226,99 @@ body,
 }
 
 .note4-chin {
+  position: relative;
   width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
+  flex: 1;
 }
 
-.note4-brand-mark {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  color: #9b988e;
-  font-weight: 600;
+/* 3 x 8 perforated speaker grille */
+.note4-speaker {
+  position: absolute;
+  left: 28px;
+  top: 39px;
+  width: 64px;
+  height: 22px;
+  background-image: radial-gradient(circle, #a9a69d 1.4px, transparent 1.8px);
+  background-size: 8px 7.4px;
+}
+
+.note4-led {
+  position: absolute;
+  right: 66px;
+  top: 48px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #b9b6ad;
 }
 
 .note4-confirm-btn {
-  width: 42px;
-  height: 42px;
+  position: absolute;
+  right: 16px;
+  top: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  border: 1.5px solid #cbc8be;
-  background: linear-gradient(180deg, #f5f4ee 0%, #e5e3da 100%);
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08), inset 0 1px 0 #ffffff;
+  border: 1px solid #d6d3c9;
+  background: radial-gradient(circle at 45% 38%, #fdfcf9 0%, #f0eee8 60%, #e6e4dc 100%);
+  box-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.12), inset 0 0 0 3px #f6f5f0,
+    inset 0 0 0 4px rgba(0, 0, 0, 0.05);
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-soft);
-  transition: transform 0.12s ease, border-color 0.15s, color 0.15s;
+  transition: transform 0.12s ease, box-shadow 0.15s;
 }
 
 .note4-confirm-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent), inset 0 0 0 3px #f6f5f0;
 }
 
 .note4-confirm-btn:active {
   transform: scale(0.93);
 }
 
-/* Interactive Side Physical Keys */
+.note4-usb {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  width: 26px;
+  height: 5px;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  background: #cfccc3;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* Slim side keys on the right edge, lower half */
 .side-keys {
   position: absolute;
-  right: -14px;
-  top: 62px;
+  right: -5px;
+  top: 206px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .side-key-btn {
-  width: 13px;
-  height: 38px;
-  border-radius: 0 6px 6px 0;
-  border: 1px solid #c9c6bc;
+  width: 5px;
+  height: 34px;
+  padding: 0;
+  border-radius: 0 4px 4px 0;
+  border: 1px solid #d3d0c6;
   border-left: none;
-  background: linear-gradient(90deg, #dfddd4, #eeece5);
+  background: linear-gradient(90deg, #e2e0d8, #f2f0ea);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--ink-muted);
-  transition: all 0.15s;
+  color: transparent;
+  overflow: hidden;
+  transition: width 0.15s, background 0.15s, color 0.15s;
 }
 
 .side-key-btn:hover {
+  width: 15px;
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
-  width: 17px;
 }
 
 .stage-toolbar {

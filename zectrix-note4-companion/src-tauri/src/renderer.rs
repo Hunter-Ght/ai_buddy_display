@@ -12,6 +12,7 @@ use crate::models::{
 
 mod apple;
 mod mascot;
+mod tamagotchi;
 mod artsy;
 pub mod gallery;
 mod gifts;
@@ -124,6 +125,9 @@ fn theme_palette(theme: EInkTheme) -> Palette {
         | EInkTheme::Note
         | EInkTheme::Lulu
         | EInkTheme::Doujie
+        | EInkTheme::MochiCat
+        | EInkTheme::Capybara
+        | EInkTheme::Tamagotchi
         | EInkTheme::Rhythm
         | EInkTheme::Grid
         | EInkTheme::PoetryPage
@@ -226,6 +230,7 @@ fn build_svg(ctx: &RenderContext) -> String {
 
     // Literary / luxury themes own every page (overview, journal, allowance).
     if let Some(svg) = mascot::render(ctx)
+        .or_else(|| tamagotchi::render(ctx))
         .or_else(|| apple::render(ctx))
         .or_else(|| modern::render(ctx))
         .or_else(|| maison::render(ctx))
@@ -1271,6 +1276,9 @@ fn draw_progress_bar(
         | EInkTheme::Note
         | EInkTheme::Lulu
         | EInkTheme::Doujie
+        | EInkTheme::MochiCat
+        | EInkTheme::Capybara
+        | EInkTheme::Tamagotchi
         | EInkTheme::Rhythm
         | EInkTheme::Grid
         | EInkTheme::PoetryPage

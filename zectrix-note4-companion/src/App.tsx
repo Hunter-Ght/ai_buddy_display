@@ -90,13 +90,31 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
     id: "lulu",
     title: "噜噜",
     en: "Lulu",
-    sub: "噜噜陪你写代码 · 对话气泡说出进度",
+    sub: "5 态萌系表情 + 气泡台词陪你写代码",
   },
   {
     id: "doujie",
     title: "豆姐",
     en: "Doujie",
-    sub: "豆姐陪你写代码 · 完成时举杯「辛苦啦」",
+    sub: "5 态灵动表情 · 盯屏确认样样稳",
+  },
+  {
+    id: "mochi_cat",
+    title: "奶牛猫团子",
+    en: "Mochi Cat",
+    sub: "手帐粗线稿小猫 · 5 态萌表情 + 霞鹜文楷气泡",
+  },
+  {
+    id: "capybara",
+    title: "佛系水豚",
+    en: "Capybara",
+    sub: "3D 黏土顶橘子水豚 · 戴眼镜干活 · 治愈电量条",
+  },
+  {
+    id: "tamagotchi",
+    title: "像素宠物机",
+    en: "Pocket Pet",
+    sub: "复古电子宠物掌机 · 像素爱心值 + 5 态萌宠",
   },
   {
     id: "rhythm",
@@ -173,7 +191,7 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
 ];
 
 /** The curated set shown by default; must match `EInkTheme::FEATURED_COUNT` on the Rust side. */
-const FEATURED_THEME_COUNT = 9;
+const FEATURED_THEME_COUNT = 12;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },

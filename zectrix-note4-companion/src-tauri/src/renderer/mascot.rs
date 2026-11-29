@@ -1,10 +1,11 @@
-//! Character themes: 噜噜 and 豆姐 keep you company on the e-ink screen.
+//! Data-driven Character Pack template engine (`mascot.rs`).
 //!
-//! Each character ships with 5 state-matched greyscale stickers (`Working`, `Waiting`,
-//! `Done`, `Error`, `Idle`) rendered with matching cut-out, E-Ink tone curve, and bold
-//! sticker outline. Layout stays glanceable: expressive character on the left, an
-//! in-character speech bubble (inverting on `Waiting`), and status + labelled quota bars
-//! on the right.
+//! Renders expressive desk-companion characters (`噜噜`, `豆姐`, `奶牛猫团子`, `佛系水豚`)
+//! from a single declarative `CharacterSpec`:
+//! - 5 state-matched transparent greyscale stickers (`Working`, `Waiting`, `Done`, `Error`, `Idle`)
+//! - Custom bubble silhouette (`Pill`, `Stationery`, `ZenSoft`) and typography
+//! - In-character rotating speech lines (stable per task/hour) and gentle quota wording
+//! - Subtle posture tilt & breathing rhythm on `Working`
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -20,19 +21,37 @@ const GREY: &str = "#6E6E6E";
 const LIGHT: &str = "#D4D4D4";
 const WHITE: &str = "#FFFFFF";
 
-// 噜噜 — 5 state expressions (original lulu.png starry eyes shines as Waiting)
-static LULU_WORKING_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_working.png");
-static LULU_WAITING_PNG: &[u8] = include_bytes!("../../assets/characters/lulu.png");
-static LULU_DONE_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_done.png");
-static LULU_ERROR_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_error.png");
-static LULU_IDLE_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_idle.png");
+// ---------------------------------------------------------------------------
+// Bundled 5-state sticker packs
+// ---------------------------------------------------------------------------
 
-// 豆姐 — 5 state expressions (original doujie.png calm smile shines as Idle)
-static DOU_WORKING_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_working.png");
-static DOU_WAITING_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_waiting.png");
-static DOU_DONE_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_done.png");
-static DOU_ERROR_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_error.png");
-static DOU_IDLE_PNG: &[u8] = include_bytes!("../../assets/characters/doujie.png");
+// 噜噜 (435×520)
+static LULU_WORKING: &[u8] = include_bytes!("../../assets/characters/lulu_working.png");
+static LULU_WAITING: &[u8] = include_bytes!("../../assets/characters/lulu.png");
+static LULU_DONE: &[u8] = include_bytes!("../../assets/characters/lulu_done.png");
+static LULU_ERROR: &[u8] = include_bytes!("../../assets/characters/lulu_error.png");
+static LULU_IDLE: &[u8] = include_bytes!("../../assets/characters/lulu_idle.png");
+
+// 豆姐 (378×440)
+static DOU_WORKING: &[u8] = include_bytes!("../../assets/characters/doujie_working.png");
+static DOU_WAITING: &[u8] = include_bytes!("../../assets/characters/doujie_waiting.png");
+static DOU_DONE: &[u8] = include_bytes!("../../assets/characters/doujie_done.png");
+static DOU_ERROR: &[u8] = include_bytes!("../../assets/characters/doujie_error.png");
+static DOU_IDLE: &[u8] = include_bytes!("../../assets/characters/doujie.png");
+
+// 奶牛猫团子 (420×480)
+static MOCHI_WORKING: &[u8] = include_bytes!("../../assets/characters/mochi_working.png");
+static MOCHI_WAITING: &[u8] = include_bytes!("../../assets/characters/mochi_waiting.png");
+static MOCHI_DONE: &[u8] = include_bytes!("../../assets/characters/mochi_done.png");
+static MOCHI_ERROR: &[u8] = include_bytes!("../../assets/characters/mochi_error.png");
+static MOCHI_IDLE: &[u8] = include_bytes!("../../assets/characters/mochi_idle.png");
+
+// 佛系水豚 (400×480)
+static CAPY_WORKING: &[u8] = include_bytes!("../../assets/characters/capy_working.png");
+static CAPY_WAITING: &[u8] = include_bytes!("../../assets/characters/capy_waiting.png");
+static CAPY_DONE: &[u8] = include_bytes!("../../assets/characters/capy_done.png");
+static CAPY_ERROR: &[u8] = include_bytes!("../../assets/characters/capy_error.png");
+static CAPY_IDLE: &[u8] = include_bytes!("../../assets/characters/capy_idle.png");
 
 fn data_uri(cell: &'static OnceLock<String>, bytes: &[u8]) -> &'static str {
     cell.get_or_init(|| {
@@ -43,67 +62,149 @@ fn data_uri(cell: &'static OnceLock<String>, bytes: &[u8]) -> &'static str {
     })
 }
 
-fn sticker_uri(who: Who, status: AgentStatus) -> &'static str {
-    match (who, status) {
-        (Who::Lulu, AgentStatus::Working) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, LULU_WORKING_PNG)
-        }
-        (Who::Lulu, AgentStatus::Waiting) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, LULU_WAITING_PNG)
-        }
-        (Who::Lulu, AgentStatus::Done) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, LULU_DONE_PNG)
-        }
-        (Who::Lulu, AgentStatus::Error) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, LULU_ERROR_PNG)
-        }
-        (Who::Lulu, AgentStatus::Idle) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, LULU_IDLE_PNG)
-        }
-        (Who::Dou, AgentStatus::Working) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, DOU_WORKING_PNG)
-        }
-        (Who::Dou, AgentStatus::Waiting) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, DOU_WAITING_PNG)
-        }
-        (Who::Dou, AgentStatus::Done) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, DOU_DONE_PNG)
-        }
-        (Who::Dou, AgentStatus::Error) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, DOU_ERROR_PNG)
-        }
-        (Who::Dou, AgentStatus::Idle) => {
-            static C: OnceLock<String> = OnceLock::new();
-            data_uri(&C, DOU_IDLE_PNG)
-        }
-    }
+macro_rules! cached_uri {
+    ($bytes:expr) => {{
+        static C: OnceLock<String> = OnceLock::new();
+        data_uri(&C, $bytes)
+    }};
+}
+
+// ---------------------------------------------------------------------------
+// Declarative Character Pack Specification
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CharacterId {
+    Lulu,
+    Doujie,
+    MochiCat,
+    Capybara,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Who {
-    Lulu,
-    Dou,
+enum BubbleStyle {
+    /// Clean bold capsule bubble (Lulu, Doujie).
+    Pill,
+    /// Hand-drawn stationery note bubble with warm calligraphy voice (MochiCat).
+    Stationery,
+    /// Soft double-rim zen bubble (Capybara).
+    ZenSoft,
+}
+
+struct CharacterSpec {
+    id: CharacterId,
+    /// `(x, y, width, height)` of the character sticker inside 400×300.
+    rect: (f32, f32, f32, f32),
+    /// `(x, y)` anchor for little state props (`!`, `z z z`, sparkles, dots).
+    prop_anchor: (f32, f32),
+    bubble: BubbleStyle,
+    /// Suffix appended after quota provider name (e.g. `"剩余"` vs `"电量"`).
+    quota_suffix: &'static str,
+    multi_suffix: &'static str,
+    working: &'static [&'static str],
+    waiting: &'static [&'static str],
+    done: &'static [&'static str],
+    error: &'static [&'static str],
+    idle: &'static [&'static str],
+}
+
+const SPEC_LULU: CharacterSpec = CharacterSpec {
+    id: CharacterId::Lulu,
+    rect: (-4.0, 52.0, 208.0, 248.6),
+    prop_anchor: (168.0, 70.0),
+    bubble: BubbleStyle::Pill,
+    quota_suffix: "剩余",
+    multi_suffix: "个一起忙！",
+    working: &["在写啦…", "哒哒哒码字中", "专心干活中…", "冲呀冲呀…"],
+    waiting: &["等你点头！", "快来看看呀！", "这个行不行？"],
+    done: &["搞定啦～", "写完咯！夸我", "收工！好耶～", "大功告成～"],
+    error: &["呜，出错了", "哎呀卡壳啦", "救救噜噜…"],
+    idle: &["躺平中…", "呼呼大睡中", "摸鱼发呆中", "歇会儿再战"],
+};
+
+const SPEC_DOUJIE: CharacterSpec = CharacterSpec {
+    id: CharacterId::Doujie,
+    rect: (6.0, 70.0, 196.0, 228.1),
+    prop_anchor: (166.0, 82.0),
+    bubble: BubbleStyle::Pill,
+    quota_suffix: "剩余",
+    multi_suffix: "个都在跑",
+    working: &["我盯着呢", "放心，在跑着", "稳稳推进中", "交给我吧"],
+    waiting: &["等你确认！", "来把把关？", "等你拍板啦"],
+    done: &["辛苦啦，干杯～", "漂亮，搞定了", "收工喝一杯～", "这波很稳！"],
+    error: &["出了点状况", "卡住了，看看？", "别急，排查下"],
+    idle: &["今天也辛苦啦", "歇口气吧～", "随时叫我哦", "保持好节奏"],
+};
+
+const SPEC_MOCHI: CharacterSpec = CharacterSpec {
+    id: CharacterId::MochiCat,
+    rect: (-4.0, 62.0, 212.0, 242.0),
+    prop_anchor: (166.0, 72.0),
+    bubble: BubbleStyle::Stationery,
+    quota_suffix: "电量",
+    multi_suffix: "只一起踩键盘!",
+    working: &["哒哒踩键盘中", "喵～认真写呢", "小爪飞速码字", "马上就好喵…"],
+    waiting: &["喵？等你点头", "拍拍你，快看!", "主人来确认喵"],
+    done: &["写完啦！赏鱼干", "好耶～搞定喵", "摸摸猫头夸我", "大功告成喵～"],
+    error: &["喵呜…炸毛了", "哎呀卡住啦喵", "快来救救猫猫"],
+    idle: &["呼噜呼噜中…", "蜷成团子睡觉", "晒太阳发呆喵", "摸鱼打盹中…"],
+};
+
+const SPEC_CAPY: CharacterSpec = CharacterSpec {
+    id: CharacterId::Capybara,
+    rect: (2.0, 56.0, 200.0, 240.0),
+    prop_anchor: (165.0, 76.0),
+    bubble: BubbleStyle::ZenSoft,
+    quota_suffix: "电量",
+    multi_suffix: "个稳稳跑着",
+    working: &["稳住，在跑了", "戴上眼镜盯紧", "慢慢来，不急", "稳步推进中…"],
+    waiting: &["嗯？等你拍板", "来点个头吧～", "橘子等你确认"],
+    done: &["搞定啦，泡个澡", "太棒啦，歇会儿", "情绪稳定收工", "今天也很顺利～"],
+    error: &["别慌，豚稳得住", "橘子歪了，看看", "出了点小插曲"],
+    idle: &["佛系发呆中…", "顶着橘子放空", "一切都会好的", "泡汤休息中…"],
+};
+
+fn spec_for(theme: EInkTheme) -> Option<&'static CharacterSpec> {
+    match theme {
+        EInkTheme::Lulu => Some(&SPEC_LULU),
+        EInkTheme::Doujie => Some(&SPEC_DOUJIE),
+        EInkTheme::MochiCat => Some(&SPEC_MOCHI),
+        EInkTheme::Capybara => Some(&SPEC_CAPY),
+        _ => None,
+    }
+}
+
+fn sticker_uri(id: CharacterId, status: AgentStatus) -> &'static str {
+    match (id, status) {
+        (CharacterId::Lulu, AgentStatus::Working) => cached_uri!(LULU_WORKING),
+        (CharacterId::Lulu, AgentStatus::Waiting) => cached_uri!(LULU_WAITING),
+        (CharacterId::Lulu, AgentStatus::Done) => cached_uri!(LULU_DONE),
+        (CharacterId::Lulu, AgentStatus::Error) => cached_uri!(LULU_ERROR),
+        (CharacterId::Lulu, AgentStatus::Idle) => cached_uri!(LULU_IDLE),
+        (CharacterId::Doujie, AgentStatus::Working) => cached_uri!(DOU_WORKING),
+        (CharacterId::Doujie, AgentStatus::Waiting) => cached_uri!(DOU_WAITING),
+        (CharacterId::Doujie, AgentStatus::Done) => cached_uri!(DOU_DONE),
+        (CharacterId::Doujie, AgentStatus::Error) => cached_uri!(DOU_ERROR),
+        (CharacterId::Doujie, AgentStatus::Idle) => cached_uri!(DOU_IDLE),
+        (CharacterId::MochiCat, AgentStatus::Working) => cached_uri!(MOCHI_WORKING),
+        (CharacterId::MochiCat, AgentStatus::Waiting) => cached_uri!(MOCHI_WAITING),
+        (CharacterId::MochiCat, AgentStatus::Done) => cached_uri!(MOCHI_DONE),
+        (CharacterId::MochiCat, AgentStatus::Error) => cached_uri!(MOCHI_ERROR),
+        (CharacterId::MochiCat, AgentStatus::Idle) => cached_uri!(MOCHI_IDLE),
+        (CharacterId::Capybara, AgentStatus::Working) => cached_uri!(CAPY_WORKING),
+        (CharacterId::Capybara, AgentStatus::Waiting) => cached_uri!(CAPY_WAITING),
+        (CharacterId::Capybara, AgentStatus::Done) => cached_uri!(CAPY_DONE),
+        (CharacterId::Capybara, AgentStatus::Error) => cached_uri!(CAPY_ERROR),
+        (CharacterId::Capybara, AgentStatus::Idle) => cached_uri!(CAPY_IDLE),
+    }
 }
 
 pub fn render(ctx: &RenderContext) -> Option<String> {
-    let who = match ctx.theme {
-        EInkTheme::Lulu => Who::Lulu,
-        EInkTheme::Doujie => Who::Dou,
-        _ => return None,
-    };
+    let spec = spec_for(ctx.theme)?;
     Some(match ctx.page {
         PageKind::Timeline => apple::journal(ctx),
         PageKind::QuotaDetail => apple::allowance(ctx),
-        _ => overview(ctx, who),
+        _ => overview(ctx, spec),
     })
 }
 
@@ -117,34 +218,24 @@ fn pick_phrase<'a>(pool: &'a [&'a str], seed: &str) -> &'a str {
     pool[(h as usize) % pool.len()]
 }
 
-/// What the character says (big) for each state — multiple in-character lines per state.
-fn line(who: Who, h: &Hero, now_ts: i64) -> String {
+fn line(spec: &CharacterSpec, h: &Hero, now_ts: i64) -> String {
     if h.active.len() > 1 {
-        return match who {
-            Who::Lulu => format!("{} 个一起忙！", h.active.len()),
-            Who::Dou => format!("{} 个都在跑", h.active.len()),
-        };
+        return format!("{} {}", h.active.len(), spec.multi_suffix);
     }
     let seed = match h.task {
         Some(t) if h.status != AgentStatus::Idle => format!("{}:{}", t.id, t.title),
         _ => format!("idle-{}", now_ts / 3600),
     };
-    let pool: &[&str] = match (who, h.status) {
-        (Who::Lulu, AgentStatus::Working) => &["在写啦…", "哒哒哒码字中", "专心干活中…", "冲呀冲呀…"],
-        (Who::Lulu, AgentStatus::Waiting) => &["等你点头！", "快来看看呀！", "这个行不行？"],
-        (Who::Lulu, AgentStatus::Done) => &["搞定啦～", "写完咯！夸我", "收工！好耶～", "大功告成～"],
-        (Who::Lulu, AgentStatus::Error) => &["呜，出错了", "哎呀卡壳啦", "救救噜噜…"],
-        (Who::Lulu, AgentStatus::Idle) => &["躺平中…", "呼呼大睡中", "摸鱼发呆中", "歇会儿再战"],
-        (Who::Dou, AgentStatus::Working) => &["我盯着呢", "放心，在跑着", "稳稳推进中", "交给我吧"],
-        (Who::Dou, AgentStatus::Waiting) => &["等你确认！", "来把把关？", "等你拍板啦"],
-        (Who::Dou, AgentStatus::Done) => &["辛苦啦，干杯～", "漂亮，搞定了", "收工喝一杯～", "这波很稳！"],
-        (Who::Dou, AgentStatus::Error) => &["出了点状况", "卡住了，看看？", "别急，排查下"],
-        (Who::Dou, AgentStatus::Idle) => &["今天也辛苦啦", "歇口气吧～", "随时叫我哦", "保持好节奏"],
+    let pool = match h.status {
+        AgentStatus::Working => spec.working,
+        AgentStatus::Waiting => spec.waiting,
+        AgentStatus::Done => spec.done,
+        AgentStatus::Error => spec.error,
+        AgentStatus::Idle => spec.idle,
     };
     pick_phrase(pool, &seed).to_string()
 }
 
-/// Plain-language status under the bubble: "Codex 完成了".
 fn status_text(h: &Hero) -> String {
     match h.task {
         _ if h.active.len() > 1 => "多个 Agent 正在工作".into(),
@@ -162,23 +253,17 @@ fn status_text(h: &Hero) -> String {
     }
 }
 
-fn overview(ctx: &RenderContext, who: Who) -> String {
+fn overview(ctx: &RenderContext, spec: &CharacterSpec) -> String {
     let mut s = String::with_capacity(280_000);
     kit::svg_open(&mut s, WHITE);
     let h = hero(ctx);
 
     // Character sticker matched to the current AgentStatus + subtle emotional posture tilt
-    let uri = sticker_uri(who, h.status);
-    let (x, y, w, hh) = match who {
-        // 435 x 520 source
-        Who::Lulu => (-4.0, 52.0, 208.0, 248.6),
-        // 378 x 440 source
-        Who::Dou => (6.0, 70.0, 196.0, 228.1),
-    };
+    let uri = sticker_uri(spec.id, h.status);
+    let (x, y, w, hh) = spec.rect;
     let (dy, rot_deg) = match h.status {
         AgentStatus::Working => {
-            let phase = ctx.anim_frame % 2;
-            if phase == 0 {
+            if ctx.anim_frame % 2 == 0 {
                 (0.0, 1.2)
             } else {
                 (-1.5, -1.0)
@@ -197,10 +282,7 @@ fn overview(ctx: &RenderContext, who: Who) -> String {
     );
 
     // Little state props around the head
-    let (hx, hy) = match who {
-        Who::Lulu => (172.0, 70.0),
-        Who::Dou => (176.0, 82.0),
-    };
+    let (hx, hy) = spec.prop_anchor;
     props(&mut s, h.status, hx, hy, ctx.anim_frame);
 
     // Speech bubble (tail points down-left toward the character)
@@ -211,9 +293,15 @@ fn overview(ctx: &RenderContext, who: Who) -> String {
         (WHITE, INK, GREY)
     };
     let (bx, by, bw, bh) = (196.0, 12.0, 192.0, 80.0);
+    let (radius, stroke_w) = match spec.bubble {
+        BubbleStyle::Pill => (28.0, 2.6),
+        BubbleStyle::Stationery => (18.0, 2.2),
+        BubbleStyle::ZenSoft => (24.0, 2.0),
+    };
+    // Tail
     let _ = write!(
         s,
-        r##"<path d="M{:.1} {:.1} L{:.1} {:.1} L{:.1} {:.1}" fill="{bg}" stroke="{INK}" stroke-width="2.6" stroke-linejoin="round"/>"##,
+        r##"<path d="M{:.1} {:.1} L{:.1} {:.1} L{:.1} {:.1}" fill="{bg}" stroke="{INK}" stroke-width="{stroke_w}" stroke-linejoin="round"/>"##,
         bx + 18.0,
         by + bh - 6.0,
         bx - 10.0,
@@ -221,17 +309,43 @@ fn overview(ctx: &RenderContext, who: Who) -> String {
         bx + 44.0,
         by + bh - 2.0
     );
-    kit::rect(&mut s, bx, by, bw, bh, 28.0, bg);
-    kit::rect_stroke(&mut s, bx, by, bw, bh, 28.0, INK, 2.6);
+    kit::rect(&mut s, bx, by, bw, bh, radius, bg);
+    kit::rect_stroke(&mut s, bx, by, bw, bh, radius, INK, stroke_w);
+    // Decorative inner hairline for Stationery & ZenSoft bubbles
+    if !loud && matches!(spec.bubble, BubbleStyle::Stationery | BubbleStyle::ZenSoft) {
+        let inset = 4.5;
+        kit::rect_stroke(
+            &mut s,
+            bx + inset,
+            by + inset,
+            bw - inset * 2.0,
+            bh - inset * 2.0,
+            (radius - inset).max(6.0),
+            LIGHT,
+            1.0,
+        );
+    }
     // hide the tail seam inside the bubble
-    kit::rect(&mut s, bx + 16.0, by + bh - 8.0, 30.0, 6.5, 0.0, bg);
-    let said = line(who, &h, ctx.now_ts);
-    let size = if kit::width(&said, 22.0) > bw - 28.0 {
-        19.0
+    kit::rect(&mut s, bx + 16.0, by + bh - 8.5, 30.0, 7.0, 0.0, bg);
+
+    let said = line(spec, &h, ctx.now_ts);
+    let size = if kit::width(&said, 21.0) > bw - 28.0 {
+        18.0
     } else {
-        22.0
+        21.0
     };
-    tc(&mut s, bx + bw / 2.0, by + 41.0, size, 700, fg, &said);
+    if spec.bubble == BubbleStyle::Stationery {
+        kit::text(
+            &mut s,
+            bx + bw / 2.0,
+            by + 41.0,
+            kit::TextStyle::new("'LXGW WenKai', 'Noto Sans CJK SC'", size, 700, fg).middle(),
+            &said,
+        );
+    } else {
+        tc(&mut s, bx + bw / 2.0, by + 41.0, size, 700, fg, &said);
+    }
+
     let bubble_sub = match h.task {
         _ if h.active.len() > 1 => h
             .active
@@ -286,7 +400,15 @@ fn overview(ctx: &RenderContext, who: Who) -> String {
     for (i, q) in qs.iter().enumerate() {
         let y = 194.0 + i as f32 * step;
         let p = pct(q);
-        t(&mut s, sx, y, 11.0, 400, GREY, &format!("{} 剩余", name(q)));
+        t(
+            &mut s,
+            sx,
+            y,
+            11.0,
+            400,
+            GREY,
+            &format!("{} {}", name(q), spec.quota_suffix),
+        );
         te(&mut s, 388.0, y, 13.0, 700, INK, &format!("{p}%"));
         let bw = 388.0 - sx;
         kit::rect_stroke(&mut s, sx, y + 7.0, bw, 9.0, 4.5, INK, 1.4);
@@ -350,8 +472,14 @@ fn props(s: &mut String, status: AgentStatus, x: f32, y: f32, frame: usize) {
             );
         }
         AgentStatus::Idle => {
-            for (dx, dy, sz) in [(0.0, 8.0, 11.0), (10.0, -4.0, 14.0), (22.0, -18.0, 17.0)] {
-                kit::text(s, x - 6.0 + dx, y + dy, kit::TextStyle::new("Inter", sz, 700, INK), "z");
+            for (dx, dy, sz) in [(0.0, 8.0, 10.5), (9.0, -3.0, 13.0), (19.0, -16.0, 15.5)] {
+                kit::text(
+                    s,
+                    x - 8.0 + dx,
+                    y + dy,
+                    kit::TextStyle::new("Inter", sz, 700, INK),
+                    "z",
+                );
             }
         }
         AgentStatus::Working => {

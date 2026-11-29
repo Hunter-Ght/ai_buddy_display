@@ -29,6 +29,12 @@ pub enum EInkTheme {
     Lulu,
     /// 豆姐 keeps you company: character sticker + speech bubble + quota bars.
     Doujie,
+    /// 奶牛猫团子: Japanese hand-drawn line-art tuxedo kitten with cloud speech bubble.
+    MochiCat,
+    /// 佛系水豚: 3D matte clay capybara with tangerine + gentle healing wording.
+    Capybara,
+    /// 像素电子宠物机: retro Tamagotchi LCD handheld pet with pixel hearts & energy bars.
+    Tamagotchi,
     /// Classic card layout.
     #[serde(alias = "ink_landscape")] // removed theme: old settings fall back here
     EditorialSwiss,
@@ -62,7 +68,7 @@ pub enum EInkTheme {
 
 impl EInkTheme {
     /// Gallery / tray / hardware-key order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 21] = [
+    pub const ALL: [EInkTheme; 24] = [
         EInkTheme::EditorialSwiss,
         EInkTheme::BraunHardware,
         EInkTheme::PaperZen,
@@ -72,6 +78,9 @@ impl EInkTheme {
         EInkTheme::LiveActivity,
         EInkTheme::Lulu,
         EInkTheme::Doujie,
+        EInkTheme::MochiCat,
+        EInkTheme::Capybara,
+        EInkTheme::Tamagotchi,
         EInkTheme::Rhythm,
         EInkTheme::Grid,
         EInkTheme::Studio,
@@ -85,7 +94,7 @@ impl EInkTheme {
         EInkTheme::DotMatrix,
         EInkTheme::Broadsheet,
     ];
-    pub const FEATURED_COUNT: usize = 9;
+    pub const FEATURED_COUNT: usize = 12;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -99,6 +108,9 @@ impl EInkTheme {
             EInkTheme::Note => "便签",
             EInkTheme::Lulu => "噜噜",
             EInkTheme::Doujie => "豆姐",
+            EInkTheme::MochiCat => "奶牛猫团子",
+            EInkTheme::Capybara => "佛系水豚",
+            EInkTheme::Tamagotchi => "像素宠物机",
             EInkTheme::EditorialSwiss => "瑞士极简杂志",
             EInkTheme::BraunHardware => "博朗工业仪表",
             EInkTheme::PaperZen => "和风纸墨治愈",
@@ -126,6 +138,9 @@ impl EInkTheme {
             EInkTheme::Note => "note",
             EInkTheme::Lulu => "lulu",
             EInkTheme::Doujie => "doujie",
+            EInkTheme::MochiCat => "mochi_cat",
+            EInkTheme::Capybara => "capybara",
+            EInkTheme::Tamagotchi => "tamagotchi",
             EInkTheme::EditorialSwiss => "editorial_swiss",
             EInkTheme::BraunHardware => "braun_hardware",
             EInkTheme::PaperZen => "paper_zen",

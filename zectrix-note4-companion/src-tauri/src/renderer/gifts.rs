@@ -47,7 +47,7 @@ pub fn build(cfg: &GiftCardConfig, now_ts: i64) -> Option<String> {
 }
 
 /// Recipient name for name-centred cards: "致 挚友" → "挚友"; otherwise the whole title.
-fn card_name(cfg: &GiftCardConfig) -> String {
+pub(super) fn card_name(cfg: &GiftCardConfig) -> String {
     let t = cfg.title.trim();
     t.strip_prefix('致')
         .map(str::trim)

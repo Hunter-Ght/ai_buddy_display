@@ -16,8 +16,25 @@ pub enum ConnectionMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EInkTheme {
-    /// Luxury-poster collection: centred Didone figure, tracked wordmarks.
+    /// iPhone lock-screen layout: big time, quota rings, one notification card (default).
     #[default]
+    LockScreen,
+    /// Live-Activity layout: one big verb, 4-step progress, quotas as batteries.
+    LiveActivity,
+    /// Lock-screen skeleton with magazine typography: Didone time, thin rings, caption.
+    EditorialLock,
+    /// Handwritten note from the agent: one plain sentence with greeting and signature.
+    Note,
+    /// Classic card layout.
+    #[serde(alias = "ink_landscape")] // removed theme: old settings fall back here
+    EditorialSwiss,
+    BraunHardware,
+    PaperZen,
+    /// Müller-Brockmann concert-poster rhythm: quotas as concentric arcs.
+    Rhythm,
+    /// Crouwel-style constructed numerals on a visible module grid.
+    Grid,
+    /// Luxury-poster collection: centred Didone figure, tracked wordmarks.
     Maison,
     /// Black campaign block with the agent as a bold tracked wordmark.
     Noir,
@@ -27,15 +44,10 @@ pub enum EInkTheme {
     Studio,
     /// Museum wall label: the running task is "the work", the agent its co-author.
     GalleryLabel,
-    /// Generated ink-wash landscape: quota = mountain heights, boat = working, moon = done.
-    InkLandscape,
     /// Poetry page: a classical line for the current solar term, agent status as a footnote.
     PoetryPage,
     /// Almanac / tear-off calendar with status-aware 宜 / 忌.
     Almanac,
-    EditorialSwiss,
-    BraunHardware,
-    PaperZen,
     /// Instrument-panel / mixer-console look: giant mono numerals, channel strips, dial.
     LabPanel,
     /// 1-bit pixel aesthetic: dot-matrix digits, pixel sprite, dithered tracks.
@@ -45,36 +57,52 @@ pub enum EInkTheme {
 }
 
 impl EInkTheme {
-    pub const ALL: [EInkTheme; 14] = [
-        EInkTheme::Maison,
-        EInkTheme::Noir,
-        EInkTheme::Cover,
-        EInkTheme::Studio,
-        EInkTheme::GalleryLabel,
-        EInkTheme::InkLandscape,
-        EInkTheme::PoetryPage,
-        EInkTheme::Almanac,
+    /// Gallery / tray / hardware-key order. The first `FEATURED_COUNT` are the curated set.
+    pub const ALL: [EInkTheme; 19] = [
         EInkTheme::EditorialSwiss,
         EInkTheme::BraunHardware,
         EInkTheme::PaperZen,
+        EInkTheme::LockScreen,
+        EInkTheme::EditorialLock,
+        EInkTheme::Note,
+        EInkTheme::LiveActivity,
+        EInkTheme::Rhythm,
+        EInkTheme::Grid,
+        EInkTheme::Studio,
+        EInkTheme::GalleryLabel,
+        EInkTheme::Maison,
+        EInkTheme::Noir,
+        EInkTheme::Cover,
+        EInkTheme::PoetryPage,
+        EInkTheme::Almanac,
         EInkTheme::LabPanel,
         EInkTheme::DotMatrix,
         EInkTheme::Broadsheet,
     ];
+    pub const FEATURED_COUNT: usize = 8;
+
+    pub fn featured() -> &'static [EInkTheme] {
+        &Self::ALL[..Self::FEATURED_COUNT]
+    }
 
     pub fn label(&self) -> &'static str {
         match self {
+            EInkTheme::LockScreen => "锁屏",
+            EInkTheme::LiveActivity => "实时活动",
+            EInkTheme::EditorialLock => "杂志锁屏",
+            EInkTheme::Note => "便签",
+            EInkTheme::EditorialSwiss => "瑞士极简杂志",
+            EInkTheme::BraunHardware => "博朗工业仪表",
+            EInkTheme::PaperZen => "和风纸墨治愈",
+            EInkTheme::Rhythm => "节奏",
+            EInkTheme::Grid => "构成",
             EInkTheme::Maison => "MAISON 香氛海报",
             EInkTheme::Noir => "NOIR 黑幕",
             EInkTheme::Cover => "COVER 杂志封面",
             EInkTheme::Studio => "STUDIO 极简科技",
             EInkTheme::GalleryLabel => "展签",
-            EInkTheme::InkLandscape => "数据山水",
             EInkTheme::PoetryPage => "诗页",
             EInkTheme::Almanac => "月令",
-            EInkTheme::EditorialSwiss => "瑞士极简杂志",
-            EInkTheme::BraunHardware => "博朗工业仪表",
-            EInkTheme::PaperZen => "和风纸墨治愈",
             EInkTheme::LabPanel => "极客调音台",
             EInkTheme::DotMatrix => "像素点阵",
             EInkTheme::Broadsheet => "晨报头版",
@@ -84,17 +112,22 @@ impl EInkTheme {
     /// Stable snake_case key (matches serde) used by tray menu ids and thumbnails.
     pub fn key(&self) -> &'static str {
         match self {
+            EInkTheme::LockScreen => "lock_screen",
+            EInkTheme::LiveActivity => "live_activity",
+            EInkTheme::EditorialLock => "editorial_lock",
+            EInkTheme::Note => "note",
+            EInkTheme::EditorialSwiss => "editorial_swiss",
+            EInkTheme::BraunHardware => "braun_hardware",
+            EInkTheme::PaperZen => "paper_zen",
+            EInkTheme::Rhythm => "rhythm",
+            EInkTheme::Grid => "grid",
             EInkTheme::Maison => "maison",
             EInkTheme::Noir => "noir",
             EInkTheme::Cover => "cover",
             EInkTheme::Studio => "studio",
             EInkTheme::GalleryLabel => "gallery_label",
-            EInkTheme::InkLandscape => "ink_landscape",
             EInkTheme::PoetryPage => "poetry_page",
             EInkTheme::Almanac => "almanac",
-            EInkTheme::EditorialSwiss => "editorial_swiss",
-            EInkTheme::BraunHardware => "braun_hardware",
-            EInkTheme::PaperZen => "paper_zen",
             EInkTheme::LabPanel => "lab_panel",
             EInkTheme::DotMatrix => "dot_matrix",
             EInkTheme::Broadsheet => "broadsheet",
@@ -105,16 +138,22 @@ impl EInkTheme {
         Self::ALL.iter().copied().find(|t| t.key() == key)
     }
 
-    fn index(self) -> usize {
-        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
-    }
-
+    /// Long-press on the device cycles through the curated set only; from a non-featured
+    /// theme it jumps back into the set.
     pub fn cycle_next(self) -> Self {
-        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+        let f = Self::featured();
+        match f.iter().position(|t| *t == self) {
+            Some(i) => f[(i + 1) % f.len()],
+            None => f[0],
+        }
     }
 
     pub fn cycle_prev(self) -> Self {
-        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
+        let f = Self::featured();
+        match f.iter().position(|t| *t == self) {
+            Some(i) => f[(i + f.len() - 1) % f.len()],
+            None => f[f.len() - 1],
+        }
     }
 }
 
@@ -554,7 +593,7 @@ impl Default for Settings {
             device_ip: String::new(),
             connection_mode: ConnectionMode::Active,
             auto_connect: false,
-            theme: EInkTheme::Maison,
+            theme: EInkTheme::LockScreen,
             image_format: EInkImageFormat::Gray16,
             animation_enabled: true,
             poll_interval_secs: 90,

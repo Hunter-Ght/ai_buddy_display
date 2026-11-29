@@ -91,38 +91,52 @@ impl AppController {
 
     pub async fn render_and_push(&self, force_push: bool) -> anyhow::Result<Vec<u8>> {
         let ctx = self.build_render_context().await;
-        let active_gallery_id = self.core.read().await.settings.gallery.active_item_id.clone();
+        let (active_gallery_id, format) = {
+            let core = self.core.read().await;
+            (
+                core.settings.gallery.active_item_id.clone(),
+                core.settings.image_format,
+            )
+        };
         let renderer = self.renderer.clone();
         let gallery = self.gallery.clone();
 
-        let png = tokio::task::spawn_blocking(move || {
-            if ctx.page == PageKind::Gallery {
-                let target_id = active_gallery_id.or_else(|| {
-                    gallery.load_items().into_iter().next().map(|it| it.id)
-                });
-                if let Some(id) = target_id {
-                    if let Ok((item, bytes)) = gallery.load_image_bytes(&id) {
-                        return crate::renderer::gallery::render_gallery_png(
-                            &renderer,
-                            &bytes,
-                            item.fit,
-                            item.tone,
-                            item.frame,
-                            &item.caption,
-                        );
+        let (png, preview) = tokio::task::spawn_blocking(move || {
+            let render = || {
+                if ctx.page == PageKind::Gallery {
+                    let target_id = active_gallery_id.or_else(|| {
+                        gallery.load_items().into_iter().next().map(|it| it.id)
+                    });
+                    if let Some(id) = target_id {
+                        if let Ok((item, bytes)) = gallery.load_image_bytes(&id) {
+                            return crate::renderer::gallery::render_gallery_png(
+                                &renderer,
+                                &bytes,
+                                item.fit,
+                                item.tone,
+                                item.frame,
+                                &item.caption,
+                            );
+                        }
                     }
                 }
-            }
-            renderer.render_png(&ctx)
+                renderer.render_png(&ctx)
+            };
+            let png = render()?;
+            let preview = zectrix_sdk::preview_png(&png, format.into(), None)?;
+            Ok::<_, anyhow::Error>((png, preview))
         })
         .await??;
 
-        let format = {
+        {
             let mut core = self.core.write().await;
-            core.last_preview_png = png.clone();
+            if core.settings.image_format != format {
+                // A newer gray-depth selection is already being rendered.
+                return Ok(png);
+            }
+            core.last_preview_png = preview;
             core.last_updated = Utc::now().timestamp();
-            core.settings.image_format
-        };
+        }
 
         self.device
             .send(DeviceCommand::PushFrame {
@@ -762,9 +776,13 @@ async fn preview_gallery_item_cmd(
 ) -> Result<String, String> {
     let gallery = ctrl.gallery.clone();
     let renderer = ctrl.renderer.clone();
+    let format = ctrl.core.read().await.settings.image_format.into();
     let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
         let (_item, bytes) = gallery.load_image_bytes(&id)?;
-        crate::renderer::gallery::render_gallery_png(&renderer, &bytes, fit, tone, frame, &caption)
+        let png = crate::renderer::gallery::render_gallery_png(
+            &renderer, &bytes, fit, tone, frame, &caption,
+        )?;
+        Ok(zectrix_sdk::preview_png(&png, format, None)?)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -834,7 +852,11 @@ async fn preview_gift_card(
     ctx.page = PageKind::GiftCard;
     ctx.gift_card = gift_card;
     let renderer = ctrl.renderer.clone();
-    let png = tokio::task::spawn_blocking(move || renderer.render_png(&ctx))
+    let format = ctrl.core.read().await.settings.image_format.into();
+    let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let png = renderer.render_png(&ctx)?;
+        Ok(zectrix_sdk::preview_png(&png, format, None)?)
+    })
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
@@ -1345,22 +1367,29 @@ pub fn run() {
             let open_item =
                 MenuItem::with_id(app, "open", "打开 NOTE4 主界面", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
-            let theme_items = EInkTheme::ALL
+            let make_theme_item = |t: &EInkTheme| {
+                MenuItem::with_id(app, format!("theme_{}", t.key()), t.label(), true, None::<&str>)
+            };
+            let featured_items = EInkTheme::featured()
                 .iter()
-                .map(|t| {
-                    MenuItem::with_id(
-                        app,
-                        format!("theme_{}", t.key()),
-                        t.label(),
-                        true,
-                        None::<&str>,
-                    )
-                })
+                .map(make_theme_item)
                 .collect::<Result<Vec<_>, _>>()?;
-            let theme_item_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = theme_items
+            let more_items = EInkTheme::ALL[EInkTheme::FEATURED_COUNT..]
+                .iter()
+                .map(make_theme_item)
+                .collect::<Result<Vec<_>, _>>()?;
+            let more_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = more_items
                 .iter()
                 .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
                 .collect();
+            let more_submenu = Submenu::with_items(app, "更多风格", true, &more_refs)?;
+            let theme_sep = PredefinedMenuItem::separator(app)?;
+            let mut theme_item_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = featured_items
+                .iter()
+                .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
+                .collect();
+            theme_item_refs.push(&theme_sep);
+            theme_item_refs.push(&more_submenu);
             let theme_submenu =
                 Submenu::with_items(app, "切换墨水屏风格", true, &theme_item_refs)?;
             let next_page_item = MenuItem::with_id(

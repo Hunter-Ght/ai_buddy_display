@@ -14,7 +14,7 @@
 
 <p>
   <a href="#-核心亮点">核心亮点</a> •
-  <a href="#-14-套墨水屏版式画廊">14 套墨水屏版式</a> •
+  <a href="#-墨水屏版式画廊精选-8-套--更多">墨水屏版式画廊</a> •
   <a href="#-图片库--v-极速贴图画廊">⌘V 极速贴图画廊</a> •
   <a href="#-送礼彩蛋12-款开箱电子墨水贺卡">12 款开箱贺卡</a> •
   <a href="#-物理按键与生命周期">物理按键</a> •
@@ -61,17 +61,65 @@
 | **🤖 多 Agent 状态实时伴随** | 本地 Hook 服务（`127.0.0.1:47890`）+ 本机自动跟随，实时捕捉 **Codex / Antigravity / Cindy / Claude Code** 的「运行中 / 等你确认 / 已完成 / 异常 / 待机」、子任务进度与 **Cindy 最新消息摘要**，抬头一眼掌握全局。 |
 | **📊 剩余额度「自动藏拙」** | Codex 读取本地会话遥测、Cindy 零配置只读同步实时 OAuth 额度快照与今日花费、Claude Code 无损旁路 `statusLine`、Antigravity 内置 2 步免命令行 `agy` 引导。**未安装或未登录的平台自动隐藏**，剩余卡片自动拉伸填满；过期重置窗口自动归满。 |
 | **🖼️ 图片库 & `⌘V` 极速贴图** | 看到一张架构图、截图或喜欢的照片？直接 **`⌘V`** 贴入画廊即刻在左侧 400×300 预览并推屏；支持 **文档锐化**、**美术馆 / 拍立得装裱**、**定时轮播**，以及 **Agent 活跃自动让路**。 |
-| **🎨 14 套墨水屏审美版式** | 从时装屋海报、东方水墨山水到极客调音台与晨报头版，每套均覆盖「总览 / 任务记事 / 额度详情」全部页面与 0–3 家额度自适应布局。 |
+| **🎨 精选 8 套 + 更多墨水屏版式** | 经典三套、iPhone 式「锁屏」「杂志锁屏」「便签」「实时活动」、致敬 Müller-Brockmann 的「节奏」等精选版式在前，其余收进「展示更多」；每套均覆盖「总览 / 任务记事 / 额度详情」全部页面与 0–3 家额度自适应布局。 |
 | **🎁 12 款开箱电子墨水贺卡** | 利用电子墨水屏**断电常显**的浪漫特性，送出前写好祝福或贴上照片推到小屏上，朋友拆箱第一眼就能看见你的心意。 |
 | **🔔 轻柔提示音 & 优雅生命周期** | 任务完成 / 等待审批时播放 16 kHz PCM 轻柔三和弦（支持 Mac 端直接试听与夜间免打扰）；一键安全配置自动生成 `.bak` 备份；合盖休眠前自动 `close()`，开盖唤醒自动重连。 |
 
 ---
 
-## 🎨 14 套墨水屏版式画廊
+## 🎨 墨水屏版式画廊（精选 8 套 + 更多）
 
 所有版式均针对 4.2 英寸反射式电子墨水屏的 **16 级灰阶（Gray16）** 与 **≥1px 笔画光学尺寸** 专门排版，在 Mac 软件端、顶部菜单栏或 **长按 NOTE4 侧边键** 三端实时联动切换。
 
-### 1. 时装屋系列（默认）
+### 精选 · 锁屏 / 实时活动（默认）
+> 照着每天看几十次的 iPhone 来设计，一秒看懂：「锁屏」是大时间 + 额度圆环（圆里写数字、下面写名字）+ 一条通知；「实时活动」像外卖进度卡：一个大动词、四步进度条、额度画成电池（「2 小时后回满」）。状态一律是「图标 + 中文动词」，「等你确认」永远反白最醒目。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="preview_gallery/theme_lock_screen_b_done_3q.png" alt="锁屏" /><br />
+      <sub><b>锁屏</b> · Lock Screen</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="preview_gallery/theme_live_activity_a_working_2q.png" alt="实时活动" /><br />
+      <sub><b>实时活动</b> · Live Activity</sub>
+    </td>
+  </tr>
+</table>
+
+### 精选 · 杂志锁屏 / 便签
+> 「杂志锁屏」和锁屏是同一套骨架，只把时间换成高反差的 Didone 衬线体、圆环变细、通知改成居中的杂志图注，看懂零成本，气质更高一档。「便签」是 AI 给你留的一张手写纸条：一句完整的中文说明进度（「优化渲染」做好了，有空来看看），左下角是状态，右下角是落款；需要确认时整张纸反白成黑底。称呼取自贺卡里填的名字。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="preview_gallery/theme_editorial_lock_b_done_3q.png" alt="杂志锁屏" /><br />
+      <sub><b>杂志锁屏</b> · Editorial Lock</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="preview_gallery/theme_note_a_working_2q.png" alt="便签" /><br />
+      <sub><b>便签</b> · Note</sub>
+    </td>
+  </tr>
+</table>
+
+### 节奏 / 构成
+> 让数据本身成为图形：「节奏」把三家额度画成同心弧（致敬 Müller-Brockmann 的音乐厅海报），「构成」用模块网格造出巨型数字（致敬 Wim Crouwel）。画廊精选顺序：瑞士极简 → 博朗仪表 → 和风纸墨 → 锁屏 → 杂志锁屏 → 便签 → 实时活动 → 节奏，「构成」「STUDIO」等其余版式在「展示更多」中。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="preview_gallery/theme_rhythm_b_done_3q.png" alt="节奏" /><br />
+      <sub><b>节奏</b> · Rhythm</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="preview_gallery/theme_grid_a_working_2q.png" alt="构成" /><br />
+      <sub><b>构成</b> · Grid</sub>
+    </td>
+  </tr>
+</table>
+
+### 1. 时装屋系列
 > 欧洲奢侈品与科技品牌海报语言：宽字距字标、Didone 巨型数字、高对比黑幕与时装刊头。每套都支持「总览 / 任务记事 / 额度详情」三页切换：
 
 <table>
@@ -91,24 +139,20 @@
   </tr>
 </table>
 
-### 2. 文艺系列 · 展签 / 数据山水 / 诗页 / 月令
-> 把 AI 额度与工作状态翻译成展签小红点、远近水墨山峦、二十四节气古诗与传统老黄历的「宜 / 忌」。
+### 2. 文艺系列 · 展签 / 诗页 / 月令
+> 把 AI 额度与工作状态翻译成展签小红点、二十四节气古诗与老黄历式的「宜 / 忌」。
 
 <table>
   <tr>
-    <td align="center" width="25%">
+    <td align="center" width="33.3%">
       <img src="preview_gallery/theme_gallery_label_b_done_3q.png" alt="展签" /><br />
       <sub><b>展签</b> · Gallery Label</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="preview_gallery/theme_ink_landscape_a_working_2q.png" alt="数据山水" /><br />
-      <sub><b>数据山水</b> · Ink Landscape</sub>
-    </td>
-    <td align="center" width="25%">
+    <td align="center" width="33.3%">
       <img src="preview_gallery/theme_poetry_page_b_done_3q.png" alt="诗页" /><br />
       <sub><b>诗页</b> · Poetry Page</sub>
     </td>
-    <td align="center" width="25%">
+    <td align="center" width="33.3%">
       <img src="preview_gallery/theme_almanac_a_working_2q.png" alt="月令" /><br />
       <sub><b>月令</b> · Almanac</sub>
     </td>
@@ -262,7 +306,7 @@
 | 硬件操作 | 触发效果 |
 | :--- | :--- |
 | **侧边上 / 下键 · 短按** | 循环切换页面：**① 综合总览 → ② 任务时间线 → ③ 额度详情**（图片库有图时自动加入 **④ 照片画廊**） |
-| **侧边上 / 下键 · 长按** | 直接在硬件上循环切换 **14 套墨水屏版式**，Mac 软件端同步更新 |
+| **侧边上 / 下键 · 长按** | 直接在硬件上循环切换 **8 套精选墨水屏版式**，Mac 软件端同步更新 |
 | **正面圆形确认键 · 短按** | 在 AI 看板页立即刷新额度并将「已完成」标记已读；**在照片画廊页按一下切换下一张图片** |
 | **顶部菜单栏小图标** | 左键直接唤出快捷菜单（打开主界面 / 换肤 / 翻页 / 刷新 / 断开 / 彻底退出 `⌘Q`） |
 | **合盖休眠 / 退出伴侣** | 优雅调用 `close()` 释放设备，NOTE4 立刻体面退回原厂时钟；开盖唤醒后自动重连 |

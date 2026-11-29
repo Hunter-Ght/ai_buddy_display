@@ -45,6 +45,72 @@ type StudioSubTab = "gallery" | "gift";
 
 const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[] = [
   {
+    id: "editorial_swiss",
+    title: "瑞士极简杂志",
+    en: "Editorial Swiss",
+    sub: "黑白反差印章 + 刻度条",
+  },
+  {
+    id: "braun_hardware",
+    title: "博朗工业仪表",
+    en: "Braun Hardware",
+    sub: "离散块状仪表 + 定位角标",
+  },
+  {
+    id: "paper_zen",
+    title: "和风纸墨治愈",
+    en: "Paper Zen",
+    sub: "文楷标题 + 双线信笺 + 柔润胶囊",
+  },
+  {
+    id: "lock_screen",
+    title: "锁屏",
+    en: "Lock Screen",
+    sub: "像 iPhone 锁屏 · 额度圆环 + 一条通知",
+  },
+  {
+    id: "editorial_lock",
+    title: "杂志锁屏",
+    en: "Editorial Lock",
+    sub: "锁屏骨架 + Didone 衬线时间 · 细圆环与杂志图注",
+  },
+  {
+    id: "note",
+    title: "便签",
+    en: "Note",
+    sub: "AI 给你留一张手写纸条 · 一句话说清进度",
+  },
+  {
+    id: "live_activity",
+    title: "实时活动",
+    en: "Live Activity",
+    sub: "像外卖进度卡 · 四步进度 + 额度电池",
+  },
+  {
+    id: "rhythm",
+    title: "节奏",
+    en: "Rhythm",
+    sub: "致敬 Müller-Brockmann · 额度化作同心弧",
+  },
+  {
+    id: "grid",
+    title: "构成",
+    en: "Grid",
+    sub: "致敬 Wim Crouwel · 网格构造的巨型数字",
+  },
+  {
+    id: "studio",
+    title: "STUDIO",
+    en: "极简科技",
+    sub: "双色标题 · 超细巨型数字",
+  },
+  {
+    id: "gallery_label",
+    title: "展签",
+    en: "Gallery Label",
+    sub: "美术馆作品说明牌 · 完成即打上小红点",
+  },
+  {
     id: "maison",
     title: "MAISON",
     en: "香氛海报",
@@ -63,24 +129,6 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
     sub: "时装杂志刊头 · 额度写成封面标题",
   },
   {
-    id: "studio",
-    title: "STUDIO",
-    en: "极简科技",
-    sub: "双色标题 · 超细巨型数字",
-  },
-  {
-    id: "gallery_label",
-    title: "展签",
-    en: "Gallery Label",
-    sub: "美术馆作品说明牌 · 完成即打上小红点",
-  },
-  {
-    id: "ink_landscape",
-    title: "数据山水",
-    en: "Ink Landscape",
-    sub: "额度化作远山 · 舟行为忙 · 月升为成",
-  },
-  {
     id: "poetry_page",
     title: "诗页",
     en: "Poetry Page",
@@ -91,24 +139,6 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
     title: "月令",
     en: "Almanac",
     sub: "大字日历 · 随 Agent 状态变化的宜与忌",
-  },
-  {
-    id: "editorial_swiss",
-    title: "瑞士极简杂志",
-    en: "Editorial Swiss",
-    sub: "黑白反差印章 + 刻度条",
-  },
-  {
-    id: "braun_hardware",
-    title: "博朗工业仪表",
-    en: "Braun Hardware",
-    sub: "离散块状仪表 + 定位角标",
-  },
-  {
-    id: "paper_zen",
-    title: "和风纸墨治愈",
-    en: "Paper Zen",
-    sub: "文楷标题 + 双线信笺 + 柔润胶囊",
   },
   {
     id: "lab_panel",
@@ -129,6 +159,9 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[]
     sub: "宋体报头 + 头条号外 + 额度行情栏",
   },
 ];
+
+/** The curated set shown by default; must match `EInkTheme::FEATURED_COUNT` on the Rust side. */
+const FEATURED_THEME_COUNT = 8;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },
@@ -214,6 +247,7 @@ export default function App() {
   const [galleryTone, setGalleryTone] = useState<GalleryTone>("document");
   const [galleryFrame, setGalleryFrame] = useState<GalleryFrame>("borderless");
   const [galleryCaption, setGalleryCaption] = useState("");
+  const [galleryPreviewError, setGalleryPreviewError] = useState(false);
   const [galleryPreviewB64, setGalleryPreviewB64] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [ipDraft, setIpDraft] = useState("");
@@ -226,11 +260,14 @@ export default function App() {
     photo_base64: null,
   });
   const [demoSelected, setDemoSelected] = useState("live");
+  const [giftPreviewError, setGiftPreviewError] = useState(false);
   const [giftPreviewB64, setGiftPreviewB64] = useState<string | null>(null);
   const [giftThumbs, setGiftThumbs] = useState<Record<string, string>>({});
+  const [showMoreThemes, setShowMoreThemes] = useState(false);
   const [installingAgy, setInstallingAgy] = useState(false);
   const [agyError, setAgyError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [savingImageFormat, setSavingImageFormat] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -288,10 +325,13 @@ export default function App() {
     };
   }, []);
 
+  const imageFormat = snap?.settings.image_format;
+
   // Live 400x300 preview on the left NOTE4 bezel whenever user is editing the Gift Card sub-tab!
   useEffect(() => {
+    setGiftPreviewError(false);
+    setGiftPreviewB64(null);
     if (tab !== "gift" || studioSubTab !== "gift") {
-      setGiftPreviewB64(null);
       return;
     }
     let cancelled = false;
@@ -300,6 +340,7 @@ export default function App() {
         const b64 = await invoke<string>("preview_gift_card", { giftCard: giftDraft });
         if (!cancelled) setGiftPreviewB64(b64);
       } catch (e) {
+        if (!cancelled) setGiftPreviewError(true);
         console.error("Gift card live preview failed:", e);
       }
     }, 140);
@@ -307,12 +348,13 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [tab, studioSubTab, giftDraft]);
+  }, [tab, studioSubTab, giftDraft, imageFormat]);
 
   // Live 400x300 preview for the selected Gallery photo/diagram!
   useEffect(() => {
+    setGalleryPreviewError(false);
+    setGalleryPreviewB64(null);
     if (tab !== "gift" || studioSubTab !== "gallery" || !selectedGalleryId) {
-      setGalleryPreviewB64(null);
       return;
     }
     let cancelled = false;
@@ -327,6 +369,7 @@ export default function App() {
         });
         if (!cancelled) setGalleryPreviewB64(b64);
       } catch (e) {
+        if (!cancelled) setGalleryPreviewError(true);
         console.error("Gallery live preview failed:", e);
       }
     }, 120);
@@ -334,7 +377,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [tab, studioSubTab, selectedGalleryId, galleryFit, galleryTone, galleryFrame, galleryCaption]);
+  }, [tab, studioSubTab, selectedGalleryId, galleryFit, galleryTone, galleryFrame, galleryCaption, imageFormat]);
 
   // Global Cmd+V clipboard image paste whenever user is in Gallery sub-tab
   useEffect(() => {
@@ -840,32 +883,47 @@ export default function App() {
     );
   };
 
-  const renderThemeGallery = () => (
-    <div className="theme-gallery">
-      {THEME_OPTIONS.map((opt) => {
-        const isActive = snap.settings.theme === opt.id;
-        const thumb = themeThumbs[opt.id];
-        return (
-          <button
-            key={opt.id}
-            className={`theme-card ${isActive ? "active" : ""}`}
-            onClick={() => updateSettings({ theme: opt.id }, `已切换为「${opt.title}」`)}
-          >
-            <div className="theme-thumb">
-              {thumb && <img src={`data:image/png;base64,${thumb}`} alt={opt.title} />}
-            </div>
-            <div className="theme-meta">
-              <div className="theme-name-row">
-                <span className="theme-name">{opt.title}</span>
-                {isActive && <span className="theme-active-tag">使用中</span>}
-              </div>
-              <span className="theme-desc">{opt.sub}</span>
-            </div>
+  const renderThemeCard = (opt: (typeof THEME_OPTIONS)[number]) => {
+    const isActive = snap.settings.theme === opt.id;
+    const thumb = themeThumbs[opt.id];
+    return (
+      <button
+        key={opt.id}
+        className={`theme-card ${isActive ? "active" : ""}`}
+        onClick={() => updateSettings({ theme: opt.id }, `已切换为「${opt.title}」`)}
+      >
+        <div className="theme-thumb">
+          {thumb && <img src={`data:image/png;base64,${thumb}`} alt={opt.title} />}
+        </div>
+        <div className="theme-meta">
+          <div className="theme-name-row">
+            <span className="theme-name">{opt.title}</span>
+            {isActive && <span className="theme-active-tag">使用中</span>}
+          </div>
+          <span className="theme-desc">{opt.sub}</span>
+        </div>
+      </button>
+    );
+  };
+
+  const renderThemeGallery = () => {
+    const featured = THEME_OPTIONS.slice(0, FEATURED_THEME_COUNT);
+    const more = THEME_OPTIONS.slice(FEATURED_THEME_COUNT);
+    // Keep the active theme visible even when it lives in the "more" section.
+    const activeInMore = more.some((t) => t.id === snap.settings.theme);
+    const expanded = showMoreThemes || activeInMore;
+    return (
+      <>
+        <div className="theme-gallery">{featured.map(renderThemeCard)}</div>
+        {expanded && <div className="theme-gallery">{more.map(renderThemeCard)}</div>}
+        {more.length > 0 && !activeInMore && (
+          <button className="btn btn-ghost theme-more-btn" onClick={() => setShowMoreThemes((v) => !v)}>
+            {showMoreThemes ? "收起" : `展示更多（${more.length} 套）`}
           </button>
-        );
-      })}
-    </div>
-  );
+        )}
+      </>
+    );
+  };
 
   return (
     <div className="app-shell">
@@ -928,12 +986,18 @@ export default function App() {
               <div className="note4-bezel">
                 <div className="note4-screen">
                   {(() => {
-                    const activePreview =
-                      tab === "gift" && studioSubTab === "gift" && giftPreviewB64
-                        ? giftPreviewB64
-                        : tab === "gift" && studioSubTab === "gallery" && galleryPreviewB64
+                    const editingGift = tab === "gift" && studioSubTab === "gift";
+                    const editingGallery = tab === "gift" && studioSubTab === "gallery" && selectedGalleryId;
+                    const activePreview = editingGift
+                      ? giftPreviewB64
+                      : editingGallery
                         ? galleryPreviewB64
                         : snap.preview_png_base64;
+                    const previewFailed = editingGift ? giftPreviewError : editingGallery && galleryPreviewError;
+                    if (previewFailed) return <span role="status">无法生成预览</span>;
+                    if (!activePreview && (editingGift || editingGallery)) {
+                      return <span role="status">正在生成预览…</span>;
+                    }
                     return activePreview ? (
                       <img
                         src={`data:image/png;base64,${activePreview}`}
@@ -1028,7 +1092,7 @@ export default function App() {
               title="点击体验：相当于长按 NOTE4 侧边键"
             >
               <span className="key-guide-k">侧键 · 长按</span>
-              <span className="key-guide-v">切换 14 套风格</span>
+              <span className="key-guide-v">切换 8 套精选风格</span>
             </button>
             <button
               className="key-guide-cell"
@@ -1378,7 +1442,16 @@ export default function App() {
                         className={`pill-btn ${
                           snap.settings.image_format === fmt ? "active" : ""
                         }`}
-                        onClick={() => updateSettings({ image_format: fmt })}
+                        disabled={savingImageFormat}
+                        onClick={async () => {
+                          if (fmt === imageFormat) return;
+                          setSavingImageFormat(true);
+                          try {
+                            await updateSettings({ image_format: fmt });
+                          } finally {
+                            setSavingImageFormat(false);
+                          }
+                        }}
                       >
                         {fmt.toUpperCase()}
                       </button>
@@ -2009,9 +2082,7 @@ export default function App() {
                   <div className="faq-item">
                     <span className="faq-q">侧边上 / 下键 · 长按</span>
                     <span className="faq-a">
-                      直接在硬件上循环切换 14 套墨水屏风格：<strong>MAISON</strong> → <strong>NOIR</strong> → <strong>COVER</strong> → <strong>STUDIO</strong> → <strong>展签</strong> → <strong>数据山水</strong> → <strong>诗页</strong> → <strong>月令</strong> → <strong>瑞士极简</strong> → <strong>博朗仪表</strong> →{" "}
-                      <strong>和风纸墨</strong> → <strong>极客调音台</strong> → <strong>像素点阵</strong> →{" "}
-                      <strong>晨报头版</strong>，Mac 软件端同步更新。
+                      直接在硬件上循环切换 8 套精选墨水屏风格：<strong>瑞士极简</strong> → <strong>博朗仪表</strong> → <strong>和风纸墨</strong> → <strong>锁屏</strong> → <strong>杂志锁屏</strong> → <strong>便签</strong> → <strong>实时活动</strong> → <strong>节奏</strong>，Mac 软件端同步更新。
                     </span>
                   </div>
                   <div className="faq-item">

@@ -10,11 +10,13 @@ use crate::models::{
     GiftCardConfig, GiftCardFrame, PageKind, ProviderQuota, RenderContext,
 };
 
+mod apple;
 mod artsy;
 pub mod gallery;
 mod gifts;
 mod kit;
 mod maison;
+mod modern;
 mod themes;
 
 pub const CANVAS_W: u32 = 400;
@@ -115,7 +117,12 @@ fn theme_palette(theme: EInkTheme) -> Palette {
         | EInkTheme::Cover
         | EInkTheme::Studio
         | EInkTheme::GalleryLabel
-        | EInkTheme::InkLandscape
+        | EInkTheme::LockScreen
+        | EInkTheme::LiveActivity
+        | EInkTheme::EditorialLock
+        | EInkTheme::Note
+        | EInkTheme::Rhythm
+        | EInkTheme::Grid
         | EInkTheme::PoetryPage
         | EInkTheme::Almanac => Palette {
             bg: "#FFFFFF",
@@ -215,7 +222,11 @@ fn build_svg(ctx: &RenderContext) -> String {
     }
 
     // Literary / luxury themes own every page (overview, journal, allowance).
-    if let Some(svg) = maison::render(ctx).or_else(|| artsy::render(ctx)) {
+    if let Some(svg) = apple::render(ctx)
+        .or_else(|| modern::render(ctx))
+        .or_else(|| maison::render(ctx))
+        .or_else(|| artsy::render(ctx))
+    {
         return svg;
     }
 
@@ -1250,7 +1261,12 @@ fn draw_progress_bar(
         | EInkTheme::Cover
         | EInkTheme::Studio
         | EInkTheme::GalleryLabel
-        | EInkTheme::InkLandscape
+        | EInkTheme::LockScreen
+        | EInkTheme::LiveActivity
+        | EInkTheme::EditorialLock
+        | EInkTheme::Note
+        | EInkTheme::Rhythm
+        | EInkTheme::Grid
         | EInkTheme::PoetryPage
         | EInkTheme::Almanac => {
             let rx = h / 2;

@@ -1,11 +1,16 @@
 export type ConnectionMode = "active" | "passive";
 export type EInkTheme =
+  | "lock_screen"
+  | "live_activity"
+  | "editorial_lock"
+  | "note"
   | "maison"
   | "noir"
   | "cover"
   | "studio"
   | "gallery_label"
-  | "ink_landscape"
+  | "rhythm"
+  | "grid"
   | "poetry_page"
   | "almanac"
   | "editorial_swiss"

@@ -206,6 +206,14 @@ body,
   position: relative;
 }
 
+.note4-screen > [role="status"] {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: #30342d;
+  font-size: 12px;
+}
+
 .note4-screen img {
   width: 100%;
   height: 100%;
@@ -1280,4 +1288,9 @@ body,
   padding: 2px 6px;
   border-radius: 5px;
   letter-spacing: 0.03em;
+}
+
+.theme-more-btn {
+  align-self: center;
+  margin-top: 2px;
 }

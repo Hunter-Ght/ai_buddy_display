@@ -2,16 +2,12 @@
 //! a dashboard and renders all three pages (overview, journal, allowance) in its own language:
 //!
 //! * `GalleryLabel` (展签)   – museum wall label; finished work gets the gallery "red dot".
-//! * `InkLandscape` (数据山水) – generated ink-wash mountains whose heights are the AI allowances;
-//!   a boat drifts while an agent works, the moon rises when it finishes.
 //! * `PoetryPage` (诗页)     – a classical line for the current solar term, status as a footnote.
 //! * `Almanac` (月令)        – tear-off calendar with status-aware 宜 / 忌.
 
-use std::fmt::Write as _;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 
-use super::esc;
 use super::kit::{self, TextStyle, FANG, GARA, SONG};
 use super::select_primary_and_active_tasks;
 use crate::models::{AgentStatus, AgentTask, EInkTheme, PageKind, ProviderQuota, RenderContext};
@@ -24,7 +20,7 @@ const FAINT: &str = "#CFCFCF";
 pub fn render(ctx: &RenderContext) -> Option<String> {
     if !matches!(
         ctx.theme,
-        EInkTheme::GalleryLabel | EInkTheme::InkLandscape | EInkTheme::PoetryPage | EInkTheme::Almanac
+        EInkTheme::GalleryLabel | EInkTheme::PoetryPage | EInkTheme::Almanac
     ) {
         return None;
     }
@@ -33,7 +29,6 @@ pub fn render(ctx: &RenderContext) -> Option<String> {
         PageKind::QuotaDetail => allowance_page(ctx),
         _ => match ctx.theme {
             EInkTheme::GalleryLabel => gallery_label(ctx),
-            EInkTheme::InkLandscape => ink_landscape(ctx),
             EInkTheme::PoetryPage => poetry_page(ctx),
             _ => almanac(ctx),
         },
@@ -329,67 +324,6 @@ fn hair_meter(s: &mut String, x: f32, y: f32, w: f32, p: u8) {
     kit::rect(s, x, y - 0.6, fw, 2.6, 0.0, INK);
 }
 
-fn seal(s: &mut String, x: f32, y: f32, size: f32, ch: &str) {
-    kit::rect(s, x, y, size, size, 2.0, "#262626");
-    kit::rect_stroke(s, x + 2.0, y + 2.0, size - 4.0, size - 4.0, 1.0, "#BDBDBD", 0.6);
-    kit::text(
-        s,
-        x + size / 2.0,
-        y + size * 0.73,
-        TextStyle::new(SONG, size * 0.62, 700, "#F2F2F2").middle(),
-        ch,
-    );
-}
-
-/// Vertical text (top → bottom). Latin runs are rotated 90°. Returns the height used.
-fn vtext(s: &mut String, cx: f32, top: f32, size: f32, family: &str, fill: &str, text: &str, max_h: f32) -> f32 {
-    let step = size * 1.12;
-    let mut y = top;
-    let mut run = String::new();
-    let flush = |s: &mut String, run: &mut String, y: &mut f32| -> bool {
-        if run.trim().is_empty() {
-            run.clear();
-            return true;
-        }
-        let r = run.trim().to_string();
-        let h = kit::width(&r, size * 0.9) + size * 0.3;
-        if *y + h > top + max_h {
-            run.clear();
-            return false;
-        }
-        let cy = *y + h / 2.0;
-        let _ = write!(
-            s,
-            r##"<text x="{cx:.1}" y="{:.1}" transform="rotate(90 {cx:.1} {cy:.1})" font-family="{family}" font-size="{:.1}" fill="{fill}" text-anchor="middle">{}</text>"##,
-            cy + size * 0.32,
-            size * 0.9,
-            esc(&r)
-        );
-        *y += h;
-        run.clear();
-        true
-    };
-    for c in text.chars() {
-        if c.is_ascii() {
-            run.push(c);
-            continue;
-        }
-        if !flush(s, &mut run, &mut y) {
-            break;
-        }
-        if "，。、；：！？".contains(c) {
-            continue; // inscriptions traditionally omit punctuation
-        }
-        if y + step > top + max_h {
-            break;
-        }
-        kit::text(s, cx, y + size * 0.88, TextStyle::new(family, size, 400, fill).middle(), &c.to_string());
-        y += step;
-    }
-    flush(s, &mut run, &mut y);
-    y - top
-}
-
 // ===========================================================================
 // 1. 展签 Gallery Label
 // ===========================================================================
@@ -545,200 +479,6 @@ fn gallery_label(ctx: &RenderContext) -> String {
             kit::text(&mut s, cx + col - 14.0, 271.0, TextStyle::new(FANG, 11.0, 400, SOFT).end(), &cn_pct(p));
             hair_meter(&mut s, cx, 280.0, col - 14.0, p);
         }
-    }
-    s.push_str("</svg>");
-    s
-}
-
-// ===========================================================================
-// 2. 数据山水 Ink Landscape
-// ===========================================================================
-
-/// Smooth ridge height profile in 0..1 from a few seeded sine octaves and a peak envelope.
-/// Mountain silhouette height in 0..1: a main peak and a secondary peak (sharp-ish envelopes),
-/// broad seeded undulation, plus ridged high-frequency detail for brush-like crags.
-fn ridge_profile(seed: u64, x: f32, peak_x: f32) -> f32 {
-    let mut rng = kit::Rng::new(seed);
-    let p2 = (peak_x + 120.0 + rng.next_f() * 120.0) % 420.0;
-    let main = (-((x - peak_x).abs() / 85.0).powf(1.5)).exp();
-    let second = 0.62 * (-((x - p2).abs() / 60.0).powf(1.4)).exp();
-    let mut broad = 0.0;
-    for oct in 0..2 {
-        let f = 0.009 * (2.1f32).powi(oct);
-        broad += ((x * f + rng.next_f() * 6.28).sin() * 0.5 + 0.5) / (oct + 1) as f32;
-    }
-    let mut crag = 0.0;
-    for oct in 0..3 {
-        let f = 0.045 * (2.0f32).powi(oct);
-        let r = 1.0 - (x * f + rng.next_f() * 6.28).sin().abs();
-        crag += r * r / (2.0f32).powi(oct);
-    }
-    (main.max(second) * 0.62 + broad / 1.5 * 0.22 + crag / 1.75 * 0.16).min(1.0)
-}
-
-fn ink_landscape(ctx: &RenderContext) -> String {
-    let mut s = String::with_capacity(28_000);
-    kit::svg_open(&mut s, "#FFFFFF");
-    let h = hero(ctx);
-    let day_seed = kit::seed(&local(ctx.now_ts).format("%Y-%m-%d").to_string());
-
-    // Error: fine slanted rain in the sky (drawn first so mountains sit in front)
-    if h.status == AgentStatus::Error {
-        let mut rng = kit::Rng::new(day_seed ^ 0xbeef);
-        for _ in 0..46 {
-            let x = rng.next_f() * 400.0;
-            let y = 20.0 + rng.next_f() * 190.0;
-            kit::line(&mut s, x, y, x - 5.0, y + 14.0, "#B5B5B5", 0.9);
-        }
-    }
-
-    // Moon (done) — upper left, away from the inscription
-    if h.status == AgentStatus::Done {
-        if h.fresh_done {
-            kit::circle(&mut s, 92.0, 70.0, 19.0, "#3C3C3C");
-        } else {
-            kit::circle(&mut s, 92.0, 70.0, 19.0, "#E2E2E2");
-            kit::ring(&mut s, 92.0, 70.0, 19.0, "#BDBDBD", 0.8);
-        }
-    }
-    // Waiting: two returning geese
-    if h.status == AgentStatus::Waiting {
-        for (bx, by, sc) in [(118.0, 66.0, 1.0), (140.0, 78.0, 0.75)] {
-            let _ = write!(
-                s,
-                r##"<path d="M{:.1} {:.1} q{:.1} {:.1} {:.1} {:.1} q{:.1} {:.1} {:.1} {:.1}" fill="none" stroke="#333" stroke-width="1.6" stroke-linecap="round"/>"##,
-                bx - 9.0 * sc,
-                by - 3.0 * sc,
-                5.0 * sc,
-                0.0,
-                9.0 * sc,
-                4.0 * sc,
-                4.0 * sc,
-                -4.0 * sc,
-                9.0 * sc,
-                -4.0 * sc
-            );
-        }
-    }
-
-    // Mountains: far → near. Each quota becomes one ridge, its height = remaining share.
-    let layers = [
-        ("#C9C9C9", 205.0, 150.0, 0.0),
-        ("#8A8A8A", 232.0, 260.0, 0.35),
-        ("#383838", 258.0, 90.0, 0.65),
-    ];
-    let quotas = &ctx.active_quotas;
-    s.push_str("<defs>");
-    for (i, (color, _, _, _)) in layers.iter().enumerate() {
-        let _ = write!(
-            s,
-            r##"<linearGradient id="mist{i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{color}"/><stop offset="0.55" stop-color="{color}" stop-opacity="0.55"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>"##
-        );
-    }
-    s.push_str("</defs>");
-    for (i, (color, base, peak_x, _)) in layers.iter().enumerate() {
-        let real = i < quotas.len();
-        let p = if real { pct(&quotas[i]) } else { [55u8, 70, 40][i] };
-        let faint_only = !real && !quotas.is_empty();
-        let amp = 22.0 + p as f32 * 1.05;
-        let seed = day_seed.wrapping_add(i as u64 * 7919);
-        let mut d = format!("M-6 {:.1} ", base + 50.0);
-        let mut top_pts = Vec::new();
-        let mut x = -6.0;
-        while x <= 406.0 {
-            let y = base - amp * ridge_profile(seed, x, *peak_x);
-            top_pts.push((x, y));
-            let _ = write!(d, "L{x:.1} {y:.1} ");
-            x += 4.0;
-        }
-        let _ = write!(d, "L406 {:.1} Z", base + 50.0);
-        if faint_only {
-            // Not a data layer: keep the painting complete with a whisper of mist.
-            let _ = write!(s, r##"<path d="{d}" fill="url(#mist{i})" opacity="0.28"/>"##);
-            continue;
-        }
-        let _ = write!(s, r##"<path d="{d}" fill="url(#mist{i})"/>"##);
-        // ink ridge line (皴笔) slightly darker than the wash
-        let mut ridge = String::new();
-        for (j, (x, y)) in top_pts.iter().enumerate() {
-            let _ = write!(ridge, "{}{x:.1} {y:.1} ", if j == 0 { "M" } else { "L" });
-        }
-        let stroke = ["#9A9A9A", "#555555", "#111111"][i];
-        let _ = write!(s, r##"<path d="{ridge}" fill="none" stroke="{stroke}" stroke-width="{}" stroke-linejoin="round"/>"##, [0.8, 1.0, 1.4][i]);
-        let _ = color;
-    }
-
-    // Water ripples
-    let mut rng = kit::Rng::new(day_seed ^ 0x77);
-    for _ in 0..14 {
-        let x = 20.0 + rng.next_f() * 340.0;
-        let y = 272.0 + rng.next_f() * 12.0;
-        let w = 10.0 + rng.next_f() * 26.0;
-        kit::line(&mut s, x, y, x + w, y, "#BDBDBD", 0.8);
-    }
-
-    // Boat drifting while working
-    if h.status == AgentStatus::Working {
-        let bx = 46.0 + (ctx.anim_frame % 6) as f32 * 46.0;
-        let by = 268.0;
-        let _ = write!(
-            s,
-            r##"<path d="M{a:.1} {by} Q{bx:.1} {c:.1} {b:.1} {by} Z" fill="#1A1A1A"/><line x1="{bx:.1}" y1="{by}" x2="{m:.1}" y2="{t:.1}" stroke="#1A1A1A" stroke-width="1"/><circle cx="{f:.1}" cy="{fy:.1}" r="2" fill="#1A1A1A"/>"##,
-            a = bx - 15.0,
-            b = bx + 15.0,
-            c = by + 6.0,
-            m = bx + 2.0,
-            t = by - 16.0,
-            f = bx - 5.0,
-            fy = by - 4.0
-        );
-        kit::line(&mut s, bx - 20.0, by + 7.0, bx + 22.0, by + 7.0, "#9A9A9A", 0.7);
-    }
-
-    // Inscription (题款), vertical, top-right
-    let phrase = match h.status {
-        _ if h.active.len() > 1 => "众舟同行",
-        AgentStatus::Working => "舟行中",
-        AgentStatus::Waiting => "待君归",
-        AgentStatus::Done if h.fresh_done => "月已升",
-        AgentStatus::Done => "月明",
-        AgentStatus::Error => "风雨骤",
-        AgentStatus::Idle => "山空",
-    };
-    let used = vtext(&mut s, 370.0, 22.0, 17.0, FANG, INK, phrase, 120.0);
-    let second = match h.task {
-        Some(t) if h.status != AgentStatus::Idle => t.title.clone(),
-        _ => term_line(ctx.now_ts).0,
-    };
-    let used2 = vtext(&mut s, 346.0, 26.0, 12.0, FANG, SOFT, &second, 150.0);
-    let third = match h.task {
-        Some(t) if h.status == AgentStatus::Done => format!("{}成", cn_clock(t.finished_at.unwrap_or(t.updated_at))),
-        Some(t) if h.status != AgentStatus::Idle => format!("{} {}", t.agent, task_duration(t, ctx.now_ts)),
-        _ => cn_clock(ctx.now_ts),
-    };
-    let used3 = vtext(&mut s, 326.0, 26.0, 10.0, FANG, MUTED, &third, 130.0);
-    let seal_y = 22.0 + used.max(used2 + 4.0).max(used3 + 4.0) + 8.0;
-    seal(&mut s, 359.0, seal_y.min(176.0), 22.0, status_char(h.status));
-
-    // Top-left small date
-    kit::text(
-        &mut s,
-        28.0,
-        32.0,
-        TextStyle::new(FANG, 10.5, 400, MUTED),
-        &format!("{} · {}{}", term_line(ctx.now_ts).0, local(ctx.now_ts).format("%H:%M"), quiet_notes(ctx)),
-    );
-
-    // Legend over the water
-    if !quotas.is_empty() {
-        let names = ["远山", "中山", "近山"];
-        let legend: Vec<String> = quotas
-            .iter()
-            .take(3)
-            .enumerate()
-            .map(|(i, q)| format!("{} {} {}", names[i], q.name, cn_pct(pct(q))))
-            .collect();
-        kit::text(&mut s, 28.0, 294.0, TextStyle::new(FANG, 9.0, 400, MUTED), &kit::fit(&legend.join(" · "), 9.0, 344.0));
     }
     s.push_str("</svg>");
     s

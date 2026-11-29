@@ -587,7 +587,7 @@ fn studio(ctx: &RenderContext) -> String {
 // ===========================================================================
 
 fn numeral_font(ctx: &RenderContext) -> (&'static str, u16) {
-    if ctx.theme == EInkTheme::Studio {
+    if matches!(ctx.theme, EInkTheme::Studio | EInkTheme::Rhythm | EInkTheme::Grid) {
         (GROT_DISPLAY, 200)
     } else {
         (DIDONE_T, 400)
@@ -602,7 +602,7 @@ fn page_head(s: &mut String, ctx: &RenderContext, en: &str, cn: &str, idx: &str)
     tt(s, 200.0, 290.0, 6.5, 400, GROT, MUTED, 2.4, Al::C, idx);
 }
 
-fn journal(ctx: &RenderContext) -> String {
+pub(super) fn journal(ctx: &RenderContext) -> String {
     let mut s = String::with_capacity(10_000);
     kit::svg_open(&mut s, "#FFFFFF");
     page_head(&mut s, ctx, "JOURNAL", "记事", "02 / 03");
@@ -649,7 +649,7 @@ fn journal(ctx: &RenderContext) -> String {
     s
 }
 
-fn allowance(ctx: &RenderContext) -> String {
+pub(super) fn allowance(ctx: &RenderContext) -> String {
     let mut s = String::with_capacity(10_000);
     kit::svg_open(&mut s, "#FFFFFF");
     page_head(&mut s, ctx, "ALLOWANCE", "余量", "03 / 03");

@@ -1,10 +1,10 @@
 //! Character themes: 噜噜 and 豆姐 keep you company on the e-ink screen.
 //!
-//! The character is a pre-processed greyscale sticker (precise cut-out, soft tone mapping,
-//! bold outline) bundled with the app. Layout is the same for both: the character on the
-//! left, a speech bubble that says the status in the character's own voice, and a plain
-//! status line + labelled quota bars on the right, so it stays readable at a glance.
-//! "等你确认" inverts the bubble, exactly like the other glanceable themes.
+//! Each character ships with 5 state-matched greyscale stickers (`Working`, `Waiting`,
+//! `Done`, `Error`, `Idle`) rendered with matching cut-out, E-Ink tone curve, and bold
+//! sticker outline. Layout stays glanceable: expressive character on the left, an
+//! in-character speech bubble (inverting on `Waiting`), and status + labelled quota bars
+//! on the right.
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -20,23 +20,72 @@ const GREY: &str = "#6E6E6E";
 const LIGHT: &str = "#D4D4D4";
 const WHITE: &str = "#FFFFFF";
 
-static LULU_PNG: &[u8] = include_bytes!("../../assets/characters/lulu.png");
-static DOU_PNG: &[u8] = include_bytes!("../../assets/characters/doujie.png");
+// 噜噜 — 5 state expressions (original lulu.png starry eyes shines as Waiting)
+static LULU_WORKING_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_working.png");
+static LULU_WAITING_PNG: &[u8] = include_bytes!("../../assets/characters/lulu.png");
+static LULU_DONE_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_done.png");
+static LULU_ERROR_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_error.png");
+static LULU_IDLE_PNG: &[u8] = include_bytes!("../../assets/characters/lulu_idle.png");
+
+// 豆姐 — 5 state expressions (original doujie.png calm smile shines as Idle)
+static DOU_WORKING_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_working.png");
+static DOU_WAITING_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_waiting.png");
+static DOU_DONE_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_done.png");
+static DOU_ERROR_PNG: &[u8] = include_bytes!("../../assets/characters/doujie_error.png");
+static DOU_IDLE_PNG: &[u8] = include_bytes!("../../assets/characters/doujie.png");
 
 fn data_uri(cell: &'static OnceLock<String>, bytes: &[u8]) -> &'static str {
     cell.get_or_init(|| {
-        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
     })
 }
 
-fn lulu_uri() -> &'static str {
-    static C: OnceLock<String> = OnceLock::new();
-    data_uri(&C, LULU_PNG)
-}
-
-fn dou_uri() -> &'static str {
-    static C: OnceLock<String> = OnceLock::new();
-    data_uri(&C, DOU_PNG)
+fn sticker_uri(who: Who, status: AgentStatus) -> &'static str {
+    match (who, status) {
+        (Who::Lulu, AgentStatus::Working) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, LULU_WORKING_PNG)
+        }
+        (Who::Lulu, AgentStatus::Waiting) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, LULU_WAITING_PNG)
+        }
+        (Who::Lulu, AgentStatus::Done) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, LULU_DONE_PNG)
+        }
+        (Who::Lulu, AgentStatus::Error) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, LULU_ERROR_PNG)
+        }
+        (Who::Lulu, AgentStatus::Idle) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, LULU_IDLE_PNG)
+        }
+        (Who::Dou, AgentStatus::Working) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, DOU_WORKING_PNG)
+        }
+        (Who::Dou, AgentStatus::Waiting) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, DOU_WAITING_PNG)
+        }
+        (Who::Dou, AgentStatus::Done) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, DOU_DONE_PNG)
+        }
+        (Who::Dou, AgentStatus::Error) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, DOU_ERROR_PNG)
+        }
+        (Who::Dou, AgentStatus::Idle) => {
+            static C: OnceLock<String> = OnceLock::new();
+            data_uri(&C, DOU_IDLE_PNG)
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,26 +107,41 @@ pub fn render(ctx: &RenderContext) -> Option<String> {
     })
 }
 
-/// What the character says (big) for each state.
-fn line(who: Who, h: &Hero) -> String {
+/// Stable lightweight hash so phrase rotation changes per task / hour without flickering per frame.
+fn pick_phrase<'a>(pool: &'a [&'a str], seed: &str) -> &'a str {
+    let mut h: u64 = 14695981039346656037;
+    for b in seed.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    pool[(h as usize) % pool.len()]
+}
+
+/// What the character says (big) for each state — multiple in-character lines per state.
+fn line(who: Who, h: &Hero, now_ts: i64) -> String {
     if h.active.len() > 1 {
         return match who {
             Who::Lulu => format!("{} 个一起忙！", h.active.len()),
             Who::Dou => format!("{} 个都在跑", h.active.len()),
         };
     }
-    match (who, h.status) {
-        (Who::Lulu, AgentStatus::Working) => "在写啦…".into(),
-        (Who::Lulu, AgentStatus::Waiting) => "等你点头！".into(),
-        (Who::Lulu, AgentStatus::Done) => "搞定啦～".into(),
-        (Who::Lulu, AgentStatus::Error) => "呜，出错了".into(),
-        (Who::Lulu, AgentStatus::Idle) => "躺平中…".into(),
-        (Who::Dou, AgentStatus::Working) => "我盯着呢".into(),
-        (Who::Dou, AgentStatus::Waiting) => "等你确认！".into(),
-        (Who::Dou, AgentStatus::Done) => "辛苦啦，干杯～".into(),
-        (Who::Dou, AgentStatus::Error) => "出了点状况".into(),
-        (Who::Dou, AgentStatus::Idle) => "今天也辛苦啦".into(),
-    }
+    let seed = match h.task {
+        Some(t) if h.status != AgentStatus::Idle => format!("{}:{}", t.id, t.title),
+        _ => format!("idle-{}", now_ts / 3600),
+    };
+    let pool: &[&str] = match (who, h.status) {
+        (Who::Lulu, AgentStatus::Working) => &["在写啦…", "哒哒哒码字中", "专心干活中…", "冲呀冲呀…"],
+        (Who::Lulu, AgentStatus::Waiting) => &["等你点头！", "快来看看呀！", "这个行不行？"],
+        (Who::Lulu, AgentStatus::Done) => &["搞定啦～", "写完咯！夸我", "收工！好耶～", "大功告成～"],
+        (Who::Lulu, AgentStatus::Error) => &["呜，出错了", "哎呀卡壳啦", "救救噜噜…"],
+        (Who::Lulu, AgentStatus::Idle) => &["躺平中…", "呼呼大睡中", "摸鱼发呆中", "歇会儿再战"],
+        (Who::Dou, AgentStatus::Working) => &["我盯着呢", "放心，在跑着", "稳稳推进中", "交给我吧"],
+        (Who::Dou, AgentStatus::Waiting) => &["等你确认！", "来把把关？", "等你拍板啦"],
+        (Who::Dou, AgentStatus::Done) => &["辛苦啦，干杯～", "漂亮，搞定了", "收工喝一杯～", "这波很稳！"],
+        (Who::Dou, AgentStatus::Error) => &["出了点状况", "卡住了，看看？", "别急，排查下"],
+        (Who::Dou, AgentStatus::Idle) => &["今天也辛苦啦", "歇口气吧～", "随时叫我哦", "保持好节奏"],
+    };
+    pick_phrase(pool, &seed).to_string()
 }
 
 /// Plain-language status under the bubble: "Codex 完成了".
@@ -99,20 +163,37 @@ fn status_text(h: &Hero) -> String {
 }
 
 fn overview(ctx: &RenderContext, who: Who) -> String {
-    let mut s = String::with_capacity(260_000);
+    let mut s = String::with_capacity(280_000);
     kit::svg_open(&mut s, WHITE);
     let h = hero(ctx);
 
-    // Character sticker
-    let (uri, x, y, w, hh) = match who {
+    // Character sticker matched to the current AgentStatus + subtle emotional posture tilt
+    let uri = sticker_uri(who, h.status);
+    let (x, y, w, hh) = match who {
         // 435 x 520 source
-        Who::Lulu => (lulu_uri(), -4.0, 52.0, 208.0, 248.6),
+        Who::Lulu => (-4.0, 52.0, 208.0, 248.6),
         // 378 x 440 source
-        Who::Dou => (dou_uri(), 6.0, 70.0, 196.0, 228.1),
+        Who::Dou => (6.0, 70.0, 196.0, 228.1),
     };
+    let (dy, rot_deg) = match h.status {
+        AgentStatus::Working => {
+            let phase = ctx.anim_frame % 2;
+            if phase == 0 {
+                (0.0, 1.2)
+            } else {
+                (-1.5, -1.0)
+            }
+        }
+        AgentStatus::Waiting => (-1.5, 2.0),
+        AgentStatus::Done => (-2.5, -1.2),
+        AgentStatus::Error => (2.0, -1.8),
+        AgentStatus::Idle => (1.5, -1.4),
+    };
+    let pivot_x = x + w * 0.5;
+    let pivot_y = y + hh * 0.85;
     let _ = write!(
         s,
-        r##"<image x="{x}" y="{y}" width="{w}" height="{hh:.1}" preserveAspectRatio="xMidYMid meet" href="{uri}" xlink:href="{uri}"/>"##
+        r##"<g transform="translate(0,{dy:.1}) rotate({rot_deg:.1} {pivot_x:.1} {pivot_y:.1})"><image x="{x}" y="{y}" width="{w}" height="{hh:.1}" preserveAspectRatio="xMidYMid meet" href="{uri}" xlink:href="{uri}"/></g>"##
     );
 
     // Little state props around the head
@@ -124,7 +205,11 @@ fn overview(ctx: &RenderContext, who: Who) -> String {
 
     // Speech bubble (tail points down-left toward the character)
     let loud = h.status == AgentStatus::Waiting;
-    let (bg, fg, sub) = if loud { (INK, WHITE, "#CFCFCF") } else { (WHITE, INK, GREY) };
+    let (bg, fg, sub) = if loud {
+        (INK, WHITE, "#CFCFCF")
+    } else {
+        (WHITE, INK, GREY)
+    };
     let (bx, by, bw, bh) = (196.0, 12.0, 192.0, 80.0);
     let _ = write!(
         s,
@@ -140,25 +225,52 @@ fn overview(ctx: &RenderContext, who: Who) -> String {
     kit::rect_stroke(&mut s, bx, by, bw, bh, 28.0, INK, 2.6);
     // hide the tail seam inside the bubble
     kit::rect(&mut s, bx + 16.0, by + bh - 8.0, 30.0, 6.5, 0.0, bg);
-    let said = line(who, &h);
-    let size = if kit::width(&said, 22.0) > bw - 28.0 { 19.0 } else { 22.0 };
+    let said = line(who, &h, ctx.now_ts);
+    let size = if kit::width(&said, 22.0) > bw - 28.0 {
+        19.0
+    } else {
+        22.0
+    };
     tc(&mut s, bx + bw / 2.0, by + 41.0, size, 700, fg, &said);
     let bubble_sub = match h.task {
-        _ if h.active.len() > 1 => h.active.iter().map(|t| t.title.as_str()).collect::<Vec<_>>().join(" / "),
+        _ if h.active.len() > 1 => h
+            .active
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect::<Vec<_>>()
+            .join(" / "),
         Some(t) if h.status != AgentStatus::Idle => t.title.clone(),
         _ => apple::date_cn(ctx.now_ts),
     };
-    tc(&mut s, bx + bw / 2.0, by + 63.0, 11.0, 400, sub, &kit::fit(&bubble_sub, 11.0, bw - 30.0));
+    tc(
+        &mut s,
+        bx + bw / 2.0,
+        by + 63.0,
+        11.0,
+        400,
+        sub,
+        &kit::fit(&bubble_sub, 11.0, bw - 30.0),
+    );
 
     // Status line
     let sx = 214.0;
     status_icon(&mut s, sx + 7.0, 135.0, 7.5, h.status, ctx.anim_frame, INK, WHITE);
-    t(&mut s, sx + 20.0, 140.0, 13.0, 700, INK, &kit::fit(&status_text(&h), 13.0, 150.0));
+    t(
+        &mut s,
+        sx + 20.0,
+        140.0,
+        13.0,
+        700,
+        INK,
+        &kit::fit(&status_text(&h), 13.0, 150.0),
+    );
     if h.fresh {
         kit::circle(&mut s, 382.0, 135.0, 4.0, INK);
     }
     let when = match h.task {
-        Some(t) if h.status == AgentStatus::Done => format!("{} · 用时 {}", hhmm(apple::event_ts(t)), duration(t, ctx.now_ts)),
+        Some(t) if h.status == AgentStatus::Done => {
+            format!("{} · 用时 {}", hhmm(apple::event_ts(t)), duration(t, ctx.now_ts))
+        }
         Some(t) if h.status != AgentStatus::Idle => format!("已 {}", duration(t, ctx.now_ts)),
         _ => hhmm(ctx.now_ts),
     };
@@ -238,15 +350,20 @@ fn props(s: &mut String, status: AgentStatus, x: f32, y: f32, frame: usize) {
             );
         }
         AgentStatus::Idle => {
-            for (i, (dx, dy, sz)) in [(0.0, 8.0, 11.0), (10.0, -4.0, 14.0), (22.0, -18.0, 17.0)].iter().enumerate() {
-                let _ = i;
-                kit::text(s, x - 6.0 + dx, y + dy, kit::TextStyle::new("Inter", *sz, 700, INK), "z");
+            for (dx, dy, sz) in [(0.0, 8.0, 11.0), (10.0, -4.0, 14.0), (22.0, -18.0, 17.0)] {
+                kit::text(s, x - 6.0 + dx, y + dy, kit::TextStyle::new("Inter", sz, 700, INK), "z");
             }
         }
         AgentStatus::Working => {
             for i in 0..3 {
                 let lit = i == frame % 3;
-                kit::circle(s, x - 6.0 + i as f32 * 9.0, y + 4.0, 3.2, if lit { INK } else { LIGHT });
+                kit::circle(
+                    s,
+                    x - 6.0 + i as f32 * 9.0,
+                    y + 4.0,
+                    3.2,
+                    if lit { INK } else { LIGHT },
+                );
             }
         }
     }

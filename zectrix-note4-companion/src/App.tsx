@@ -1124,7 +1124,7 @@ export default function App() {
               title="点击体验：相当于长按 NOTE4 侧边键"
             >
               <span className="key-guide-k">侧键 · 长按</span>
-              <span className="key-guide-v">切换 9 套精选风格</span>
+              <span className="key-guide-v">切换 12 套精选风格</span>
             </button>
             <button
               className="key-guide-cell"
@@ -2114,7 +2114,7 @@ export default function App() {
                   <div className="faq-item">
                     <span className="faq-q">侧边上 / 下键 · 长按</span>
                     <span className="faq-a">
-                      直接在硬件上循环切换 9 套精选墨水屏风格：<strong>瑞士极简</strong> → <strong>博朗仪表</strong> → <strong>和风纸墨</strong> → <strong>锁屏</strong> → <strong>杂志锁屏</strong> → <strong>便签</strong> → <strong>实时活动</strong> → <strong>噜噜</strong> → <strong>豆姐</strong>，Mac 软件端同步更新。
+                      直接在硬件上循环切换 12 套精选墨水屏风格：<strong>瑞士极简</strong> → <strong>博朗仪表</strong> → <strong>和风纸墨</strong> → <strong>锁屏</strong> → <strong>杂志锁屏</strong> → <strong>便签</strong> → <strong>实时活动</strong> → <strong>噜噜</strong> → <strong>豆姐</strong> → <strong>奶牛猫团子</strong> → <strong>佛系水豚</strong> → <strong>像素宠物机</strong>，Mac 软件端同步更新。
                     </span>
                   </div>
                   <div className="faq-item">

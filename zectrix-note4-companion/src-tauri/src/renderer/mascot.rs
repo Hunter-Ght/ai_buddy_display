@@ -5,7 +5,6 @@
 //! - 5 state-matched transparent greyscale stickers (`Working`, `Waiting`, `Done`, `Error`, `Idle`)
 //! - Custom bubble silhouette (`Pill`, `Stationery`, `ZenSoft`) and typography
 //! - In-character rotating speech lines (stable per task/hour) and gentle quota wording
-//! - Subtle posture tilt & breathing rhythm on `Working`
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -242,7 +241,7 @@ fn status_text(h: &Hero) -> String {
         Some(t) if h.status != AgentStatus::Idle => {
             let v = match h.status {
                 AgentStatus::Working => "正在写代码",
-                AgentStatus::Waiting => "在等你确认",
+                AgentStatus::Waiting => "等你确认",
                 AgentStatus::Done => "完成了",
                 AgentStatus::Error => "出错了",
                 AgentStatus::Idle => "休息中",
@@ -258,27 +257,15 @@ fn overview(ctx: &RenderContext, spec: &CharacterSpec) -> String {
     kit::svg_open(&mut s, WHITE);
     let h = hero(ctx);
 
-    // Character sticker matched to the current AgentStatus + subtle emotional posture tilt
+    // Character sticker matched to the current AgentStatus. Deliberately static: the
+    // working animation ticks every ~3 s, and moving/rotating a large greyscale image makes
+    // the e-ink panel flash and ghost (rotation also resamples and softens the outline).
+    // Only the small typing dots next to the head animate.
     let uri = sticker_uri(spec.id, h.status);
     let (x, y, w, hh) = spec.rect;
-    let (dy, rot_deg) = match h.status {
-        AgentStatus::Working => {
-            if ctx.anim_frame % 2 == 0 {
-                (0.0, 1.2)
-            } else {
-                (-1.5, -1.0)
-            }
-        }
-        AgentStatus::Waiting => (-1.5, 2.0),
-        AgentStatus::Done => (-2.5, -1.2),
-        AgentStatus::Error => (2.0, -1.8),
-        AgentStatus::Idle => (1.5, -1.4),
-    };
-    let pivot_x = x + w * 0.5;
-    let pivot_y = y + hh * 0.85;
     let _ = write!(
         s,
-        r##"<g transform="translate(0,{dy:.1}) rotate({rot_deg:.1} {pivot_x:.1} {pivot_y:.1})"><image x="{x}" y="{y}" width="{w}" height="{hh:.1}" preserveAspectRatio="xMidYMid meet" href="{uri}" xlink:href="{uri}"/></g>"##
+        r##"<image x="{x}" y="{y}" width="{w}" height="{hh:.1}" preserveAspectRatio="xMidYMid meet" href="{uri}" xlink:href="{uri}"/>"##
     );
 
     // Little state props around the head

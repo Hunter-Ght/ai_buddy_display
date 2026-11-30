@@ -2,7 +2,8 @@
 //!
 //! Turns the entire 400×300 screen into a crisp, zero-blur retro LCD handheld pet:
 //! pixel-art mascot across all 5 states (`Working`, `Waiting`, `Done`, `Error`, `Idle`),
-//! mood hearts synced to AI quota energy, and bottom status icons that light up by state.
+//! mood hearts synced to AI quota energy (hollow when unknown), and a bottom status deck
+//! where exactly one key lights up per state.
 
 use std::fmt::Write as _;
 
@@ -203,14 +204,15 @@ fn overview(ctx: &RenderContext) -> String {
     // Top handheld brand strip + pixel mood hearts
     t(&mut s, 22.0, 28.0, 10.5, 700, INK, "NOTE4 · PET");
 
-    // 5 pixel hearts reflecting average remaining quota (or full 5 when no quotas)
-    let avg_pct: u8 = if ctx.active_quotas.is_empty() {
-        100
+    // 5 pixel hearts reflecting average remaining quota. With no quota data we do not
+    // know the energy, so all hearts stay hollow instead of pretending to be full.
+    let filled_hearts = if ctx.active_quotas.is_empty() {
+        0
     } else {
         let sum: u32 = ctx.active_quotas.iter().map(|q| pct(q) as u32).sum();
-        (sum / ctx.active_quotas.len() as u32) as u8
+        let avg = sum / ctx.active_quotas.len() as u32;
+        ((avg as f32 / 20.0).ceil() as usize).clamp(1, 5)
     };
-    let filled_hearts = ((avg_pct as f32 / 20.0).ceil() as usize).clamp(1, 5);
     for i in 0..5 {
         let spr = if i < filled_hearts { HEART_FULL } else { HEART_EMPTY };
         draw_sprite(&mut s, spr, 134.0 + i as f32 * 18.0, 17.0, 2.0);
@@ -234,8 +236,9 @@ fn overview(ctx: &RenderContext) -> String {
         AgentStatus::Error => PET_ERROR,
         AgentStatus::Idle => PET_IDLE,
     };
+    // Static per state: the whole sprite jumping every animation tick would force a
+    // large e-ink redraw; the three typing dots carry the "working" motion instead.
     let bob_y = match h.status {
-        AgentStatus::Working => if ctx.anim_frame % 2 == 0 { 0.0 } else { -4.0 },
         AgentStatus::Waiting => -5.0,
         AgentStatus::Done => -4.0,
         _ => 0.0,
@@ -294,6 +297,10 @@ fn overview(ctx: &RenderContext) -> String {
         AgentStatus::Idle => "休息时间 · IDLE",
     };
     t(&mut s, rx, 62.0, 10.5, 700, if loud { INK } else { MID }, state_label);
+    if h.fresh {
+        // unread completion, same cue as the other themes
+        kit::circle(&mut s, rx + rw - 4.0, 58.5, 4.0, INK);
+    }
 
     let title_str = match h.task {
         Some(task) if h.status != AgentStatus::Idle => task.title.as_str(),
@@ -309,7 +316,7 @@ fn overview(ctx: &RenderContext) -> String {
     // Pixel-block quota energy bars (max 3)
     let qs: Vec<&ProviderQuota> = ctx.active_quotas.iter().take(3).collect();
     if qs.is_empty() {
-        t(&mut s, rx, 146.0, 11.0, 400, MID, "能量满格 · 静候指令");
+        t(&mut s, rx, 146.0, 11.0, 400, MID, "未检测到 AI 额度");
     } else {
         let step = if qs.len() >= 3 { 40.0 } else { 46.0 };
         for (i, q) in qs.iter().enumerate() {
@@ -335,23 +342,25 @@ fn overview(ctx: &RenderContext) -> String {
         }
     }
 
-    // Bottom retro handheld 4-button status deck
+    // Bottom retro handheld status deck: exactly one key lights up per state
     let deck = [
         ("专注", h.status == AgentStatus::Working),
         ("确认", h.status == AgentStatus::Waiting),
         ("投喂", h.status == AgentStatus::Done),
-        ("休息", h.status == AgentStatus::Idle || h.status == AgentStatus::Error),
+        ("求助", h.status == AgentStatus::Error),
+        ("休息", h.status == AgentStatus::Idle),
     ];
+    let (kw, gap) = (64.0, 7.0);
     for (i, (lbl, active)) in deck.iter().enumerate() {
-        let bx = 26.0 + i as f32 * 91.0;
+        let bx = 26.0 + i as f32 * (kw + gap);
         let by = 259.0;
         if *active {
-            kit::rect(&mut s, bx, by, 76.0, 24.0, 12.0, INK);
-            tc(&mut s, bx + 38.0, by + 16.0, 11.0, 700, WHITE, lbl);
+            kit::rect(&mut s, bx, by, kw, 24.0, 12.0, INK);
+            tc(&mut s, bx + kw / 2.0, by + 16.0, 11.0, 700, WHITE, lbl);
         } else {
-            kit::rect(&mut s, bx, by, 76.0, 24.0, 12.0, WHITE);
-            kit::rect_stroke(&mut s, bx, by, 76.0, 24.0, 12.0, INK, 1.4);
-            tc(&mut s, bx + 38.0, by + 16.0, 11.0, 600, MID, lbl);
+            kit::rect(&mut s, bx, by, kw, 24.0, 12.0, WHITE);
+            kit::rect_stroke(&mut s, bx, by, kw, 24.0, 12.0, INK, 1.4);
+            tc(&mut s, bx + kw / 2.0, by + 16.0, 11.0, 600, MID, lbl);
         }
     }
 

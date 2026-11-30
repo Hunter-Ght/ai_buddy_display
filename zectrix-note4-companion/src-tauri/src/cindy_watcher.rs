@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::events_server::IncomingAgentEvent;
 use crate::models::AgentStatus;
@@ -215,9 +215,16 @@ struct SeenSessionState {
 pub struct CindySessionWatcher {
     home: PathBuf,
     seen: HashMap<String, SeenSessionState>,
-    schema_cache: HashMap<PathBuf, CindySchemaCaps>,
+    /// Probed schema per database, with the time it was probed. Re-probed after
+    /// `SCHEMA_TTL`, so a database that Cindy creates/migrates after this app started
+    /// (e.g. first launch) is picked up without restarting the companion.
+    schema_cache: HashMap<PathBuf, (Instant, CindySchemaCaps)>,
     seeded: bool,
 }
+
+const SCHEMA_TTL: Duration = Duration::from_secs(300);
+/// A database that is not usable yet (missing tables) is re-checked sooner.
+const SCHEMA_TTL_INCOMPLETE: Duration = Duration::from_secs(30);
 
 impl CindySessionWatcher {
     pub fn new(home: PathBuf) -> Self {
@@ -238,11 +245,22 @@ impl CindySessionWatcher {
         // Pick the freshest database that actually has `sessions` and `messages`
         let mut chosen: Option<(PathBuf, CindySchemaCaps)> = None;
         for db in dbs.into_iter().take(4) {
-            let caps = self
-                .schema_cache
-                .entry(db.clone())
-                .or_insert_with(|| probe_schema_caps(&db))
-                .clone();
+            let stale = match self.schema_cache.get(&db) {
+                None => true,
+                Some((at, caps)) => {
+                    let ttl = if caps.has_sessions && caps.has_messages {
+                        SCHEMA_TTL
+                    } else {
+                        SCHEMA_TTL_INCOMPLETE
+                    };
+                    at.elapsed() >= ttl
+                }
+            };
+            if stale {
+                let caps = probe_schema_caps(&db);
+                self.schema_cache.insert(db.clone(), (Instant::now(), caps));
+            }
+            let caps = self.schema_cache[&db].1.clone();
             if caps.has_sessions && caps.has_messages {
                 chosen = Some((db, caps));
                 break;
@@ -627,5 +645,33 @@ mod tests {
         assert_eq!(events[0].agent, "Cindy");
         assert_eq!(events[0].event, "done");
         assert_eq!(events[0].title.as_deref(), Some("代码已整理完毕，请查收！"));
+    }
+
+    #[test]
+    fn cindy_watcher_picks_up_schema_created_after_first_scan() {
+        let dir = tempdir().unwrap();
+        let app_dir = dir.path().join("Library/Application Support/Cindy");
+        fs::create_dir_all(&app_dir).unwrap();
+        let db = app_dir.join("cindy.db");
+        // Cindy has created the file but not run its migrations yet
+        assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg("CREATE TABLE meta (k TEXT);").status().unwrap().success());
+
+        let mut watcher = CindySessionWatcher::new(dir.path().to_path_buf());
+        assert!(watcher.scan().is_empty());
+
+        let now_ms = Utc::now().timestamp_millis();
+        let init_sql = format!(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, working_dir TEXT, status TEXT, updated_at INTEGER);\
+             CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, created_at INTEGER);\
+             INSERT INTO sessions VALUES ('s1','迁移后','/tmp/demo','active',{now_ms});\
+             INSERT INTO messages VALUES ('m1','s1','assistant','好了',{now_ms});"
+        );
+        assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(&init_sql).status().unwrap().success());
+
+        // Age the cached probe past the short TTL used for incomplete schemas
+        for (at, _) in watcher.schema_cache.values_mut() {
+            *at = Instant::now().checked_sub(SCHEMA_TTL_INCOMPLETE + Duration::from_secs(1)).unwrap();
+        }
+        assert_eq!(watcher.scan().len(), 1);
     }
 }

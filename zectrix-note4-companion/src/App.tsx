@@ -3,11 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Battery,
+  Bluetooth,
   BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  Cpu,
   Download,
   Gift,
   ImagePlus,
@@ -19,14 +21,17 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Usb,
   Volume2,
   Wifi,
   Wrench,
   Zap,
 } from "lucide-react";
+import { FirmwareToolbox } from "./FirmwareToolbox";
 import type {
   AppSnapshot,
   ConnectionMode,
+  DirectDiscoveredDevice,
   EInkImageFormat,
   EInkTheme,
   GalleryFit,
@@ -40,7 +45,7 @@ import type {
   Settings,
 } from "./types";
 
-type MainTab = "guide" | "appearance" | "gift" | "help";
+type MainTab = "guide" | "appearance" | "gift" | "firmware" | "help";
 type StudioSubTab = "gallery" | "gift";
 
 const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string }[] = [
@@ -281,6 +286,11 @@ export default function App() {
   const [galleryPreviewB64, setGalleryPreviewB64] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [ipDraft, setIpDraft] = useState("");
+  const [bleIdDraft, setBleIdDraft] = useState("");
+  const [blePinDraft, setBlePinDraft] = useState("");
+  const [usbPortDraft, setUsbPortDraft] = useState("");
+  const [discoveredDirect, setDiscoveredDirect] = useState<DirectDiscoveredDevice[]>([]);
+  const [scanningDirect, setScanningDirect] = useState(false);
   const [modeDraft, setModeDraft] = useState<ConnectionMode>("active");
   const [giftDraft, setGiftDraft] = useState<GiftCardConfig>({
     title: "致 挚友",
@@ -317,6 +327,9 @@ export default function App() {
         ]);
         setSnap(s);
         setIpDraft(s.settings.device_ip);
+        setBleIdDraft(s.settings.ble_device_id ?? "");
+        setBlePinDraft(s.settings.ble_pairing_pin ?? "");
+        setUsbPortDraft(s.settings.usb_port ?? "");
         setModeDraft(s.settings.connection_mode);
         setGiftDraft(s.settings.gift_card);
         setHooks(h);
@@ -484,6 +497,62 @@ export default function App() {
       );
     } catch (e) {
       showToast(`连接失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanDirect = async () => {
+    setScanningDirect(true);
+    try {
+      const list = await invoke<DirectDiscoveredDevice[]>("scan_direct_devices", {
+        durationMs: 2800,
+      });
+      setDiscoveredDirect(list);
+      if (list.length === 0) {
+        showToast("未扫描到 NOTE4-Link 设备，请确认已刷入自研固件并开机或插上 USB-C 线");
+      } else {
+        showToast(`发现 ${list.length} 个直连设备，点击下方卡片快速选中`);
+      }
+    } catch (e) {
+      showToast(`扫描失败：${String(e)}`);
+    } finally {
+      setScanningDirect(false);
+    }
+  };
+
+  const handleConnectDirect = async (targetMode: ConnectionMode) => {
+    setBusy(true);
+    try {
+      const updated = await invoke<AppSnapshot>("connect_direct_device", {
+        mode: targetMode,
+        bleDeviceId: bleIdDraft || null,
+        blePairingPin: blePinDraft || null,
+        usbPort: usbPortDraft || null,
+      });
+      setSnap(updated);
+      showToast(
+        targetMode === "usb_direct"
+          ? "正在通过 USB-C 极速直连 NOTE4-Link…"
+          : targetMode === "ble_direct"
+            ? "正在通过蓝牙 5.0 连接 NOTE4-Link…"
+            : "已启动智能直连（优先 USB-C，拔线自动回落蓝牙 5.0）"
+      );
+    } catch (e) {
+      showToast(`直连失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSwitchOtaSlot = async () => {
+    setBusy(true);
+    try {
+      const updated = await invoke<AppSnapshot>("switch_device_ota_slot");
+      setSnap(updated);
+      showToast("已下发双系统切换指令，NOTE4 正在重启切回原厂 3.7.5 系统");
+    } catch (e) {
+      showToast(`切回原厂失败：${String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -955,14 +1024,23 @@ export default function App() {
     );
   };
 
+  const isDirectEdition = snap.edition === "direct";
+  const isDirectModeSelected =
+    modeDraft === "auto_direct" || modeDraft === "ble_direct" || modeDraft === "usb_direct";
+
   return (
     <div className="app-shell">
       {/* Top macOS Titlebar */}
       <header className="titlebar">
         <div className="titlebar-brand">
           <span className={`brand-dot ${snap.device.status}`} />
-          <span className="titlebar-title">NOTE4 AI 桌搭伴侣</span>
+          <span className="titlebar-title">
+            {isDirectEdition ? "NOTE4 AI 伴侣 Direct" : "NOTE4 AI 桌搭伴侣"}
+          </span>
           <span className="titlebar-pill">400×300</span>
+          {isDirectEdition && (
+            <span className="titlebar-pill titlebar-pill-direct">BLE · USB · 双系统</span>
+          )}
         </div>
 
         <div className="titlebar-right">
@@ -988,6 +1066,15 @@ export default function App() {
               <Images size={13} />
               画廊与贺卡
             </button>
+            {isDirectEdition && (
+              <button
+                className={`tab-btn ${tab === "firmware" ? "active" : ""}`}
+                onClick={() => setTab("firmware")}
+              >
+                <Cpu size={13} />
+                固件与刷机
+              </button>
+            )}
             <button
               className={`tab-btn ${tab === "help" ? "active" : ""}`}
               onClick={() => setTab("help")}
@@ -1154,8 +1241,22 @@ export default function App() {
                   : "电量待同步"}
               </span>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <Wifi size={12} />
-                {snap.device.wifi_rssi_dbm != null ? `${snap.device.wifi_rssi_dbm} dBm` : "-- dBm"}
+                {snap.device.transport === "ble" ? (
+                  <Bluetooth size={12} />
+                ) : snap.device.transport === "usb" ? (
+                  <Usb size={12} />
+                ) : (
+                  <Wifi size={12} />
+                )}
+                {snap.device.transport === "usb"
+                  ? "USB-C 直连"
+                  : snap.device.transport === "ble"
+                    ? snap.device.wifi_rssi_dbm != null
+                      ? `BLE ${snap.device.wifi_rssi_dbm} dBm`
+                      : "BLE 5.0"
+                    : snap.device.wifi_rssi_dbm != null
+                      ? `${snap.device.wifi_rssi_dbm} dBm`
+                      : "-- dBm"}
               </span>
               <span className="telemetry-mono">Hook :{snap.hook_port}</span>
             </div>
@@ -1203,7 +1304,9 @@ export default function App() {
                   <span className="welcome-kicker">WELCOME TO NOTE4 DESK COMPANION</span>
                   <div className="welcome-title">3 步点亮你的专属 AI 桌搭小屏</div>
                   <div className="welcome-sub">
-                    零命令行、不改原厂固件。平时静默驻留顶部菜单栏，写代码抬头一眼看清 Agent 进度与 AI 剩余额度。
+                    {isDirectEdition
+                      ? "完整包含原厂 Wi-Fi 模式，额外支持自研固件 BLE 5.0 蓝牙 / USB-C 直连（免公司 802.1X Wi-Fi 认证）与双系统一键切换。"
+                      : "零命令行、不改原厂固件。平时静默驻留顶部菜单栏，写代码抬头一眼看清 Agent 进度与 AI 剩余额度。"}
                   </div>
                 </div>
                 <div className="progress-ring-box">
@@ -1221,53 +1324,199 @@ export default function App() {
                     </span>
                     连上你的 ZECTRIX NOTE4
                   </div>
-                  {(snap.device.status === "connected" ||
-                    snap.device.status === "listening") && (
-                    <button className="btn" onClick={handleDisconnect} disabled={busy}>
-                      断开连接
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {isDirectEdition &&
+                      snap.device.status === "connected" &&
+                      snap.device.dual_boot_available && (
+                        <button className="btn" onClick={handleSwitchOtaSlot} disabled={busy}>
+                          <RotateCcw size={12} />
+                          切回原厂 3.7.5
+                        </button>
+                      )}
+                    {(snap.device.status === "connected" ||
+                      snap.device.status === "listening") && (
+                      <button className="btn" onClick={handleDisconnect} disabled={busy}>
+                        断开连接
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {isDirectEdition && (
+                  <div className="segmented" style={{ marginBottom: 10 }}>
+                    <button
+                      className={`option-tile ${isDirectModeSelected ? "active" : ""}`}
+                      onClick={() => {
+                        if (!isDirectModeSelected) setModeDraft("auto_direct");
+                      }}
+                    >
+                      <span className="option-tile-title">
+                        <Bluetooth size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                        蓝牙 5.0 / USB-C 直连（公司免 Wi-Fi）
+                      </span>
+                      <span className="option-tile-sub">搭配自研 note4-link 固件，绕开企业证书准入</span>
                     </button>
-                  )}
-                </div>
+                    <button
+                      className={`option-tile ${!isDirectModeSelected ? "active" : ""}`}
+                      onClick={() => {
+                        if (isDirectModeSelected) setModeDraft("active");
+                      }}
+                    >
+                      <span className="option-tile-title">
+                        <Wifi size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                        原厂 Wi-Fi 局域网（兼容原厂 3.7.5）
+                      </span>
+                      <span className="option-tile-sub">回家或原厂系统下照常使用局域网直推</span>
+                    </button>
+                  </div>
+                )}
 
-                <div className="callout-tip">
-                  <strong>怎么找设备 IP？</strong> 让 NOTE4 和 Mac 连同一个 Wi-Fi，在 NOTE4 上进入{" "}
-                  <strong>「设置 → 网络同步」</strong>，右上角即可看到局域网 IP（插电桌搭建议顺手打开「联网保持」）。
-                </div>
+                {isDirectEdition && isDirectModeSelected ? (
+                  <>
+                    <div className="callout-tip">
+                      <strong>公司桌面推荐：</strong> 先在顶部{" "}
+                      <button
+                        className="inline-link-btn"
+                        onClick={() => setTab("firmware")}
+                      >
+                        「固件与刷机」
+                      </button>{" "}
+                      备份原厂 16 MB 固件并写入 <code>note4-link</code>（支持双系统共存）。开机后查看屏幕上的 6 位配对码即可秒连。
+                    </div>
 
-                <div className="segmented">
-                  <button
-                    className={`option-tile ${modeDraft === "active" ? "active" : ""}`}
-                    onClick={() => setModeDraft("active")}
-                  >
-                    <span className="option-tile-title">插电常驻 · 主动连接（推荐首次）</span>
-                    <span className="option-tile-sub">握手一次后设备自动记住这台 Mac</span>
-                  </button>
-                  <button
-                    className={`option-tile ${modeDraft === "passive" ? "active" : ""}`}
-                    onClick={() => setModeDraft("passive")}
-                  >
-                    <span className="option-tile-title">无线省电 · 被动监听</span>
-                    <span className="option-tile-sub">需要时在 NOTE4 点「连接管理端」秒连</span>
-                  </button>
-                </div>
+                    <div className="demo-chips" style={{ marginBottom: 10 }}>
+                      {(
+                        [
+                          ["auto_direct", "智能直连（优先 USB-C，拔线切蓝牙）"],
+                          ["ble_direct", "仅蓝牙 BLE 5.0"],
+                          ["usb_direct", "仅 USB-C 有线"],
+                        ] as [ConnectionMode, string][]
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          className={`chip ${modeDraft === id ? "active" : ""}`}
+                          onClick={() => setModeDraft(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      <button
+                        className="btn btn-ghost"
+                        style={{ padding: "3px 9px", fontSize: 11 }}
+                        onClick={handleScanDirect}
+                        disabled={scanningDirect || busy}
+                      >
+                        <RefreshCw size={11} />
+                        {scanningDirect ? "扫描中…" : "扫描附近设备"}
+                      </button>
+                    </div>
 
-                <div className="field-row">
-                  <input
-                    className="input"
-                    placeholder="输入 NOTE4 局域网 IP（例如 192.168.1.108）"
-                    value={ipDraft}
-                    onChange={(e) => setIpDraft(e.target.value)}
-                    disabled={modeDraft === "passive"}
-                  />
-                  <button
-                    className="btn btn-accent"
-                    onClick={handleConnect}
-                    disabled={busy || (modeDraft === "active" && !ipDraft.trim())}
-                  >
-                    <Zap size={13} />
-                    {modeDraft === "passive" ? "开启省电监听" : "测试连接并握手"}
-                  </button>
-                </div>
+                    {discoveredDirect.length > 0 && (
+                      <div className="demo-chips" style={{ marginBottom: 10 }}>
+                        {discoveredDirect.map((d) => (
+                          <button
+                            key={`${d.transport}-${d.id}`}
+                            className={`chip ${
+                              (d.transport === "ble" && bleIdDraft === d.id) ||
+                              (d.transport === "usb" && usbPortDraft === d.address)
+                                ? "active"
+                                : ""
+                            }`}
+                            onClick={() => {
+                              if (d.transport === "ble") {
+                                setBleIdDraft(d.id);
+                                if (modeDraft === "usb_direct") setModeDraft("ble_direct");
+                              } else {
+                                setUsbPortDraft(d.address);
+                                if (modeDraft === "ble_direct") setModeDraft("usb_direct");
+                              }
+                            }}
+                          >
+                            {d.transport === "usb" ? "USB-C" : "BLE"} · {d.name}
+                            {d.rssi != null ? ` (${d.rssi} dBm)` : ""}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="field-row">
+                      {modeDraft !== "usb_direct" && (
+                        <input
+                          className="input"
+                          style={{ maxWidth: 160 }}
+                          placeholder="6 位屏幕配对码"
+                          maxLength={6}
+                          value={blePinDraft}
+                          onChange={(e) => setBlePinDraft(e.target.value)}
+                        />
+                      )}
+                      <input
+                        className="input"
+                        placeholder={
+                          modeDraft === "usb_direct"
+                            ? "USB-C 串口（留空自动识别 /dev/cu.usbmodem*）"
+                            : "蓝牙设备名或 UUID（留空自动发现 NOTE4-Link）"
+                        }
+                        value={modeDraft === "usb_direct" ? usbPortDraft : bleIdDraft}
+                        onChange={(e) =>
+                          modeDraft === "usb_direct"
+                            ? setUsbPortDraft(e.target.value)
+                            : setBleIdDraft(e.target.value)
+                        }
+                      />
+                      <button
+                        className="btn btn-accent"
+                        onClick={() => handleConnectDirect(modeDraft)}
+                        disabled={busy}
+                      >
+                        <Zap size={13} />
+                        连接 NOTE4-Link
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="callout-tip">
+                      <strong>怎么找设备 IP？</strong> 让 NOTE4 和 Mac 连同一个 Wi-Fi，在 NOTE4 上进入{" "}
+                      <strong>「设置 → 网络同步」</strong>，右上角即可看到局域网 IP（插电桌搭建议顺手打开「联网保持」）。
+                    </div>
+
+                    <div className="segmented">
+                      <button
+                        className={`option-tile ${modeDraft === "active" ? "active" : ""}`}
+                        onClick={() => setModeDraft("active")}
+                      >
+                        <span className="option-tile-title">插电常驻 · 主动连接（推荐首次）</span>
+                        <span className="option-tile-sub">握手一次后设备自动记住这台 Mac</span>
+                      </button>
+                      <button
+                        className={`option-tile ${modeDraft === "passive" ? "active" : ""}`}
+                        onClick={() => setModeDraft("passive")}
+                      >
+                        <span className="option-tile-title">无线省电 · 被动监听</span>
+                        <span className="option-tile-sub">需要时在 NOTE4 点「连接管理端」秒连</span>
+                      </button>
+                    </div>
+
+                    <div className="field-row">
+                      <input
+                        className="input"
+                        placeholder="输入 NOTE4 局域网 IP（例如 192.168.1.108）"
+                        value={ipDraft}
+                        onChange={(e) => setIpDraft(e.target.value)}
+                        disabled={modeDraft === "passive"}
+                      />
+                      <button
+                        className="btn btn-accent"
+                        onClick={handleConnect}
+                        disabled={busy || (modeDraft === "active" && !ipDraft.trim())}
+                      >
+                        <Zap size={13} />
+                        {modeDraft === "passive" ? "开启省电监听" : "测试连接并握手"}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Step 2: One-Click Hooks */}
@@ -2176,6 +2425,9 @@ export default function App() {
                 </div>
               </div>
             </>
+          )}
+          {isDirectEdition && tab === "firmware" && (
+            <FirmwareToolbox onToast={showToast} />
           )}
         </section>
       </main>

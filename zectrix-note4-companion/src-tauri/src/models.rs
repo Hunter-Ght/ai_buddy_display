@@ -11,6 +11,9 @@ pub enum ConnectionMode {
     #[default]
     Active,
     Passive,
+    AutoDirect,
+    BleDirect,
+    UsbDirect,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -591,6 +594,12 @@ impl Default for GallerySettings {
 #[serde(default)]
 pub struct Settings {
     pub device_ip: String,
+    #[serde(default)]
+    pub ble_device_id: String,
+    #[serde(default)]
+    pub ble_pairing_pin: String,
+    #[serde(default)]
+    pub usb_port: String,
     pub connection_mode: ConnectionMode,
     pub auto_connect: bool,
     pub theme: EInkTheme,
@@ -616,6 +625,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             device_ip: String::new(),
+            ble_device_id: String::new(),
+            ble_pairing_pin: String::new(),
+            usb_port: String::new(),
             connection_mode: ConnectionMode::Active,
             auto_connect: false,
             theme: EInkTheme::LockScreen,
@@ -640,9 +652,14 @@ impl Default for Settings {
 
 impl Settings {
     pub fn storage_dir() -> PathBuf {
+        #[cfg(feature = "direct-firmware")]
+        let folder = "com.zectrix.note4.aicompanion.direct";
+        #[cfg(not(feature = "direct-firmware"))]
+        let folder = "com.zectrix.note4.aicompanion";
+
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("com.zectrix.note4.aicompanion")
+            .join(folder)
     }
 
     pub fn config_path() -> PathBuf {
@@ -702,6 +719,14 @@ pub struct DeviceState {
     pub device_id: Option<String>,
     pub device_name: Option<String>,
     pub address: Option<String>,
+    #[serde(default)]
+    pub transport: Option<String>,
+    #[serde(default)]
+    pub fw_version: Option<String>,
+    #[serde(default)]
+    pub dual_boot_available: bool,
+    #[serde(default)]
+    pub active_ota_slot: Option<u8>,
     pub battery_percent: Option<u8>,
     pub charging: Option<bool>,
     pub wifi_rssi_dbm: Option<i8>,
@@ -731,6 +756,7 @@ pub struct RenderContext {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSnapshot {
+    pub edition: String,
     pub settings: Settings,
     pub device: DeviceState,
     pub current_page: PageKind,

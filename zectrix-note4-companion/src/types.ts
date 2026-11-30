@@ -1,4 +1,5 @@
-export type ConnectionMode = "active" | "passive";
+export type ConnectionMode = "active" | "passive" | "auto_direct" | "ble_direct" | "usb_direct";
+export type AppEdition = "stock" | "direct";
 export type EInkTheme =
   | "lock_screen"
   | "live_activity"
@@ -122,6 +123,9 @@ export interface ProviderVisibility {
 
 export interface Settings {
   device_ip: string;
+  ble_device_id: string;
+  ble_pairing_pin: string;
+  usb_port: string;
   connection_mode: ConnectionMode;
   auto_connect: boolean;
   theme: EInkTheme;
@@ -147,6 +151,10 @@ export interface DeviceState {
   device_id: string | null;
   device_name: string | null;
   address: string | null;
+  transport: string | null;
+  fw_version: string | null;
+  dual_boot_available: boolean;
+  active_ota_slot: number | null;
   battery_percent: number | null;
   charging: boolean | null;
   wifi_rssi_dbm: number | null;
@@ -155,6 +163,7 @@ export interface DeviceState {
 }
 
 export interface AppSnapshot {
+  edition: AppEdition;
   settings: Settings;
   device: DeviceState;
   current_page: PageKind;
@@ -166,6 +175,81 @@ export interface AppSnapshot {
   hook_port: number;
   last_updated: number;
   gallery_count: number;
+}
+
+export interface DirectDiscoveredDevice {
+  id: string;
+  name: string;
+  transport: "ble" | "usb";
+  address: string;
+  rssi: number | null;
+}
+
+export interface UsbPortInfo {
+  port: string;
+  label: string;
+  is_esp32s3: boolean;
+  vid: number | null;
+  pid: number | null;
+}
+
+export interface PartitionEntry {
+  name: string;
+  ptype: number;
+  subtype: number;
+  type_label: string;
+  subtype_label: string;
+  offset: number;
+  size: number;
+  flags: number;
+}
+
+export interface PartitionAnalysis {
+  entries: PartitionEntry[];
+  dual_ota_supported: boolean;
+  otadata_offset: number | null;
+  otadata_size: number | null;
+  active_stock_slot: string | null;
+  active_ota_seq: number;
+  target_dual_slot: PartitionEntry | null;
+  summary: string;
+}
+
+export interface BackupRecord {
+  filename: string;
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: number;
+  mac: string | null;
+  analysis: PartitionAnalysis | null;
+}
+
+export interface FirmwareToolboxStatus {
+  esptool_found: boolean;
+  esptool_cmd: string | null;
+  esptool_version: string | null;
+  bundled_app_bin: string | null;
+  bundled_app_size: number | null;
+  bundled_merged_bin: string | null;
+  bundled_merged_size: number | null;
+  usb_ports: UsbPortInfo[];
+  backup_dir: string;
+  backups: BackupRecord[];
+}
+
+export interface ChipProbeResult {
+  port: string;
+  chip: string;
+  mac: string | null;
+  flash_size: string | null;
+  raw_output: string;
+}
+
+export interface FirmwareProgressEvent {
+  stage: string;
+  percent: number | null;
+  line: string;
 }
 
 export interface HookStatusReport {

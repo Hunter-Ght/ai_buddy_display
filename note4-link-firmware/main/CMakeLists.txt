@@ -1,0 +1,20 @@
+idf_component_register(
+    SRCS
+        "app_main.cc"
+        "protocol.cc"
+        "ota_dual.cc"
+        "ble_transport.cc"
+        "usb_transport.cc"
+        "status_screen.cc"
+    INCLUDE_DIRS "."
+    REQUIRES
+        zectrix_epd
+        zectrix_board
+        zectrix_canvas
+        bt
+        nvs_flash
+        app_update
+        esp_timer
+        driver
+        esp_rom
+)

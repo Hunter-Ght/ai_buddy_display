@@ -1,10 +1,18 @@
 pub mod cindy_watcher;
 pub mod codex_watcher;
 pub mod device;
+#[cfg(feature = "direct-firmware")]
+pub mod direct_protocol;
+#[cfg(feature = "direct-firmware")]
+pub mod direct_transport;
 pub mod events_server;
+#[cfg(feature = "direct-firmware")]
+pub mod firmware_tools;
 pub mod gallery;
 pub mod hooks;
 pub mod models;
+#[cfg(feature = "direct-firmware")]
+pub mod partition_table;
 pub mod quota;
 pub mod renderer;
 pub mod sleep_monitor;
@@ -169,7 +177,13 @@ impl AppController {
         };
         let gallery_count = self.gallery.load_items().len();
 
+        #[cfg(feature = "direct-firmware")]
+        let edition = "direct".to_string();
+        #[cfg(not(feature = "direct-firmware"))]
+        let edition = "stock".to_string();
+
         AppSnapshot {
+            edition,
             settings: core.settings.clone(),
             device,
             current_page: core.current_page,
@@ -337,14 +351,18 @@ impl AppController {
 
     /// Re-establishes the saved connection (startup auto-connect and wake from sleep).
     pub async fn reconnect_from_settings(&self) {
-        let (auto, mode, ip) = {
+        let (auto, mode, ip, ble_id, ble_pin, usb_port) = {
             let core = self.core.read().await;
             (
                 core.settings.auto_connect,
                 core.settings.connection_mode,
                 core.settings.device_ip.clone(),
+                core.settings.ble_device_id.clone(),
+                core.settings.ble_pairing_pin.clone(),
+                core.settings.usb_port.clone(),
             )
         };
+        let _ = (&ble_id, &ble_pin, &usb_port);
         if !auto || self.device.current_state().status == DeviceLinkStatus::Connected {
             return;
         }
@@ -354,6 +372,33 @@ impl AppController {
             }
             ConnectionMode::Passive => {
                 self.device.send(DeviceCommand::StartPassiveListener).await;
+            }
+            #[cfg(feature = "direct-firmware")]
+            ConnectionMode::BleDirect => {
+                self.device
+                    .send(DeviceCommand::ConnectBle {
+                        device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
+                        pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
+                    })
+                    .await;
+            }
+            #[cfg(feature = "direct-firmware")]
+            ConnectionMode::UsbDirect => {
+                self.device
+                    .send(DeviceCommand::ConnectUsb {
+                        port: (!usb_port.trim().is_empty()).then_some(usb_port),
+                    })
+                    .await;
+            }
+            #[cfg(feature = "direct-firmware")]
+            ConnectionMode::AutoDirect => {
+                self.device
+                    .send(DeviceCommand::ConnectAutoDirect {
+                        ble_device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
+                        pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
+                        usb_port: (!usb_port.trim().is_empty()).then_some(usb_port),
+                    })
+                    .await;
             }
             _ => {}
         }
@@ -453,6 +498,47 @@ async fn connect_device(
         }
         ConnectionMode::Passive => {
             ctrl.device.send(DeviceCommand::StartPassiveListener).await;
+        }
+        #[cfg(feature = "direct-firmware")]
+        ConnectionMode::BleDirect | ConnectionMode::UsbDirect | ConnectionMode::AutoDirect => {
+            let (ble_id, ble_pin, usb_port) = {
+                let core = ctrl.core.read().await;
+                (
+                    core.settings.ble_device_id.clone(),
+                    core.settings.ble_pairing_pin.clone(),
+                    core.settings.usb_port.clone(),
+                )
+            };
+            match mode {
+                ConnectionMode::BleDirect => {
+                    ctrl.device
+                        .send(DeviceCommand::ConnectBle {
+                            device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
+                            pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
+                        })
+                        .await;
+                }
+                ConnectionMode::UsbDirect => {
+                    ctrl.device
+                        .send(DeviceCommand::ConnectUsb {
+                            port: (!usb_port.trim().is_empty()).then_some(usb_port),
+                        })
+                        .await;
+                }
+                _ => {
+                    ctrl.device
+                        .send(DeviceCommand::ConnectAutoDirect {
+                            ble_device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
+                            pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
+                            usb_port: (!usb_port.trim().is_empty()).then_some(usb_port),
+                        })
+                        .await;
+                }
+            }
+        }
+        #[cfg(not(feature = "direct-firmware"))]
+        _ => {
+            return Err("当前为原厂无刷机版，请使用 NOTE4 AI 伴侣 Direct 版进行蓝牙/USB-C 直连".into());
         }
     }
     tokio::time::sleep(Duration::from_millis(350)).await;
@@ -1277,6 +1363,247 @@ async fn get_theme_thumbnails(
     Ok(result)
 }
 
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn scan_direct_devices(
+    duration_ms: Option<u64>,
+) -> Result<Vec<crate::direct_transport::DirectDiscoveredDevice>, String> {
+    let mut devices = crate::direct_transport::list_usb_direct_devices();
+    match crate::direct_transport::scan_ble_devices(duration_ms.unwrap_or(2800)).await {
+        Ok(ble) => devices.extend(ble),
+        Err(err) => {
+            if devices.is_empty() {
+                return Err(err.to_string());
+            }
+        }
+    }
+    Ok(devices)
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn connect_direct_device(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    mode: ConnectionMode,
+    ble_device_id: Option<String>,
+    ble_pairing_pin: Option<String>,
+    usb_port: Option<String>,
+) -> Result<AppSnapshot, String> {
+    let ble_id = ble_device_id.unwrap_or_default().trim().to_string();
+    let pin = ble_pairing_pin.unwrap_or_default().trim().to_string();
+    let port = usb_port.unwrap_or_default().trim().to_string();
+
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.connection_mode = mode;
+        core.settings.ble_device_id = ble_id.clone();
+        core.settings.ble_pairing_pin = pin.clone();
+        core.settings.usb_port = port.clone();
+        core.settings.auto_connect = true;
+        let _ = core.settings.save();
+    }
+
+    match mode {
+        ConnectionMode::BleDirect => {
+            ctrl.device
+                .send(DeviceCommand::ConnectBle {
+                    device_id: (!ble_id.is_empty()).then_some(ble_id),
+                    pin: (!pin.is_empty()).then_some(pin),
+                })
+                .await;
+        }
+        ConnectionMode::UsbDirect => {
+            ctrl.device
+                .send(DeviceCommand::ConnectUsb {
+                    port: (!port.is_empty()).then_some(port),
+                })
+                .await;
+        }
+        _ => {
+            ctrl.device
+                .send(DeviceCommand::ConnectAutoDirect {
+                    ble_device_id: (!ble_id.is_empty()).then_some(ble_id),
+                    pin: (!pin.is_empty()).then_some(pin),
+                    usb_port: (!port.is_empty()).then_some(port),
+                })
+                .await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn switch_device_ota_slot(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+) -> Result<AppSnapshot, String> {
+    ctrl.device.send(DeviceCommand::SwitchOtaSlot).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn firmware_toolbox_status(
+    app: AppHandle,
+) -> Result<crate::firmware_tools::FirmwareToolboxStatus, String> {
+    let res_dir = app.path().resource_dir().ok();
+    tokio::task::spawn_blocking(move || {
+        crate::firmware_tools::inspect_toolbox_status(res_dir.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn firmware_probe_chip(
+    port: String,
+) -> Result<crate::firmware_tools::ChipProbeResult, String> {
+    tokio::task::spawn_blocking(move || crate::firmware_tools::probe_esp32_chip(&port))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn firmware_backup_factory(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    port: String,
+) -> Result<crate::firmware_tools::BackupRecord, String> {
+    // Release any open USB serial connection before esptool takes the port
+    ctrl.device.send(DeviceCommand::Disconnect).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let app_ev = app.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::firmware_tools::backup_factory_flash(&port, |ev| {
+            let _ = app_ev.emit("firmware-progress", &ev);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn firmware_analyze_backup(
+    backup_path: String,
+) -> Result<crate::partition_table::PartitionAnalysis, String> {
+    tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&backup_path).map_err(|e| e.to_string())?;
+        crate::partition_table::analyze_flash_image(&bytes).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn firmware_flash_dual_ota(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    port: String,
+    backup_path: String,
+    app_bin_path: Option<String>,
+) -> Result<String, String> {
+    ctrl.device.send(DeviceCommand::Disconnect).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let res_dir = app.path().resource_dir().ok();
+    let chosen_bin = match app_bin_path.filter(|s| !s.trim().is_empty()) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => crate::firmware_tools::find_bundled_firmware(res_dir.as_deref())
+            .0
+            .ok_or_else(|| {
+                "尚未编译 note4-link-app.bin。请先在 note4-link-firmware 目录运行 ./scripts/build_firmware.sh，或手动指定 .bin 路径。".to_string()
+            })?,
+    };
+    let app_ev = app.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::firmware_tools::flash_dual_ota(
+            &port,
+            std::path::Path::new(&backup_path),
+            &chosen_bin,
+            |ev| {
+                let _ = app_ev.emit("firmware-progress", &ev);
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn firmware_flash_full(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    port: String,
+    backup_path: String,
+    merged_bin_path: Option<String>,
+) -> Result<String, String> {
+    ctrl.device.send(DeviceCommand::Disconnect).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let res_dir = app.path().resource_dir().ok();
+    let chosen_bin = match merged_bin_path.filter(|s| !s.trim().is_empty()) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => crate::firmware_tools::find_bundled_firmware(res_dir.as_deref())
+            .1
+            .ok_or_else(|| {
+                "尚未编译 note4-link-merged-0x0.bin。请先在 note4-link-firmware 目录运行 ./scripts/build_firmware.sh。".to_string()
+            })?,
+    };
+    let app_ev = app.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::firmware_tools::flash_full_firmware(
+            &port,
+            &chosen_bin,
+            std::path::Path::new(&backup_path),
+            |ev| {
+                let _ = app_ev.emit("firmware-progress", &ev);
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "direct-firmware")]
+#[tauri::command]
+async fn firmware_restore_backup(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    port: String,
+    backup_path: String,
+) -> Result<String, String> {
+    ctrl.device.send(DeviceCommand::Disconnect).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let app_ev = app.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::firmware_tools::restore_factory_backup(
+            &port,
+            std::path::Path::new(&backup_path),
+            |ev| {
+                let _ = app_ev.emit("firmware-progress", &ev);
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn quit_app(app: AppHandle, ctrl: State<'_, Arc<AppController>>) -> Result<(), String> {
     ctrl.device.shutdown_and_wait(Duration::from_millis(2600)).await;
@@ -1293,7 +1620,7 @@ pub fn run() {
         .with_env_filter("info,zectrix_sdk=info")
         .init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_and_activate_main_window(app);
         }))
@@ -1749,37 +2076,83 @@ pub fn run() {
             });
 
             Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            get_snapshot,
-            save_settings,
-            connect_device,
-            disconnect_device,
-            refresh_now,
-            set_page,
-            cycle_page,
-            press_confirm,
-            inspect_hooks_cmd,
-            install_hooks_cmd,
-            uninstall_hooks_cmd,
-            install_antigravity_cli,
-            launch_antigravity_login,
-            list_gallery_cmd,
-            add_gallery_item_cmd,
-            update_gallery_item_cmd,
-            delete_gallery_item_cmd,
-            preview_gallery_item_cmd,
-            push_gallery_item_cmd,
-            step_gallery_item_cmd,
-            preview_gift_card,
-            push_gift_card,
-            get_gift_card_thumbnails,
-            test_chime,
-            set_demo_scenario,
-            cycle_theme,
-            get_theme_thumbnails,
-            quit_app,
-        ])
+        });
+
+    #[cfg(feature = "direct-firmware")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_snapshot,
+        save_settings,
+        connect_device,
+        disconnect_device,
+        refresh_now,
+        set_page,
+        cycle_page,
+        press_confirm,
+        inspect_hooks_cmd,
+        install_hooks_cmd,
+        uninstall_hooks_cmd,
+        install_antigravity_cli,
+        launch_antigravity_login,
+        list_gallery_cmd,
+        add_gallery_item_cmd,
+        update_gallery_item_cmd,
+        delete_gallery_item_cmd,
+        preview_gallery_item_cmd,
+        push_gallery_item_cmd,
+        step_gallery_item_cmd,
+        preview_gift_card,
+        push_gift_card,
+        get_gift_card_thumbnails,
+        test_chime,
+        set_demo_scenario,
+        cycle_theme,
+        get_theme_thumbnails,
+        scan_direct_devices,
+        connect_direct_device,
+        switch_device_ota_slot,
+        firmware_toolbox_status,
+        firmware_probe_chip,
+        firmware_backup_factory,
+        firmware_analyze_backup,
+        firmware_flash_dual_ota,
+        firmware_flash_full,
+        firmware_restore_backup,
+        quit_app,
+    ]);
+
+    #[cfg(not(feature = "direct-firmware"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_snapshot,
+        save_settings,
+        connect_device,
+        disconnect_device,
+        refresh_now,
+        set_page,
+        cycle_page,
+        press_confirm,
+        inspect_hooks_cmd,
+        install_hooks_cmd,
+        uninstall_hooks_cmd,
+        install_antigravity_cli,
+        launch_antigravity_login,
+        list_gallery_cmd,
+        add_gallery_item_cmd,
+        update_gallery_item_cmd,
+        delete_gallery_item_cmd,
+        preview_gallery_item_cmd,
+        push_gallery_item_cmd,
+        step_gallery_item_cmd,
+        preview_gift_card,
+        push_gift_card,
+        get_gift_card_thumbnails,
+        test_chime,
+        set_demo_scenario,
+        cycle_theme,
+        get_theme_thumbnails,
+        quit_app,
+    ]);
+
+    builder
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {

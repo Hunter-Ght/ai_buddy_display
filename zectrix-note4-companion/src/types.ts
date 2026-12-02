@@ -1,34 +1,45 @@
-export type ConnectionMode = "active" | "passive" | "auto_direct" | "ble_direct" | "usb_direct";
-export type AppEdition = "stock" | "direct";
+export type ConnectionMode = "auto" | "usb_adb" | "wifi_lan";
+export type DisplayColorMode = "vivid_color" | "warm_paper" | "e_ink_mono";
+export type AppEdition = "lx04";
 export type EInkTheme =
-  | "lock_screen"
-  | "live_activity"
-  | "editorial_lock"
-  | "note"
   | "lulu"
   | "doujie"
-  | "mochi_cat"
   | "capybara"
+  | "mochi_cat"
+  | "editorial_swiss"
+  | "braun_hardware"
+  | "paper_zen"
   | "tamagotchi"
+  | "lock_screen"
+  | "editorial_lock"
+  | "note"
+  | "live_activity"
+  | "couplet"
+  | "workbook"
+  | "metro"
+  | "weather"
+  | "receipt"
+  | "terminal"
+  | "flap_board"
+  | "glance"
+  | "multi_session"
+  | "daily_recap"
+  | "gallery_label"
   | "maison"
   | "noir"
   | "cover"
   | "studio"
-  | "gallery_label"
   | "rhythm"
   | "grid"
   | "poetry_page"
   | "almanac"
-  | "editorial_swiss"
-  | "braun_hardware"
-  | "paper_zen"
   | "lab_panel"
   | "dot_matrix"
   | "broadsheet";
 export type EInkImageFormat = "mono" | "gray4" | "gray16";
 export type PageKind = "overview" | "timeline" | "quota_detail" | "gallery" | "gift_card";
 export type GalleryFit = "contain" | "cover";
-export type GalleryTone = "photo" | "document";
+export type GalleryTone = "color" | "photo" | "document";
 export type GalleryFrame = "borderless" | "gallery_mat" | "polaroid";
 
 export interface GalleryItemView {
@@ -61,7 +72,9 @@ export type GiftCardFrame =
   | "poster_bold"
   | "night_sky"
   | "ribbon_box"
-  | "vertical_letter";
+  | "vertical_letter"
+  | "red_envelope"
+  | "christmas";
 export type DeviceLinkStatus =
   | "disconnected"
   | "connecting"
@@ -106,12 +119,34 @@ export interface AgentTask {
   source: string;
 }
 
+export interface GiftMusicTrackInfo {
+  id: string;
+  title: string;
+  subtitle: string;
+  tag: string;
+  duration_secs: number;
+  size_bytes: number;
+}
+
+export interface PreparedCustomAudio {
+  name: string;
+  mime: string;
+  ext: string;
+  size_bytes: number;
+  data_url: string;
+  trimmed_to_15s: boolean;
+}
+
 export interface GiftCardConfig {
   title: string;
   message: string;
   signature: string;
   frame: GiftCardFrame;
   photo_base64: string | null;
+  music_id: string;
+  music_volume: number;
+  custom_audio_name: string | null;
+  custom_audio_base64: string | null;
 }
 
 export interface ProviderVisibility {
@@ -122,14 +157,22 @@ export interface ProviderVisibility {
 }
 
 export interface Settings {
+  host_id: string;
+  host_name: string;
   device_ip: string;
-  ble_device_id: string;
-  ble_pairing_pin: string;
-  usb_port: string;
+  usb_serial: string;
+  usb_auto_launch: boolean;
   connection_mode: ConnectionMode;
   auto_connect: boolean;
   theme: EInkTheme;
+  display_color_mode: DisplayColorMode;
   image_format: EInkImageFormat;
+  lx04_brightness: number;
+  night_dim_enabled: boolean;
+  night_dim_start_hour: number;
+  night_dim_end_hour: number;
+  night_dim_brightness: number;
+  standby_mode: string;
   animation_enabled: boolean;
   poll_interval_secs: number;
   sound_enabled: boolean;
@@ -152,14 +195,24 @@ export interface DeviceState {
   device_name: string | null;
   address: string | null;
   transport: string | null;
-  fw_version: string | null;
-  dual_boot_available: boolean;
-  active_ota_slot: number | null;
+  app_version: string | null;
   battery_percent: number | null;
   charging: boolean | null;
   wifi_rssi_dbm: number | null;
+  free_ram_mb: number | null;
+  brightness: number | null;
+  gift_sealed: boolean;
   last_push_at: number | null;
   last_error: string | null;
+}
+
+export interface DiscoveredLanLx04 {
+  device_id: string;
+  model: string;
+  app_version: string;
+  ip: string;
+  gift_sealed: boolean;
+  last_seen: number;
 }
 
 export interface AppSnapshot {
@@ -173,83 +226,45 @@ export interface AppSnapshot {
   preview_png_base64: string;
   demo_active: boolean;
   hook_port: number;
+  sync_port: number;
+  lan_ips: string[];
+  discovered_lan: DiscoveredLanLx04[];
   last_updated: number;
   gallery_count: number;
 }
 
-export interface DirectDiscoveredDevice {
-  id: string;
-  name: string;
-  transport: "ble" | "usb";
-  address: string;
-  rssi: number | null;
+export type AdbDeviceAuthState = "ready" | "unauthorized" | "offline" | "unknown";
+
+export interface AdbDeviceInfo {
+  serial: string;
+  auth_state: AdbDeviceAuthState;
+  model: string | null;
+  device_name: string | null;
+  android_version: string | null;
+  sdk_int: number | null;
+  screen_size: string | null;
+  wifi_ip: string | null;
+  app_installed: boolean;
+  app_version: string | null;
+  reverse_active: boolean;
+  stay_awake_enabled: boolean;
 }
 
-export interface UsbPortInfo {
-  port: string;
-  label: string;
-  is_esp32s3: boolean;
-  vid: number | null;
-  pid: number | null;
+export interface Lx04UsbProbeReport {
+  adb_found: boolean;
+  adb_path: string | null;
+  adb_version: string | null;
+  bundled_apk_found: boolean;
+  bundled_apk_path: string | null;
+  bundled_apk_size: number | null;
+  devices: AdbDeviceInfo[];
+  hint: string;
 }
 
-export interface PartitionEntry {
-  name: string;
-  ptype: number;
-  subtype: number;
-  type_label: string;
-  subtype_label: string;
-  offset: number;
-  size: number;
-  flags: number;
-}
-
-export interface PartitionAnalysis {
-  entries: PartitionEntry[];
-  dual_ota_supported: boolean;
-  otadata_offset: number | null;
-  otadata_size: number | null;
-  active_stock_slot: string | null;
-  active_ota_seq: number;
-  target_dual_slot: PartitionEntry | null;
-  summary: string;
-}
-
-export interface BackupRecord {
-  filename: string;
-  path: string;
-  size_bytes: number;
-  sha256: string;
-  created_at: number;
-  mac: string | null;
-  analysis: PartitionAnalysis | null;
-}
-
-export interface FirmwareToolboxStatus {
-  esptool_found: boolean;
-  esptool_cmd: string | null;
-  esptool_version: string | null;
-  bundled_app_bin: string | null;
-  bundled_app_size: number | null;
-  bundled_merged_bin: string | null;
-  bundled_merged_size: number | null;
-  usb_ports: UsbPortInfo[];
-  backup_dir: string;
-  backups: BackupRecord[];
-}
-
-export interface ChipProbeResult {
-  port: string;
-  chip: string;
-  mac: string | null;
-  flash_size: string | null;
-  raw_output: string;
-}
-
-export interface FirmwareProgressEvent {
+export interface Lx04SetupProgress {
   stage: string;
-  percent: number | null;
-  line: string;
+  percent: number;
+  message: string;
 }
 
 export interface HookStatusReport {

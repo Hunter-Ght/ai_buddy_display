@@ -23,3 +23,20 @@ zectrix-note4-companion/src-tauri/gen/
 # --- Logs / temp ---
 *.log
 *.tmp
+
+# --- Bundled native adb binary & Android intermediate builds ---
+zectrix-note4-companion/src-tauri/assets/bin/adb
+lx04-android-companion/build/
+lx04-android-companion/*.keystore
+
+# --- Scratch audio synthesis workspaces & temporary preview dumps ---
+/gift_music/
+/gift_music_v2/
+/gift_music_pop/
+/gift_music_reveal/
+/gift_music_ambient/
+/gift_music_15s/
+preview_gallery/lx04_*.png
+preview_gallery/theme_*.png
+preview_gallery/gift_christmas_*.png
+preview_gallery/gift_red_envelope_*.png

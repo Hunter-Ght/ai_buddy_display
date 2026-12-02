@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Builds the macOS Apple Silicon .app and packages it into a .dmg.
-#
-# The DMG is created with `hdiutil` directly instead of Tauri's dmg bundler: the latter styles
-# the Finder window through AppleScript, which fails without Automation permission
-# ("Finder 遇到一个错误：发生权限违例 -10004") and leaves no DMG behind.
+# Builds the Xiaomi XiaoAi LX04 Android APK + macOS Apple Silicon .app + .dmg installer.
+# Bundles `adb` and `lx04-companion.apk` right inside `.app/Contents/Resources` so neither
+# you nor a gifted friend ever needs Homebrew, Android Studio, or Terminal commands!
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$ROOT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
@@ -19,17 +18,47 @@ APP_PATH="$BUNDLE_DIR/macos/$PRODUCT.app"
 DMG_DIR="$BUNDLE_DIR/dmg"
 DMG_PATH="$DMG_DIR/${PRODUCT}_${VERSION}_aarch64.dmg"
 
-echo "==> 1/4 Building React + Vite frontend..."
+echo "==> 1/6 Ensuring signed LX04 Android Companion APK is up to date..."
+if [[ -x "$REPO_ROOT/lx04-android-companion/build_apk.sh" ]]; then
+  bash "$REPO_ROOT/lx04-android-companion/build_apk.sh"
+fi
+if [[ ! -f "$ROOT_DIR/src-tauri/assets/apk/lx04-companion.apk" ]]; then
+  echo "❌ Missing bundled src-tauri/assets/apk/lx04-companion.apk"
+  exit 1
+fi
+
+echo "==> 2/6 Bundling portable macOS adb binary..."
+mkdir -p "$ROOT_DIR/src-tauri/assets/bin"
+if [[ ! -x "$ROOT_DIR/src-tauri/assets/bin/adb" ]]; then
+  for cand in \
+    "$HOME/Library/Android/sdk/platform-tools/adb" \
+    "/opt/homebrew/bin/adb" \
+    "/usr/local/bin/adb" \
+    "$(command -v adb 2>/dev/null || true)"; do
+    if [[ -n "$cand" && -x "$cand" ]]; then
+      cp "$cand" "$ROOT_DIR/src-tauri/assets/bin/adb"
+      chmod +x "$ROOT_DIR/src-tauri/assets/bin/adb"
+      break
+    fi
+  done
+fi
+if [[ ! -x "$ROOT_DIR/src-tauri/assets/bin/adb" ]]; then
+  echo "⚠️  adb not found locally; .app will fall back to system adb at runtime."
+else
+  ls -lh "$ROOT_DIR/src-tauri/assets/bin/adb"
+fi
+
+echo "==> 3/6 Building React + Vite frontend..."
 npm run build
 
-echo "==> 2/4 Running Rust unit tests..."
+echo "==> 4/6 Running Rust unit tests..."
 (cd src-tauri && cargo test --lib)
 
-echo "==> 3/4 Building macOS Apple Silicon .app..."
+echo "==> 5/6 Building macOS Apple Silicon .app..."
 npx tauri build --target "$TARGET" --bundles app
 
-echo "==> 4/4 Packaging .dmg with hdiutil..."
-STAGING="$(mktemp -d -t note4-dmg)"
+echo "==> 6/6 Packaging .dmg with hdiutil..."
+STAGING="$(mktemp -d -t lx04-dmg)"
 trap 'rm -rf "$STAGING"' EXIT
 cp -R "$APP_PATH" "$STAGING/"
 ln -s /Applications "$STAGING/Applications"

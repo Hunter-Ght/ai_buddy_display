@@ -1,8 +1,8 @@
 [package]
 name = "zectrix-note4-companion"
-version = "1.0.0"
-description = "ZECTRIX NOTE4 AI Quota & Coding Agent Desk Companion for macOS"
-authors = ["ZECTRIX Companion"]
+version = "2.0.0"
+description = "小爱触屏音箱 LX04 AI 桌搭伴侣 — AI Quota & Coding Agent Desk Companion for macOS"
+authors = ["LX04 AI Companion"]
 edition = "2021"
 default-run = "zectrix-note4-companion"
 
@@ -22,18 +22,18 @@ required-features = ["preview"]
 
 [features]
 preview = []
-direct-firmware = ["dep:btleplug", "dep:serialport", "dep:flate2", "dep:crc32fast", "dep:sha2", "dep:futures"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-zectrix-sdk = { path = "../../zectrix-local-push-sdk" }
 tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["full"] }
 axum = "0.7"
+bytes = "1"
+futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml_edit = "0.22"
@@ -43,16 +43,10 @@ resvg = "0.44"
 base64 = "0.22"
 dirs = "5"
 anyhow = "1"
-thiserror = "2"
+thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
-btleplug = { version = "0.11", optional = true }
-serialport = { version = "4", default-features = false, optional = true }
-flate2 = { version = "1", optional = true }
-crc32fast = { version = "1", optional = true }
-sha2 = { version = "0.10", optional = true }
-futures = { version = "0.3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5"

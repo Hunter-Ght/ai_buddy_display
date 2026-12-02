@@ -330,7 +330,7 @@ fn hair_meter(s: &mut String, x: f32, y: f32, w: f32, p: u8) {
 
 fn gallery_label(ctx: &RenderContext) -> String {
     let mut s = String::with_capacity(12_000);
-    kit::svg_open(&mut s, "#FFFFFF");
+    kit::svg_open(&mut s, "#FAF9F5");
     let h = hero(ctx);
     let now = local(ctx.now_ts);
 
@@ -414,10 +414,10 @@ fn gallery_label(ctx: &RenderContext) -> String {
     for (i, l) in title_lines.iter().enumerate() {
         kit::text(&mut s, x, 122.0 + i as f32 * 30.0, TextStyle::new(SONG, 22.0, 400, INK), l);
     }
-    // gallery "red dot": filled = new & unseen, ring = awaiting you
+    // gallery "red dot": filled = new & unseen, ring = awaiting you (authentic gallery vermilion!)
     match h.status {
-        AgentStatus::Done if h.fresh_done => kit::circle(&mut s, x - 14.0, 114.0, 5.0, INK),
-        AgentStatus::Waiting => kit::ring(&mut s, x - 14.0, 114.0, 4.5, INK, 1.4),
+        AgentStatus::Done if h.fresh_done => kit::circle(&mut s, x - 14.0, 114.0, 5.2, "#C92A2A"),
+        AgentStatus::Waiting => kit::ring(&mut s, x - 14.0, 114.0, 4.8, "#C92A2A", 1.6),
         _ => {}
     }
     let mut y = 122.0 + (title_lines.len() as f32 - 1.0) * 30.0 + 30.0;

@@ -1,0 +1,1737 @@
+package com.lx04.aicompanion;
+
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Fullscreen landscape companion display for Xiaomi XiaoAi Touchscreen Speaker LX04 (800x480).
+ * Ultra-lightweight pure-Java Android View hierarchy with strict RGB_565 bitmap lifecycle management.
+ */
+public final class MainActivity extends Activity implements SyncClient.Listener, LanDiscovery.Listener {
+    private static final int BG_DARK = 0xFF0D1117;
+    private static final int SURFACE_GLASS = 0xE6161B22;
+    private static final int SURFACE_CARD = 0xFF1C2330;
+    private static final int BORDER_SUBTLE = 0xFF30363D;
+    private static final int TEXT_PRIMARY = 0xFFF0F6FC;
+    private static final int TEXT_SECONDARY = 0xFF8B949E;
+    private static final int TEXT_MUTED = 0xFF586069;
+    private static final int ACCENT_CYAN = 0xFF58A6FF;
+    private static final int ACCENT_GREEN = 0xFF3FB950;
+    private static final int ACCENT_AMBER = 0xFFD29922;
+    private static final int ACCENT_RED = 0xFFF85149;
+
+    private static final long CROSSFADE_MS = 180L;
+    private static final long DOCK_AUTO_HIDE_MS = 5000L;
+    private static final long TOAST_HIDE_MS = 1400L;
+    private static final float SWIPE_THRESHOLD_PX = 80f;
+
+    private static final String[] CN_WEEKDAYS = {
+            "星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"
+    };
+
+    private PrefsStore prefs;
+    private ChimePlayer chimePlayer;
+    private GiftAudioPlayer giftAudioPlayer;
+    private LanDiscovery lanDiscovery;
+    private SyncClient syncClient;
+
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private float density = 1f;
+
+    // Layer 1: Standby Clock
+    private LinearLayout standbyContainer;
+    private TextView clockTimeView;
+    private TextView clockDateView;
+    private LinearLayout standbyStatusPill;
+    private View standbyStatusDot;
+    private TextView standbyStatusText;
+    private String lastClockText = "";
+    private String lastDateText = "";
+
+    // Layer 2: Dual-layer Crossfade Frame View
+    private FrameLayout frameContainer;
+    private ImageView frameViewA;
+    private ImageView frameViewB;
+    private Bitmap bitmapA;
+    private Bitmap bitmapB;
+    private boolean showingA = true;
+    private boolean hasLiveFrame = false;
+    private AnimatorSet currentCrossfade;
+
+    // Layer 3: Gift Unboxing View
+    private FrameLayout giftContainer;
+    private ImageView giftImageView;
+    private LinearLayout giftFallbackBox;
+    private TextView giftFallbackTitle;
+    private TextView giftFallbackSig;
+    private TextView giftUnboxPill;
+    private TextView giftAudioPill;
+    private Bitmap giftBitmap;
+    private boolean giftVisible = false;
+    private boolean giftReplayMode = false;
+    private boolean giftRehearseMode = false;
+    private boolean giftAudioPlaying = false;
+    private boolean pendingUnboxNotify = false;
+
+    // Layer 4: Touch Control Dock
+    private LinearLayout controlDock;
+    private Button dockBrightnessBtn;
+
+    // Layer 5: Subtle Gesture Feedback Pill
+    private TextView feedbackPill;
+
+    // Layer 6: Connection / Pairing Overlay Drawer
+    private FrameLayout drawerScrim;
+    private TextView drawerStatusBadge;
+    private TextView drawerInfoText;
+    private LinearLayout drawerHostsList;
+    private EditText drawerManualIpInput;
+    private Button[] drawerBrightnessBtns;
+    private Button drawerAutostartBtn;
+    private Button drawerGiftReplayBtn;
+
+    // Connection & Discovery snapshot
+    private SyncClient.ConnectionState connectionState = SyncClient.ConnectionState.STANDBY;
+    private String activeTransport = "";
+    private String activeHostName = "";
+    private String activeHostIp = "";
+    private List<LanDiscovery.DiscoveredHost> discoveredHosts = new ArrayList<>();
+
+    // Touch Gesture Tracking
+    private GestureDetector gestureDetector;
+    private float touchDownX;
+    private float touchDownY;
+    private boolean swipeConsumed;
+
+    private final Runnable clockTicker = new Runnable() {
+        @Override
+        public void run() {
+            updateStandbyClock();
+            uiHandler.postDelayed(this, 1000L);
+        }
+    };
+
+    private final Runnable hideDockTask = new Runnable() {
+        @Override
+        public void run() {
+            hideControlDock();
+        }
+    };
+
+    private final Runnable hideFeedbackTask = new Runnable() {
+        @Override
+        public void run() {
+            if (feedbackPill != null) {
+                feedbackPill.animate().alpha(0f).setDuration(220L)
+                        .withEndAction(new Runnable() {
+                            @Override
+                            public void run() {
+                                feedbackPill.setVisibility(View.GONE);
+                            }
+                        }).start();
+            }
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        density = getResources().getDisplayMetrics().density;
+
+        prefs = new PrefsStore(this);
+        chimePlayer = new ChimePlayer();
+        giftAudioPlayer = new GiftAudioPlayer(this);
+        lanDiscovery = new LanDiscovery(this, prefs, this);
+        syncClient = new SyncClient(this, prefs, lanDiscovery, this);
+
+        applyKeepAwakeFlag(prefs.isKeepAwake());
+        applyScreenBrightness(prefs.getBrightness(), prefs.isNightDim());
+
+        View root = buildRootLayout();
+        setContentView(root);
+        applyImmersiveFullscreen();
+
+        setupTouchGestures(root);
+
+        // Immediately display persisted Gift Card on launch/boot (even with ZERO Wi-Fi)
+        // and auto-play the offline unboxing soundtrack 800ms after screen illumination.
+        if (prefs.isGiftSealed()) {
+            Bitmap savedGift = SyncClient.decodeRgb565File(prefs.getGiftCardFile());
+            showGiftUnboxingScreen(prefs.getGiftTitle(), prefs.getGiftSignature(), savedGift, false, false, true, 800L);
+        } else {
+            updatePrimaryLayerVisibility();
+        }
+
+        updateStandbyClock();
+        updateStandbyStatusPill();
+        refreshDrawerUi();
+
+        lanDiscovery.start();
+        syncClient.start();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersiveFullscreen();
+        applyKeepAwakeFlag(prefs.isKeepAwake());
+        applyScreenBrightness(prefs.getBrightness(), prefs.isNightDim());
+        uiHandler.removeCallbacks(clockTicker);
+        uiHandler.post(clockTicker);
+        updateStandbyStatusPill();
+        refreshDrawerUi();
+        if (syncClient != null) {
+            syncClient.notifyDiscoveryUpdated();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        uiHandler.removeCallbacks(clockTicker);
+        if (giftAudioPlayer != null) {
+            giftAudioPlayer.stopImmediately();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveFullscreen();
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (drawerScrim != null && drawerScrim.getVisibility() == View.VISIBLE) {
+            hidePairingDrawer();
+            return;
+        }
+        if (controlDock != null && controlDock.getVisibility() == View.VISIBLE) {
+            hideControlDock();
+            return;
+        }
+        // On LX04, back returns to XiaoAi Home cleanly
+        returnToXiaoAiHome();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        uiHandler.removeCallbacksAndMessages(null);
+        cancelCrossfadeAnimation();
+        if (syncClient != null) {
+            syncClient.stop();
+        }
+        if (lanDiscovery != null) {
+            lanDiscovery.stop();
+        }
+        if (chimePlayer != null) {
+            chimePlayer.release();
+        }
+        if (giftAudioPlayer != null) {
+            giftAudioPlayer.release();
+        }
+        recycleAllBitmaps();
+    }
+
+    // ==================== Layout Construction ====================
+
+    private View buildRootLayout() {
+        FrameLayout root = new FrameLayout(this);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.setBackgroundColor(BG_DARK);
+
+        // Layer 1: Standby Clock
+        standbyContainer = buildStandbyClockView();
+        root.addView(standbyContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 2: Dual-layer Crossfade Frame View
+        frameContainer = new FrameLayout(this);
+        frameContainer.setBackgroundColor(BG_DARK);
+        frameContainer.setVisibility(View.GONE);
+
+        frameViewA = new ImageView(this);
+        frameViewA.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        frameViewA.setVisibility(View.GONE);
+        frameContainer.addView(frameViewA, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        frameViewB = new ImageView(this);
+        frameViewB.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        frameViewB.setVisibility(View.GONE);
+        frameContainer.addView(frameViewB, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        root.addView(frameContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 3: Gift Unboxing View
+        giftContainer = buildGiftUnboxingView();
+        giftContainer.setVisibility(View.GONE);
+        root.addView(giftContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 4: Touch Control Dock
+        controlDock = buildControlDockView();
+        controlDock.setVisibility(View.GONE);
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        dockLp.bottomMargin = dp(12);
+        root.addView(controlDock, dockLp);
+
+        // Layer 5: Feedback Pill
+        feedbackPill = new TextView(this);
+        feedbackPill.setTextColor(TEXT_PRIMARY);
+        feedbackPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        feedbackPill.setPadding(dp(18), dp(8), dp(18), dp(8));
+        feedbackPill.setBackground(makeRoundedBg(0xD9161B22, BORDER_SUBTLE, dp(1), dp(20)));
+        feedbackPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams fbLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        fbLp.topMargin = dp(14);
+        root.addView(feedbackPill, fbLp);
+
+        // Layer 6: Connection / Pairing Overlay Drawer
+        drawerScrim = buildPairingDrawerView();
+        drawerScrim.setVisibility(View.GONE);
+        root.addView(drawerScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        return root;
+    }
+
+    private LinearLayout buildStandbyClockView() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(24), dp(16), dp(24), dp(16));
+
+        clockTimeView = new TextView(this);
+        clockTimeView.setTextColor(TEXT_PRIMARY);
+        clockTimeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 76);
+        clockTimeView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        clockTimeView.setIncludeFontPadding(false);
+        clockTimeView.setLetterSpacing(0.04f);
+        clockTimeView.setText("00:00");
+        box.addView(clockTimeView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        clockDateView = new TextView(this);
+        clockDateView.setTextColor(TEXT_SECONDARY);
+        clockDateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        clockDateView.setPadding(0, dp(4), 0, dp(16));
+        box.addView(clockDateView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        standbyStatusPill = new LinearLayout(this);
+        standbyStatusPill.setOrientation(LinearLayout.HORIZONTAL);
+        standbyStatusPill.setGravity(Gravity.CENTER_VERTICAL);
+        standbyStatusPill.setPadding(dp(18), dp(10), dp(18), dp(10));
+        standbyStatusPill.setBackground(makePressableBg(0xFF161B22, 0xFF212936, BORDER_SUBTLE, dp(1), dp(24)));
+        standbyStatusPill.setClickable(true);
+        standbyStatusPill.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (discoveredHosts.size() == 1 && connectionState != SyncClient.ConnectionState.CONNECTED) {
+                    LanDiscovery.DiscoveredHost host = discoveredHosts.get(0);
+                    showFeedback("正在连接 " + host.hostName + "...");
+                    syncClient.connectToHost(host.ip, host.port, host.hostId, host.hostName, false);
+                } else {
+                    showPairingDrawer();
+                }
+            }
+        });
+
+        standbyStatusDot = new View(this);
+        standbyStatusDot.setBackground(makeCircleBg(ACCENT_AMBER));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dotLp.rightMargin = dp(10);
+        standbyStatusPill.addView(standbyStatusDot, dotLp);
+
+        standbyStatusText = new TextView(this);
+        standbyStatusText.setTextColor(TEXT_PRIMARY);
+        standbyStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        standbyStatusPill.addView(standbyStatusText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        box.addView(standbyStatusPill, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView hint = new TextView(this);
+        hint.setText("轻触屏幕打开控制栏 · 左右滑动切页 · 上下滑动换风格");
+        hint.setTextColor(TEXT_MUTED);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hint.setPadding(0, dp(16), 0, 0);
+        box.addView(hint, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return box;
+    }
+
+    private FrameLayout buildGiftUnboxingView() {
+        FrameLayout container = new FrameLayout(this);
+        container.setBackgroundColor(BG_DARK);
+
+        giftImageView = new ImageView(this);
+        giftImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        container.addView(giftImageView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Graceful fallback if gift_card.png isn't on disk yet
+        giftFallbackBox = new LinearLayout(this);
+        giftFallbackBox.setOrientation(LinearLayout.VERTICAL);
+        giftFallbackBox.setGravity(Gravity.CENTER);
+        giftFallbackBox.setPadding(dp(40), dp(24), dp(40), dp(24));
+        giftFallbackBox.setVisibility(View.GONE);
+
+        giftFallbackTitle = new TextView(this);
+        giftFallbackTitle.setTextColor(TEXT_PRIMARY);
+        giftFallbackTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        giftFallbackTitle.setGravity(Gravity.CENTER);
+        giftFallbackBox.addView(giftFallbackTitle);
+
+        giftFallbackSig = new TextView(this);
+        giftFallbackSig.setTextColor(TEXT_SECONDARY);
+        giftFallbackSig.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        giftFallbackSig.setPadding(0, dp(14), 0, 0);
+        giftFallbackSig.setGravity(Gravity.CENTER);
+        giftFallbackBox.addView(giftFallbackSig);
+
+        container.addView(giftFallbackBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Compact bottom-center translucent pill so it never covers corner seals or text
+        giftUnboxPill = new TextView(this);
+        giftUnboxPill.setText("轻触拆封 · 配对我的 Mac");
+        giftUnboxPill.setTextColor(TEXT_PRIMARY);
+        giftUnboxPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        giftUnboxPill.setPadding(dp(14), dp(6), dp(14), dp(6));
+        giftUnboxPill.setBackground(makePressableBg(0xB8161B22, 0xE6263244, 0x70F0F6FC, dp(1), dp(18)));
+        giftUnboxPill.setClickable(true);
+        giftUnboxPill.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                handleUnboxPillTap();
+            }
+        });
+
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        pillLp.bottomMargin = dp(8);
+        container.addView(giftUnboxPill, pillLp);
+
+        // Subtle top-right audio control capsule (mute / replay), hidden when no gift audio is stored
+        giftAudioPill = new TextView(this);
+        giftAudioPill.setText("♪ 重听配乐");
+        giftAudioPill.setTextColor(TEXT_PRIMARY);
+        giftAudioPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        giftAudioPill.setPadding(dp(11), dp(5), dp(11), dp(5));
+        giftAudioPill.setBackground(makePressableBg(0x9E161B22, 0xD9263244, 0x55F0F6FC, dp(1), dp(16)));
+        giftAudioPill.setClickable(true);
+        giftAudioPill.setVisibility(View.GONE);
+        giftAudioPill.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                handleGiftAudioPillTap();
+            }
+        });
+        FrameLayout.LayoutParams audioLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        audioLp.topMargin = dp(10);
+        audioLp.rightMargin = dp(12);
+        container.addView(giftAudioPill, audioLp);
+
+        return container;
+    }
+
+    private LinearLayout buildControlDockView() {
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setPadding(dp(6), dp(6), dp(6), dp(6));
+        dock.setBackground(makeRoundedBg(0xE6161B22, BORDER_SUBTLE, dp(1), dp(18)));
+        dock.setClickable(true); // absorb touches on dock background
+
+        dock.addView(makeDockButton("上一页", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetDockAutoHide();
+                triggerAction("prev_page", null, "上一页");
+            }
+        }));
+
+        dock.addView(makeDockButton("刷新/已读", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetDockAutoHide();
+                triggerAction("confirm", null, "已确认 · 刷新画面");
+            }
+        }));
+
+        dock.addView(makeDockButton("下一页", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetDockAutoHide();
+                triggerAction("next_page", null, "下一页");
+            }
+        }));
+
+        dock.addView(makeDockButton("换风格", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetDockAutoHide();
+                triggerAction("next_theme", null, "切换风格");
+            }
+        }));
+
+        dockBrightnessBtn = makeDockButton("亮度", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetDockAutoHide();
+                cycleBrightness();
+            }
+        });
+        dock.addView(dockBrightnessBtn);
+
+        dock.addView(makeDockButton("连接/设置", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideControlDock();
+                showPairingDrawer();
+            }
+        }));
+
+        dock.addView(makeDockButton("返回小爱", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideControlDock();
+                returnToXiaoAiHome();
+            }
+        }));
+
+        return dock;
+    }
+
+    private Button makeDockButton(String label, View.OnClickListener listener) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setAllCaps(false);
+        btn.setSingleLine(true);
+        btn.setTextColor(TEXT_PRIMARY);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btn.setPadding(dp(8), dp(6), dp(8), dp(6));
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        btn.setMinHeight(dp(44));
+        btn.setMinimumHeight(dp(44));
+        btn.setBackground(makePressableBg(0xFF21262D, 0xFF303B4A, 0xFF363D47, dp(1), dp(11)));
+        btn.setOnClickListener(listener);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(3);
+        lp.rightMargin = dp(3);
+        btn.setLayoutParams(lp);
+        return btn;
+    }
+
+    private FrameLayout buildPairingDrawerView() {
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setBackgroundColor(0xCC06090F);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hidePairingDrawer();
+            }
+        });
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(14), dp(18), dp(14));
+        panel.setBackground(makeRoundedBg(SURFACE_GLASS, BORDER_SUBTLE, dp(1), dp(18)));
+        panel.setClickable(true); // prevent clicks inside panel from closing drawer
+
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        panelLp.setMargins(dp(20), dp(14), dp(20), dp(14));
+        scrim.addView(panel, panelLp);
+
+        // Header row
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, dp(10));
+
+        TextView title = new TextView(this);
+        title.setText("连接与设置");
+        title.setTextColor(TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(title);
+
+        drawerStatusBadge = new TextView(this);
+        drawerStatusBadge.setTextColor(TEXT_PRIMARY);
+        drawerStatusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        drawerStatusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.leftMargin = dp(12);
+        header.addView(drawerStatusBadge, badgeLp);
+
+        View spacer = new View(this);
+        header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        Button closeBtn = makeActionButton("关闭", 0xFF21262D, 0xFF30363D, TEXT_PRIMARY);
+        closeBtn.setPadding(dp(18), dp(6), dp(18), dp(6));
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hidePairingDrawer();
+            }
+        });
+        header.addView(closeBtn);
+        panel.addView(header);
+
+        // Scrollable two-column content for 800x480 landscape
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout columns = new LinearLayout(this);
+        columns.setOrientation(LinearLayout.HORIZONTAL);
+        columns.setBaselineAligned(false);
+        scroll.addView(columns, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---- Left Column: Connection & LAN Pairing ----
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
+        leftLp.rightMargin = dp(12);
+        columns.addView(leftCol, leftLp);
+
+        drawerInfoText = new TextView(this);
+        drawerInfoText.setTextColor(TEXT_SECONDARY);
+        drawerInfoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        drawerInfoText.setLineSpacing(dp(3), 1f);
+        drawerInfoText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        drawerInfoText.setBackground(makeRoundedBg(SURFACE_CARD, BORDER_SUBTLE, dp(1), dp(12)));
+        leftCol.addView(drawerInfoText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView lanHeading = new TextView(this);
+        lanHeading.setText("局域网发现的 Mac");
+        lanHeading.setTextColor(TEXT_SECONDARY);
+        lanHeading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        lanHeading.setPadding(0, dp(10), 0, dp(6));
+        leftCol.addView(lanHeading);
+
+        drawerHostsList = new LinearLayout(this);
+        drawerHostsList.setOrientation(LinearLayout.VERTICAL);
+        leftCol.addView(drawerHostsList, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Prominent "连接家里 Wi-Fi" button
+        Button wifiBtn = makeActionButton("连接家里 Wi-Fi", 0xFF1F6FEB, 0xFF388BFD, TEXT_PRIMARY);
+        wifiBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        wifiBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openWifiSettings();
+            }
+        });
+        LinearLayout.LayoutParams wifiLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        wifiLp.topMargin = dp(10);
+        leftCol.addView(wifiBtn, wifiLp);
+
+        // Manual IP fallback row
+        LinearLayout manualRow = new LinearLayout(this);
+        manualRow.setOrientation(LinearLayout.HORIZONTAL);
+        manualRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams manualRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        manualRowLp.topMargin = dp(10);
+
+        drawerManualIpInput = new EditText(this);
+        drawerManualIpInput.setHint("手动输入 Mac IP (如 192.168.1.8)");
+        drawerManualIpInput.setHintTextColor(TEXT_MUTED);
+        drawerManualIpInput.setTextColor(TEXT_PRIMARY);
+        drawerManualIpInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        drawerManualIpInput.setSingleLine(true);
+        drawerManualIpInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        drawerManualIpInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        drawerManualIpInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        drawerManualIpInput.setBackground(makeRoundedBg(0xFF0D1117, BORDER_SUBTLE, dp(1), dp(10)));
+        drawerManualIpInput.setText(prefs.getManualHostIp());
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        inputLp.rightMargin = dp(8);
+        manualRow.addView(drawerManualIpInput, inputLp);
+
+        Button connectIpBtn = makeActionButton("连接", 0xFF238636, 0xFF2EA043, TEXT_PRIMARY);
+        connectIpBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                handleManualIpConnect();
+            }
+        });
+        manualRow.addView(connectIpBtn, new LinearLayout.LayoutParams(dp(72), dp(42)));
+        leftCol.addView(manualRow, manualRowLp);
+
+        // ---- Right Column: Brightness & Device Controls ----
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        columns.addView(rightCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f));
+
+        TextView brightLabel = new TextView(this);
+        brightLabel.setText("屏幕亮度快捷调节");
+        brightLabel.setTextColor(TEXT_SECONDARY);
+        brightLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        brightLabel.setPadding(0, 0, 0, dp(6));
+        rightCol.addView(brightLabel);
+
+        LinearLayout brightRow = new LinearLayout(this);
+        brightRow.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] levels = {20, 50, 80, 100};
+        drawerBrightnessBtns = new Button[levels.length];
+        for (int i = 0; i < levels.length; i++) {
+            final int lvl = levels[i];
+            Button b = makeActionButton(lvl + "%", SURFACE_CARD, 0xFF2B3545, TEXT_PRIMARY);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    setBrightnessLevel(lvl, true);
+                }
+            });
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            if (i > 0) bLp.leftMargin = dp(6);
+            brightRow.addView(b, bLp);
+            drawerBrightnessBtns[i] = b;
+        }
+        rightCol.addView(brightRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        drawerAutostartBtn = makeActionButton("开机自动启动：已开启", SURFACE_CARD, 0xFF2B3545, TEXT_PRIMARY);
+        drawerAutostartBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !prefs.isAutostartEnabled();
+                prefs.setAutostartEnabled(next);
+                refreshDrawerUi();
+                showFeedback(next ? "已开启开机自启动" : "已关闭开机自启动");
+            }
+        });
+        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        autoLp.topMargin = dp(10);
+        rightCol.addView(drawerAutostartBtn, autoLp);
+
+        Button unpairBtn = makeActionButton("解绑当前电脑", 0xFF2C1D20, 0xFF42272B, 0xFFFFA198);
+        unpairBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                syncClient.unpairAndDisconnect();
+                drawerManualIpInput.setText("");
+                hasLiveFrame = false;
+                clearFrameBitmaps();
+                refreshDrawerUi();
+                updatePrimaryLayerVisibility();
+                showFeedback("已解绑，可重新配对电脑");
+            }
+        });
+        LinearLayout.LayoutParams unpairLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        unpairLp.topMargin = dp(10);
+        rightCol.addView(unpairBtn, unpairLp);
+
+        drawerGiftReplayBtn = makeActionButton("重温开箱贺卡", 0xFF2A2138, 0xFF3C2F52, 0xFFD2A8FF);
+        drawerGiftReplayBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hidePairingDrawer();
+                Bitmap bmp = SyncClient.decodeRgb565File(prefs.getGiftCardFile());
+                showGiftUnboxingScreen(prefs.getGiftTitle(), prefs.getGiftSignature(), bmp, true, false, true, 450L);
+            }
+        });
+        LinearLayout.LayoutParams giftLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        giftLp.topMargin = dp(10);
+        rightCol.addView(drawerGiftReplayBtn, giftLp);
+
+        Button homeBtn = makeActionButton("返回小爱桌面", 0xFF21262D, 0xFF30363D, TEXT_PRIMARY);
+        homeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hidePairingDrawer();
+                returnToXiaoAiHome();
+            }
+        });
+        LinearLayout.LayoutParams homeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        homeLp.topMargin = dp(10);
+        rightCol.addView(homeBtn, homeLp);
+
+        return scrim;
+    }
+
+    private Button makeActionButton(String text, int normalColor, int pressedColor, int textColor) {
+        Button btn = new Button(this);
+        btn.setText(text);
+        btn.setAllCaps(false);
+        btn.setTextColor(textColor);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        btn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        btn.setMinHeight(dp(40));
+        btn.setMinimumHeight(dp(40));
+        btn.setBackground(makePressableBg(normalColor, pressedColor, BORDER_SUBTLE, dp(1), dp(10)));
+        return btn;
+    }
+
+    // ==================== Touch Gestures ====================
+
+    private void setupTouchGestures(View root) {
+        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                if (!swipeConsumed && !isDrawerOpen()) {
+                    triggerAction("confirm", null, "已确认 · 刷新画面");
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (!swipeConsumed && !isDrawerOpen()) {
+                    toggleControlDock();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        View.OnTouchListener displayTouchListener = new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (isDrawerOpen()) {
+                    return false;
+                }
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    touchDownX = event.getRawX();
+                    touchDownY = event.getRawY();
+                    swipeConsumed = false;
+                } else if (action == MotionEvent.ACTION_UP) {
+                    float dx = event.getRawX() - touchDownX;
+                    float dy = event.getRawY() - touchDownY;
+                    float absDx = Math.abs(dx);
+                    float absDy = Math.abs(dy);
+                    if (absDx > SWIPE_THRESHOLD_PX && absDx > absDy * 1.15f) {
+                        swipeConsumed = true;
+                        cancelGestureDetector(event);
+                        if (dx < 0) {
+                            triggerAction("next_page", null, "下一页");
+                        } else {
+                            triggerAction("prev_page", null, "上一页");
+                        }
+                        return true;
+                    } else if (absDy > SWIPE_THRESHOLD_PX && absDy > absDx * 1.15f) {
+                        swipeConsumed = true;
+                        cancelGestureDetector(event);
+                        if (dy < 0) {
+                            triggerAction("next_theme", null, "切换风格");
+                        } else {
+                            triggerAction("prev_theme", null, "上一风格");
+                        }
+                        return true;
+                    }
+                }
+                return gestureDetector.onTouchEvent(event);
+            }
+        };
+
+        standbyContainer.setOnTouchListener(displayTouchListener);
+        frameContainer.setOnTouchListener(displayTouchListener);
+        giftContainer.setOnTouchListener(displayTouchListener);
+    }
+
+    // ==================== SyncClient & LanDiscovery Callbacks ====================
+
+    @Override
+    public void onStateChanged(final SyncClient.ConnectionState state, final String transport,
+                               final String hostName, final String hostIp) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                connectionState = state;
+                activeTransport = transport == null ? "" : transport;
+                activeHostName = hostName == null ? "" : hostName;
+                activeHostIp = hostIp == null ? "" : hostIp;
+
+                if (state == SyncClient.ConnectionState.CONNECTED) {
+                    if (pendingUnboxNotify) {
+                        pendingUnboxNotify = false;
+                        syncClient.sendAction("unbox_dismissed", null);
+                    }
+                } else {
+                    hasLiveFrame = false;
+                    clearFrameBitmaps();
+                }
+
+                updatePrimaryLayerVisibility();
+                updateStandbyStatusPill();
+                refreshDrawerUi();
+            }
+        });
+    }
+
+    @Override
+    public void onFrameBitmap(final long seq, final Bitmap bitmap, final String page, final String theme) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    safeRecycle(bitmap);
+                    return;
+                }
+                if (giftVisible && !giftReplayMode && prefs.isGiftSealed()) {
+                    safeRecycle(bitmap);
+                    return;
+                }
+                hasLiveFrame = true;
+                if (!giftVisible) {
+                    updatePrimaryLayerVisibility();
+                }
+                crossfadeToBitmap(bitmap);
+            }
+        });
+    }
+
+    @Override
+    public void onConfigChanged(final int brightness, final boolean nightDim,
+                                final String standbyMode, final boolean keepAwake) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                applyScreenBrightness(brightness, nightDim);
+                applyKeepAwakeFlag(keepAwake);
+                refreshDrawerUi();
+            }
+        });
+    }
+
+    @Override
+    public void onGiftSealed(final String title, final String signature, final Bitmap bmp, final boolean hasAudio) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    safeRecycle(bmp);
+                    return;
+                }
+                hideControlDock();
+                hidePairingDrawer();
+                showGiftUnboxingScreen(title, signature, bmp, false, false, false, 0L);
+                showFeedback(hasAudio ? "贺卡与 15s 开箱音乐已离线封存，拔电送出即可" : "开箱贺卡已离线封存，拔电送出即可");
+                refreshDrawerUi();
+            }
+        });
+    }
+
+    @Override
+    public void onGiftRehearse(final String title, final String signature, final Bitmap bmp,
+                               final boolean hasAudio, final int volume) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    safeRecycle(bmp);
+                    return;
+                }
+                hideControlDock();
+                hidePairingDrawer();
+                showGiftUnboxingScreen(title, signature, bmp, true, true, hasAudio, 800L);
+                if (hasAudio) {
+                    showFeedback("真机开箱试演（音量 " + volume + "%）");
+                } else {
+                    showFeedback("真机开箱试演（静音模式）");
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onGiftCleared() {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                exitGiftScreen();
+                refreshDrawerUi();
+            }
+        });
+    }
+
+    @Override
+    public void onSleep(final String reason) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                connectionState = SyncClient.ConnectionState.SLEEPING;
+                hasLiveFrame = false;
+                clearFrameBitmaps();
+                updatePrimaryLayerVisibility();
+                updateStandbyStatusPill();
+                refreshDrawerUi();
+            }
+        });
+    }
+
+    @Override
+    public void onChime(final String kind, final int volume) {
+        chimePlayer.play(kind, volume);
+    }
+
+    @Override
+    public void onHostsUpdated(final List<LanDiscovery.DiscoveredHost> hosts) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                discoveredHosts = hosts != null ? new ArrayList<>(hosts) : new ArrayList<LanDiscovery.DiscoveredHost>();
+                updateStandbyStatusPill();
+                refreshDrawerUi();
+                if (syncClient != null) {
+                    syncClient.notifyDiscoveryUpdated();
+                }
+            }
+        });
+    }
+
+    // ==================== Frame Crossfade & Strict Bitmap Lifecycle ====================
+
+    private void crossfadeToBitmap(final Bitmap incoming) {
+        if (incoming == null) {
+            return;
+        }
+        cancelCrossfadeAnimation();
+
+        final ImageView targetView = showingA ? frameViewB : frameViewA;
+        final ImageView outgoingView = showingA ? frameViewA : frameViewB;
+        final Bitmap staleTargetBmp = showingA ? bitmapB : bitmapA;
+        final Bitmap outgoingBmp = showingA ? bitmapA : bitmapB;
+
+        // Release any stale bitmap on target slot first
+        targetView.setImageDrawable(null);
+        safeRecycle(staleTargetBmp);
+
+        if (showingA) {
+            bitmapB = incoming;
+        } else {
+            bitmapA = incoming;
+        }
+        showingA = !showingA;
+
+        targetView.setImageBitmap(incoming);
+        targetView.setVisibility(View.VISIBLE);
+        targetView.bringToFront();
+
+        if (outgoingBmp == null || outgoingView.getVisibility() != View.VISIBLE) {
+            targetView.setAlpha(1f);
+            outgoingView.setVisibility(View.GONE);
+            outgoingView.setImageDrawable(null);
+            safeRecycle(outgoingBmp);
+            clearOutgoingRef(!showingA);
+            return;
+        }
+
+        targetView.setAlpha(0f);
+        ObjectAnimator fadeIn = ObjectAnimator.ofFloat(targetView, View.ALPHA, 0f, 1f);
+        ObjectAnimator fadeOut = ObjectAnimator.ofFloat(outgoingView, View.ALPHA, 1f, 0f);
+
+        final boolean outgoingIsA = !showingA;
+        AnimatorSet set = new AnimatorSet();
+        set.setDuration(CROSSFADE_MS);
+        set.setInterpolator(new DecelerateInterpolator());
+        set.playTogether(fadeIn, fadeOut);
+        set.addListener(new AnimatorListenerAdapter() {
+            private boolean cleaned = false;
+
+            private void finishCleanup() {
+                if (cleaned) {
+                    return;
+                }
+                cleaned = true;
+                targetView.setAlpha(1f);
+                outgoingView.setAlpha(0f);
+                outgoingView.setVisibility(View.GONE);
+                outgoingView.setImageDrawable(null);
+                safeRecycle(outgoingBmp);
+                clearOutgoingRef(outgoingIsA);
+                if (currentCrossfade == set) {
+                    currentCrossfade = null;
+                }
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                finishCleanup();
+            }
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                finishCleanup();
+            }
+        });
+        currentCrossfade = set;
+        set.start();
+    }
+
+    private void clearOutgoingRef(boolean isA) {
+        if (isA) {
+            bitmapA = null;
+        } else {
+            bitmapB = null;
+        }
+    }
+
+    private void cancelCrossfadeAnimation() {
+        if (currentCrossfade != null) {
+            AnimatorSet anim = currentCrossfade;
+            currentCrossfade = null;
+            anim.cancel();
+        }
+    }
+
+    private void clearFrameBitmaps() {
+        cancelCrossfadeAnimation();
+        if (frameViewA != null) {
+            frameViewA.setImageDrawable(null);
+            frameViewA.setVisibility(View.GONE);
+        }
+        if (frameViewB != null) {
+            frameViewB.setImageDrawable(null);
+            frameViewB.setVisibility(View.GONE);
+        }
+        safeRecycle(bitmapA);
+        safeRecycle(bitmapB);
+        bitmapA = null;
+        bitmapB = null;
+    }
+
+    private void recycleAllBitmaps() {
+        clearFrameBitmaps();
+        if (giftImageView != null) {
+            giftImageView.setImageDrawable(null);
+        }
+        safeRecycle(giftBitmap);
+        giftBitmap = null;
+    }
+
+    private static void safeRecycle(Bitmap bmp) {
+        if (bmp != null && !bmp.isRecycled()) {
+            try {
+                bmp.recycle();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    // ==================== Gift Unboxing & Layer Visibility ====================
+
+    private void showGiftUnboxingScreen(String title, String signature, Bitmap bmp,
+                                        boolean replayMode, boolean rehearseMode,
+                                        boolean autoPlayAudio, long audioDelayMs) {
+        giftVisible = true;
+        giftReplayMode = replayMode;
+        giftRehearseMode = rehearseMode;
+
+        giftImageView.setImageDrawable(null);
+        safeRecycle(giftBitmap);
+        giftBitmap = bmp;
+
+        if (bmp != null) {
+            giftImageView.setImageBitmap(bmp);
+            giftImageView.setVisibility(View.VISIBLE);
+            giftFallbackBox.setVisibility(View.GONE);
+        } else {
+            giftImageView.setVisibility(View.GONE);
+            giftFallbackBox.setVisibility(View.VISIBLE);
+            giftFallbackTitle.setText(TextUtils.isEmpty(title) ? "一份专属 AI 桌搭礼物" : title);
+            giftFallbackSig.setText(TextUtils.isEmpty(signature) ? "轻触底部拆封并配对你的 Mac" : signature);
+        }
+
+        if (rehearseMode) {
+            giftUnboxPill.setText("结束试演 · 返回看板");
+        } else if (replayMode) {
+            giftUnboxPill.setText("返回主界面");
+        } else {
+            giftUnboxPill.setText("轻触拆封 · 配对我的 Mac");
+        }
+        updatePrimaryLayerVisibility();
+
+        if (giftAudioPlayer != null) {
+            giftAudioPlayer.stopImmediately();
+        }
+        boolean hasAudio = prefs.hasGiftAudioFile() && prefs.getGiftAudioVolume() > 0;
+        if (autoPlayAudio && hasAudio) {
+            startGiftAudioPlayback(audioDelayMs);
+        } else {
+            giftAudioPlaying = false;
+            updateGiftAudioPill();
+        }
+    }
+
+    private void startGiftAudioPlayback(long delayMs) {
+        if (giftAudioPlayer == null || !prefs.hasGiftAudioFile()) {
+            giftAudioPlaying = false;
+            updateGiftAudioPill();
+            return;
+        }
+        int vol = prefs.getGiftAudioVolume();
+        if (vol <= 0) {
+            vol = 55;
+        }
+        giftAudioPlayer.playDelayed(prefs.getGiftAudioFile(), vol, delayMs, new GiftAudioPlayer.StateListener() {
+            @Override
+            public void onAudioPlayingChanged(boolean playing) {
+                giftAudioPlaying = playing;
+                updateGiftAudioPill();
+            }
+        });
+    }
+
+    private void handleGiftAudioPillTap() {
+        if (giftAudioPlayer == null || !prefs.hasGiftAudioFile()) {
+            updateGiftAudioPill();
+            return;
+        }
+        if (giftAudioPlaying || giftAudioPlayer.isPlayingOrPending()) {
+            giftAudioPlayer.fadeOutAndStop(350L);
+            giftAudioPlaying = false;
+            updateGiftAudioPill();
+        } else {
+            startGiftAudioPlayback(0L);
+        }
+    }
+
+    private void updateGiftAudioPill() {
+        if (giftAudioPill == null) {
+            return;
+        }
+        boolean hasAudio = prefs != null && prefs.hasGiftAudioFile() && prefs.getGiftAudioVolume() > 0;
+        if (!giftVisible || !hasAudio) {
+            giftAudioPill.setVisibility(View.GONE);
+            return;
+        }
+        giftAudioPill.setVisibility(View.VISIBLE);
+        giftAudioPill.setText(giftAudioPlaying ? "♪ 播放中 · 轻触静音" : "♪ 重听配乐");
+    }
+
+    private void handleUnboxPillTap() {
+        if (giftAudioPlayer != null) {
+            giftAudioPlayer.fadeOutAndStop(600L);
+        }
+        if (giftReplayMode || giftRehearseMode) {
+            exitGiftScreen();
+            return;
+        }
+        // Unbox sealed gift card: exit sealed lock while keeping gift_card.png & gift_audio for replay
+        prefs.setGiftSealed(false);
+        pendingUnboxNotify = true;
+        if (syncClient.isConnected()) {
+            pendingUnboxNotify = false;
+            syncClient.sendAction("unbox_dismissed", null);
+            syncClient.requestImmediateFrameRefresh();
+        }
+        exitGiftScreen();
+        showPairingDrawer();
+    }
+
+    private void exitGiftScreen() {
+        giftVisible = false;
+        giftReplayMode = false;
+        giftRehearseMode = false;
+        giftAudioPlaying = false;
+        if (giftAudioPlayer != null) {
+            giftAudioPlayer.fadeOutAndStop(600L);
+        }
+        updateGiftAudioPill();
+        if (giftImageView != null) {
+            giftImageView.setImageDrawable(null);
+        }
+        safeRecycle(giftBitmap);
+        giftBitmap = null;
+        updatePrimaryLayerVisibility();
+    }
+
+    private void updatePrimaryLayerVisibility() {
+        if (giftVisible) {
+            giftContainer.setVisibility(View.VISIBLE);
+            frameContainer.setVisibility(View.GONE);
+            standbyContainer.setVisibility(View.GONE);
+        } else if (connectionState == SyncClient.ConnectionState.CONNECTED && hasLiveFrame) {
+            giftContainer.setVisibility(View.GONE);
+            frameContainer.setVisibility(View.VISIBLE);
+            standbyContainer.setVisibility(View.GONE);
+        } else {
+            giftContainer.setVisibility(View.GONE);
+            frameContainer.setVisibility(View.GONE);
+            standbyContainer.setVisibility(View.VISIBLE);
+        }
+    }
+
+    // ==================== Standby Clock & UI Controls ====================
+
+    private void updateStandbyClock() {
+        if (clockTimeView == null || clockDateView == null) {
+            return;
+        }
+        Date now = new Date();
+        SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm", Locale.US);
+        String timeStr = timeFmt.format(now);
+        if (!timeStr.equals(lastClockText)) {
+            lastClockText = timeStr;
+            clockTimeView.setText(timeStr);
+        }
+
+        Calendar cal = Calendar.getInstance();
+        int year = cal.get(Calendar.YEAR);
+        int month = cal.get(Calendar.MONTH) + 1;
+        int day = cal.get(Calendar.DAY_OF_MONTH);
+        int dow = cal.get(Calendar.DAY_OF_WEEK) - 1;
+        String weekday = (dow >= 0 && dow < CN_WEEKDAYS.length) ? CN_WEEKDAYS[dow] : "";
+        String dateStr = String.format(Locale.CHINA, "%04d年%02d月%02d日 · %s", year, month, day, weekday);
+        if (!dateStr.equals(lastDateText)) {
+            lastDateText = dateStr;
+            clockDateView.setText(dateStr);
+        }
+    }
+
+    private void updateStandbyStatusPill() {
+        if (standbyStatusText == null || standbyStatusDot == null) {
+            return;
+        }
+        if (connectionState == SyncClient.ConnectionState.SLEEPING) {
+            standbyStatusDot.setBackground(makeCircleBg(ACCENT_CYAN));
+            standbyStatusText.setText("Mac 已休眠 · 等待唤醒");
+            return;
+        }
+        if (connectionState == SyncClient.ConnectionState.CONNECTED) {
+            standbyStatusDot.setBackground(makeCircleBg(ACCENT_GREEN));
+            String mode = "usb".equals(activeTransport) ? "USB 直连" : "Wi-Fi";
+            standbyStatusText.setText("已连接 " + activeHostName + " (" + mode + ") · 等待画面");
+            return;
+        }
+        if (!discoveredHosts.isEmpty()) {
+            standbyStatusDot.setBackground(makeCircleBg(ACCENT_CYAN));
+            if (discoveredHosts.size() == 1) {
+                standbyStatusText.setText("发现 " + discoveredHosts.get(0).hostName + " · 轻触连接");
+            } else {
+                standbyStatusText.setText("发现 " + discoveredHosts.size() + " 台 Mac · 轻触选择连接");
+            }
+            return;
+        }
+        String ip = NetworkUtils.getLocalIpv4(this);
+        standbyStatusDot.setBackground(makeCircleBg(ACCENT_AMBER));
+        if (!TextUtils.isEmpty(ip)) {
+            standbyStatusText.setText("等待 Mac 连接 · 本机 IP " + ip);
+        } else {
+            standbyStatusText.setText("等待 Mac 连接 · 轻触连接 Wi-Fi");
+        }
+    }
+
+    private void toggleControlDock() {
+        if (controlDock.getVisibility() == View.VISIBLE) {
+            hideControlDock();
+        } else {
+            showControlDock();
+        }
+    }
+
+    private void showControlDock() {
+        updateDockBrightnessLabel();
+        controlDock.setVisibility(View.VISIBLE);
+        controlDock.setAlpha(0f);
+        controlDock.animate().alpha(1f).setDuration(160L).start();
+        resetDockAutoHide();
+    }
+
+    private void hideControlDock() {
+        uiHandler.removeCallbacks(hideDockTask);
+        if (controlDock != null && controlDock.getVisibility() == View.VISIBLE) {
+            controlDock.animate().alpha(0f).setDuration(160L)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            controlDock.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+    }
+
+    private void resetDockAutoHide() {
+        uiHandler.removeCallbacks(hideDockTask);
+        uiHandler.postDelayed(hideDockTask, DOCK_AUTO_HIDE_MS);
+    }
+
+    private void updateDockBrightnessLabel() {
+        if (dockBrightnessBtn != null) {
+            dockBrightnessBtn.setText("亮度 " + prefs.getBrightness() + "%");
+        }
+    }
+
+    private void cycleBrightness() {
+        int cur = prefs.getBrightness();
+        int next;
+        if (cur < 35) {
+            next = 50;
+        } else if (cur < 65) {
+            next = 80;
+        } else if (cur < 90) {
+            next = 100;
+        } else {
+            next = 20;
+        }
+        setBrightnessLevel(next, true);
+    }
+
+    private void setBrightnessLevel(int level, boolean notifyHost) {
+        prefs.setBrightness(level);
+        prefs.setNightDim(false);
+        applyScreenBrightness(level, false);
+        updateDockBrightnessLabel();
+        refreshDrawerUi();
+        showFeedback("屏幕亮度 " + level + "%");
+        if (notifyHost && syncClient.isConnected()) {
+            syncClient.sendAction("brightness", level);
+        }
+    }
+
+    private void triggerAction(String action, Integer value, String label) {
+        if (syncClient.isConnected()) {
+            syncClient.sendAction(action, value);
+            showFeedback(label);
+        } else {
+            showFeedback("未连接 Mac · 轻触设置配对");
+        }
+    }
+
+    private void showFeedback(String msg) {
+        if (feedbackPill == null || TextUtils.isEmpty(msg)) {
+            return;
+        }
+        uiHandler.removeCallbacks(hideFeedbackTask);
+        feedbackPill.setText(msg);
+        feedbackPill.setVisibility(View.VISIBLE);
+        feedbackPill.setAlpha(1f);
+        uiHandler.postDelayed(hideFeedbackTask, TOAST_HIDE_MS);
+    }
+
+    // ==================== Pairing Overlay Drawer ====================
+
+    private boolean isDrawerOpen() {
+        return drawerScrim != null && drawerScrim.getVisibility() == View.VISIBLE;
+    }
+
+    private void showPairingDrawer() {
+        hideControlDock();
+        refreshDrawerUi();
+        drawerScrim.setVisibility(View.VISIBLE);
+        drawerScrim.setAlpha(0f);
+        drawerScrim.animate().alpha(1f).setDuration(180L).start();
+    }
+
+    private void hidePairingDrawer() {
+        hideSoftKeyboard();
+        if (drawerScrim != null && drawerScrim.getVisibility() == View.VISIBLE) {
+            drawerScrim.animate().alpha(0f).setDuration(150L)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            drawerScrim.setVisibility(View.GONE);
+                            applyImmersiveFullscreen();
+                        }
+                    }).start();
+        }
+    }
+
+    private void refreshDrawerUi() {
+        if (drawerScrim == null) {
+            return;
+        }
+
+        // Status badge
+        if (connectionState == SyncClient.ConnectionState.CONNECTED) {
+            boolean isUsb = "usb".equals(activeTransport);
+            drawerStatusBadge.setText(isUsb ? "USB 直连已连接" : "Wi-Fi 已连接");
+            drawerStatusBadge.setBackground(makeRoundedBg(0xFF1B4327, ACCENT_GREEN, dp(1), dp(12)));
+        } else if (connectionState == SyncClient.ConnectionState.SLEEPING) {
+            drawerStatusBadge.setText("Mac 休眠中");
+            drawerStatusBadge.setBackground(makeRoundedBg(0xFF1A2D45, ACCENT_CYAN, dp(1), dp(12)));
+        } else {
+            drawerStatusBadge.setText("待机中");
+            drawerStatusBadge.setBackground(makeRoundedBg(0xFF332713, ACCENT_AMBER, dp(1), dp(12)));
+        }
+
+        // Connection info block
+        String localIp = NetworkUtils.getLocalIpv4(this);
+        String usbStatus = ("usb".equals(activeTransport) && connectionState == SyncClient.ConnectionState.CONNECTED)
+                ? "已通过 USB 隧道连接 (127.0.0.1:47891)"
+                : "待机（插线并开启 Mac 端后自动 USB 直连）";
+        String hostLine;
+        if (connectionState == SyncClient.ConnectionState.CONNECTED) {
+            hostLine = activeHostName + " (" + activeHostIp + ")";
+        } else if (!TextUtils.isEmpty(prefs.getPairedHostName())) {
+            hostLine = "已记住: " + prefs.getPairedHostName()
+                    + (TextUtils.isEmpty(prefs.getLastHostIp()) ? "" : " (" + prefs.getLastHostIp() + ")");
+        } else {
+            hostLine = "尚未配对";
+        }
+
+        String info = "当前主机：" + hostLine
+                + "\n本机 IP：" + (TextUtils.isEmpty(localIp) ? "未连接 Wi-Fi" : localIp)
+                + "\nUSB 隧道：" + usbStatus
+                + "\n设备标识：" + prefs.getDeviceId() + " · v" + SyncClient.APP_VERSION;
+        drawerInfoText.setText(info);
+
+        // Discovered Macs list
+        drawerHostsList.removeAllViews();
+        if (discoveredHosts.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("正在搜索同一 Wi-Fi 下的 Mac（端口 47892）...");
+            empty.setTextColor(TEXT_MUTED);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            empty.setPadding(dp(12), dp(10), dp(12), dp(10));
+            empty.setBackground(makeRoundedBg(0xFF131820, BORDER_SUBTLE, dp(1), dp(10)));
+            drawerHostsList.addView(empty, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            for (final LanDiscovery.DiscoveredHost host : discoveredHosts) {
+                Button card = makeActionButton(
+                        "连接 " + host.hostName + "  (" + host.ip + ")",
+                        0xFF192B40, 0xFF264060, TEXT_PRIMARY);
+                card.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                card.setPadding(dp(14), dp(10), dp(14), dp(10));
+                card.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        prefs.setGiftSealed(false);
+                        exitGiftScreen();
+                        hidePairingDrawer();
+                        showFeedback("正在连接 " + host.hostName + "...");
+                        syncClient.connectToHost(host.ip, host.port, host.hostId, host.hostName, false);
+                    }
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+                lp.bottomMargin = dp(6);
+                drawerHostsList.addView(card, lp);
+            }
+        }
+
+        // Brightness buttons highlight
+        int curBrightness = prefs.getBrightness();
+        int[] levels = {20, 50, 80, 100};
+        if (drawerBrightnessBtns != null) {
+            for (int i = 0; i < levels.length; i++) {
+                boolean active = Math.abs(curBrightness - levels[i]) <= 12;
+                drawerBrightnessBtns[i].setBackground(makePressableBg(
+                        active ? 0xFF1F6FEB : SURFACE_CARD,
+                        active ? 0xFF388BFD : 0xFF2B3545,
+                        active ? ACCENT_CYAN : BORDER_SUBTLE,
+                        dp(1), dp(10)));
+            }
+        }
+
+        // Autostart toggle
+        boolean autostart = prefs.isAutostartEnabled();
+        drawerAutostartBtn.setText(autostart ? "开机自动启动：已开启" : "开机自动启动：已关闭");
+        drawerAutostartBtn.setTextColor(autostart ? ACCENT_GREEN : TEXT_SECONDARY);
+
+        // Gift replay button visibility
+        drawerGiftReplayBtn.setVisibility(prefs.hasGiftCardFile() ? View.VISIBLE : View.GONE);
+    }
+
+    private void handleManualIpConnect() {
+        String ip = drawerManualIpInput.getText().toString().trim();
+        if (!NetworkUtils.isValidHostInput(ip)) {
+            showFeedback("请输入有效的 IP 地址");
+            return;
+        }
+        hideSoftKeyboard();
+        prefs.setGiftSealed(false);
+        exitGiftScreen();
+        hidePairingDrawer();
+        showFeedback("正在连接 " + ip + "...");
+        syncClient.connectToHost(ip, SyncClient.DEFAULT_PORT, "", "Mac (" + ip + ")", true);
+    }
+
+    private void openWifiSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_WIFI_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {
+                showFeedback("无法打开系统 Wi-Fi 设置");
+            }
+        }
+    }
+
+    private void returnToXiaoAiHome() {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+        } catch (Exception ignored) {
+            finish();
+        }
+    }
+
+    // ==================== Window & Visual Helpers ====================
+
+    private void cancelGestureDetector(MotionEvent source) {
+        if (gestureDetector == null || source == null) {
+            return;
+        }
+        MotionEvent cancel = MotionEvent.obtain(source);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        gestureDetector.onTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyImmersiveFullscreen() {
+        try {
+            View decor = getWindow().getDecorView();
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void applyKeepAwakeFlag(boolean keepAwake) {
+        if (keepAwake) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void applyScreenBrightness(int brightnessPercent, boolean nightDim) {
+        try {
+            int eff = nightDim ? Math.min(brightnessPercent, 20) : brightnessPercent;
+            float norm = Math.max(0.05f, Math.min(1.0f, eff / 100.0f));
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = norm;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void hideSoftKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            View focus = getCurrentFocus();
+            if (imm != null && focus != null) {
+                imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int dp(int value) {
+        return Math.round(value * density);
+    }
+
+    private static GradientDrawable makeRoundedBg(int fillColor, int strokeColor, int strokePx, int radiusPx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setColor(fillColor);
+        d.setCornerRadius(radiusPx);
+        if (strokePx > 0) {
+            d.setStroke(strokePx, strokeColor);
+        }
+        return d;
+    }
+
+    private static StateListDrawable makePressableBg(int normalColor, int pressedColor,
+                                                     int strokeColor, int strokePx, int radiusPx) {
+        StateListDrawable sld = new StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_pressed},
+                makeRoundedBg(pressedColor, strokeColor, strokePx, radiusPx));
+        sld.addState(new int[]{},
+                makeRoundedBg(normalColor, strokeColor, strokePx, radiusPx));
+        return sld;
+    }
+
+    private static GradientDrawable makeCircleBg(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        return d;
+    }
+}

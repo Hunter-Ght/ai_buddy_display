@@ -11,11 +11,16 @@ use super::apple::{self, duration, hero, hhmm, name, pct, t, tc, te, Hero};
 use super::kit;
 use crate::models::{AgentStatus, EInkTheme, PageKind, ProviderQuota, RenderContext};
 
-const INK: &str = "#111111";
-const MID: &str = "#666666";
-const SOFT: &str = "#B8B8B8";
-const SHELL: &str = "#EFEFEF";
-const LCD_BG: &str = "#FAFAFA";
+const INK: &str = "#1D2B1B";
+const MID: &str = "#4F624B";
+const SOFT: &str = "#A6B598";
+const SHELL: &str = "#F4EFE4";
+const LCD_BG: &str = "#DCE4C8";
+const HEART_RED: &str = "#DF4858";
+const BTN_WAIT: &str = "#E05A2B";
+const BTN_DONE: &str = "#2B8A5B";
+const BTN_WORK: &str = "#2E5EAA";
+const BTN_ERR: &str = "#C92A2A";
 const WHITE: &str = "#FFFFFF";
 
 pub fn render(ctx: &RenderContext) -> Option<String> {
@@ -30,7 +35,7 @@ pub fn render(ctx: &RenderContext) -> Option<String> {
 }
 
 /// Draw a pixel bitmap (each '#' = ink, '+' = mid grey, '.' = transparent) at `(ox, oy)` with cell size `px`.
-fn draw_sprite(s: &mut String, rows: &[&str], ox: f32, oy: f32, px: f32) {
+fn draw_sprite_colored(s: &mut String, rows: &[&str], ox: f32, oy: f32, px: f32, ink: &str, soft: &str) {
     let mut ink_d = String::new();
     let mut mid_d = String::new();
     for (r, row) in rows.iter().enumerate() {
@@ -49,11 +54,15 @@ fn draw_sprite(s: &mut String, rows: &[&str], ox: f32, oy: f32, px: f32) {
         }
     }
     if !mid_d.is_empty() {
-        let _ = write!(s, r##"<path d="{mid_d}" fill="{SOFT}"/>"##);
+        let _ = write!(s, r##"<path d="{mid_d}" fill="{soft}"/>"##);
     }
     if !ink_d.is_empty() {
-        let _ = write!(s, r##"<path d="{ink_d}" fill="{INK}"/>"##);
+        let _ = write!(s, r##"<path d="{ink_d}" fill="{ink}"/>"##);
     }
+}
+
+fn draw_sprite(s: &mut String, rows: &[&str], ox: f32, oy: f32, px: f32) {
+    draw_sprite_colored(s, rows, ox, oy, px, INK, SOFT);
 }
 
 const HEART_FULL: &[&str] = &[
@@ -202,10 +211,9 @@ fn overview(ctx: &RenderContext) -> String {
     kit::rect_stroke(&mut s, 6.0, 6.0, 388.0, 288.0, 20.0, INK, 2.4);
 
     // Top handheld brand strip + pixel mood hearts
-    t(&mut s, 22.0, 28.0, 10.5, 700, INK, "NOTE4 · PET");
+    t(&mut s, 22.0, 28.0, 10.5, 700, INK, "LX04 · PET");
 
-    // 5 pixel hearts reflecting average remaining quota. With no quota data we do not
-    // know the energy, so all hearts stay hollow instead of pretending to be full.
+    // 5 pixel hearts reflecting average remaining quota (coral-red when filled!)
     let filled_hearts = if ctx.active_quotas.is_empty() {
         0
     } else {
@@ -214,8 +222,11 @@ fn overview(ctx: &RenderContext) -> String {
         ((avg as f32 / 20.0).ceil() as usize).clamp(1, 5)
     };
     for i in 0..5 {
-        let spr = if i < filled_hearts { HEART_FULL } else { HEART_EMPTY };
-        draw_sprite(&mut s, spr, 134.0 + i as f32 * 18.0, 17.0, 2.0);
+        if i < filled_hearts {
+            draw_sprite_colored(&mut s, HEART_FULL, 134.0 + i as f32 * 18.0, 17.0, 2.0, HEART_RED, SOFT);
+        } else {
+            draw_sprite_colored(&mut s, HEART_EMPTY, 134.0 + i as f32 * 18.0, 17.0, 2.0, MID, SOFT);
+        }
     }
     te(&mut s, 378.0, 28.0, 11.0, 700, INK, &hhmm(ctx.now_ts));
 
@@ -247,9 +258,9 @@ fn overview(ctx: &RenderContext) -> String {
 
     // Tiny pixel speech banner above the pet
     let loud = h.status == AgentStatus::Waiting;
-    let (pbg, pfg) = if loud { (INK, WHITE) } else { (WHITE, INK) };
+    let (pbg, pfg) = if loud { (BTN_WAIT, WHITE) } else { (WHITE, INK) };
     kit::rect(&mut s, 26.0, 48.0, 152.0, 26.0, 6.0, pbg);
-    kit::rect_stroke(&mut s, 26.0, 48.0, 152.0, 26.0, 6.0, INK, 1.6);
+    kit::rect_stroke(&mut s, 26.0, 48.0, 152.0, 26.0, 6.0, if loud { BTN_WAIT } else { INK }, 1.6);
     tc(&mut s, 102.0, 65.5, 12.0, 700, pfg, pet_phrase(&h));
 
     // Pixel state decoration near top-right of pet
@@ -344,18 +355,18 @@ fn overview(ctx: &RenderContext) -> String {
 
     // Bottom retro handheld status deck: exactly one key lights up per state
     let deck = [
-        ("专注", h.status == AgentStatus::Working),
-        ("确认", h.status == AgentStatus::Waiting),
-        ("投喂", h.status == AgentStatus::Done),
-        ("求助", h.status == AgentStatus::Error),
-        ("休息", h.status == AgentStatus::Idle),
+        ("专注", h.status == AgentStatus::Working, BTN_WORK),
+        ("确认", h.status == AgentStatus::Waiting, BTN_WAIT),
+        ("投喂", h.status == AgentStatus::Done, BTN_DONE),
+        ("求助", h.status == AgentStatus::Error, BTN_ERR),
+        ("休息", h.status == AgentStatus::Idle, INK),
     ];
     let (kw, gap) = (64.0, 7.0);
-    for (i, (lbl, active)) in deck.iter().enumerate() {
+    for (i, (lbl, active, col)) in deck.iter().enumerate() {
         let bx = 26.0 + i as f32 * (kw + gap);
         let by = 259.0;
         if *active {
-            kit::rect(&mut s, bx, by, kw, 24.0, 12.0, INK);
+            kit::rect(&mut s, bx, by, kw, 24.0, 12.0, col);
             tc(&mut s, bx + kw / 2.0, by + 16.0, 11.0, 700, WHITE, lbl);
         } else {
             kit::rect(&mut s, bx, by, kw, 24.0, 12.0, WHITE);

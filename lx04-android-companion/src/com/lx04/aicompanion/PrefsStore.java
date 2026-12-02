@@ -1,0 +1,230 @@
+package com.lx04.aicompanion;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.provider.Settings;
+
+import java.io.File;
+import java.util.UUID;
+
+/**
+ * Lightweight SharedPreferences persistence for LX04 AI Companion.
+ */
+public final class PrefsStore {
+    private static final String PREFS_NAME = "lx04_companion_prefs";
+
+    private static final String KEY_DEVICE_ID = "device_id";
+    private static final String KEY_PAIRED_HOST_ID = "paired_host_id";
+    private static final String KEY_PAIRED_HOST_NAME = "paired_host_name";
+    private static final String KEY_LAST_HOST_IP = "last_host_ip";
+    private static final String KEY_MANUAL_HOST_IP = "manual_host_ip";
+    private static final String KEY_BRIGHTNESS = "brightness";
+    private static final String KEY_NIGHT_DIM = "night_dim";
+    private static final String KEY_STANDBY_MODE = "standby_mode";
+    private static final String KEY_KEEP_AWAKE = "keep_awake";
+    private static final String KEY_AUTOSTART = "autostart_enabled";
+    private static final String KEY_GIFT_SEALED = "gift_sealed";
+    private static final String KEY_GIFT_TITLE = "gift_title";
+    private static final String KEY_GIFT_SIGNATURE = "gift_signature";
+    private static final String KEY_GIFT_AUDIO_EXT = "gift_audio_ext";
+    private static final String KEY_GIFT_AUDIO_VOLUME = "gift_audio_volume";
+
+    public static final String GIFT_CARD_FILENAME = "gift_card.png";
+    private static final String[] GIFT_AUDIO_EXTS = {"mp3", "m4a", "ogg", "wav"};
+
+    private final SharedPreferences prefs;
+    private final Context appContext;
+
+    public PrefsStore(Context context) {
+        this.appContext = context.getApplicationContext();
+        this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public synchronized String getDeviceId() {
+        String id = prefs.getString(KEY_DEVICE_ID, null);
+        if (id != null && !id.isEmpty()) {
+            return id;
+        }
+        String raw = null;
+        try {
+            raw = Settings.Secure.getString(appContext.getContentResolver(), Settings.Secure.ANDROID_ID);
+        } catch (Exception ignored) {
+        }
+        if (raw == null || raw.trim().isEmpty() || "9774d56d682e549c".equals(raw)) {
+            raw = UUID.randomUUID().toString().replace("-", "");
+        }
+        String clean = raw.replaceAll("[^a-zA-Z0-9]", "");
+        if (clean.length() > 10) {
+            clean = clean.substring(0, 10);
+        }
+        id = "lx04-" + clean.toLowerCase();
+        prefs.edit().putString(KEY_DEVICE_ID, id).apply();
+        return id;
+    }
+
+    public String getPairedHostId() {
+        return prefs.getString(KEY_PAIRED_HOST_ID, "");
+    }
+
+    public String getPairedHostName() {
+        return prefs.getString(KEY_PAIRED_HOST_NAME, "");
+    }
+
+    public String getLastHostIp() {
+        return prefs.getString(KEY_LAST_HOST_IP, "");
+    }
+
+    public String getManualHostIp() {
+        return prefs.getString(KEY_MANUAL_HOST_IP, "");
+    }
+
+    public void setPairedHost(String hostId, String hostName, String hostIp) {
+        SharedPreferences.Editor ed = prefs.edit();
+        if (hostId != null && !hostId.isEmpty()) {
+            ed.putString(KEY_PAIRED_HOST_ID, hostId);
+        }
+        if (hostName != null && !hostName.isEmpty()) {
+            ed.putString(KEY_PAIRED_HOST_NAME, hostName);
+        }
+        if (hostIp != null && !hostIp.isEmpty() && !"127.0.0.1".equals(hostIp)) {
+            ed.putString(KEY_LAST_HOST_IP, hostIp);
+        }
+        ed.apply();
+    }
+
+    public void setManualHostIp(String ip) {
+        prefs.edit().putString(KEY_MANUAL_HOST_IP, ip == null ? "" : ip.trim()).apply();
+    }
+
+    public void clearPairing() {
+        prefs.edit()
+                .remove(KEY_PAIRED_HOST_ID)
+                .remove(KEY_PAIRED_HOST_NAME)
+                .remove(KEY_LAST_HOST_IP)
+                .remove(KEY_MANUAL_HOST_IP)
+                .apply();
+    }
+
+    public int getBrightness() {
+        int val = prefs.getInt(KEY_BRIGHTNESS, 85);
+        return Math.max(5, Math.min(100, val));
+    }
+
+    public void setBrightness(int brightness) {
+        int clamped = Math.max(5, Math.min(100, brightness));
+        prefs.edit().putInt(KEY_BRIGHTNESS, clamped).apply();
+    }
+
+    public boolean isNightDim() {
+        return prefs.getBoolean(KEY_NIGHT_DIM, false);
+    }
+
+    public void setNightDim(boolean nightDim) {
+        prefs.edit().putBoolean(KEY_NIGHT_DIM, nightDim).apply();
+    }
+
+    public String getStandbyMode() {
+        return prefs.getString(KEY_STANDBY_MODE, "clock");
+    }
+
+    public void setStandbyMode(String mode) {
+        if (mode != null && !mode.isEmpty()) {
+            prefs.edit().putString(KEY_STANDBY_MODE, mode).apply();
+        }
+    }
+
+    public boolean isKeepAwake() {
+        return prefs.getBoolean(KEY_KEEP_AWAKE, true);
+    }
+
+    public void setKeepAwake(boolean keepAwake) {
+        prefs.edit().putBoolean(KEY_KEEP_AWAKE, keepAwake).apply();
+    }
+
+    public boolean isAutostartEnabled() {
+        return prefs.getBoolean(KEY_AUTOSTART, true);
+    }
+
+    public void setAutostartEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_AUTOSTART, enabled).apply();
+    }
+
+    public boolean isGiftSealed() {
+        return prefs.getBoolean(KEY_GIFT_SEALED, false);
+    }
+
+    public void setGiftSealed(boolean sealed) {
+        prefs.edit().putBoolean(KEY_GIFT_SEALED, sealed).apply();
+    }
+
+    public String getGiftTitle() {
+        return prefs.getString(KEY_GIFT_TITLE, "");
+    }
+
+    public String getGiftSignature() {
+        return prefs.getString(KEY_GIFT_SIGNATURE, "");
+    }
+
+    public void setGiftSealedMetadata(boolean sealed, String title, String signature) {
+        prefs.edit()
+                .putBoolean(KEY_GIFT_SEALED, sealed)
+                .putString(KEY_GIFT_TITLE, title == null ? "" : title)
+                .putString(KEY_GIFT_SIGNATURE, signature == null ? "" : signature)
+                .apply();
+    }
+
+    public File getGiftCardFile() {
+        return new File(appContext.getFilesDir(), GIFT_CARD_FILENAME);
+    }
+
+    public boolean hasGiftCardFile() {
+        File f = getGiftCardFile();
+        return f.exists() && f.length() > 0;
+    }
+
+    public int getGiftAudioVolume() {
+        int val = prefs.getInt(KEY_GIFT_AUDIO_VOLUME, 55);
+        return Math.max(0, Math.min(100, val));
+    }
+
+    public String getGiftAudioExt() {
+        String ext = prefs.getString(KEY_GIFT_AUDIO_EXT, "mp3");
+        if (ext == null || ext.trim().isEmpty()) {
+            return "mp3";
+        }
+        return ext.trim().toLowerCase();
+    }
+
+    public void setGiftAudioMetadata(String ext, int volume) {
+        String cleanExt = (ext == null || ext.trim().isEmpty()) ? "mp3" : ext.trim().toLowerCase();
+        int clamped = Math.max(0, Math.min(100, volume));
+        prefs.edit()
+                .putString(KEY_GIFT_AUDIO_EXT, cleanExt)
+                .putInt(KEY_GIFT_AUDIO_VOLUME, clamped)
+                .apply();
+    }
+
+    public File getGiftAudioFileForExt(String ext) {
+        String cleanExt = (ext == null || ext.trim().isEmpty()) ? "mp3" : ext.trim().toLowerCase();
+        return new File(appContext.getFilesDir(), "gift_audio." + cleanExt);
+    }
+
+    public File getGiftAudioFile() {
+        return getGiftAudioFileForExt(getGiftAudioExt());
+    }
+
+    public boolean hasGiftAudioFile() {
+        File f = getGiftAudioFile();
+        return f.exists() && f.length() > 0;
+    }
+
+    public void clearGiftAudioFiles() {
+        for (String ext : GIFT_AUDIO_EXTS) {
+            File f = new File(appContext.getFilesDir(), "gift_audio." + ext);
+            if (f.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
+    }
+}

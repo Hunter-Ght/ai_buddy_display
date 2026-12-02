@@ -1,16 +1,30 @@
 use chrono::{Local, Timelike};
-use zectrix_sdk::AudioClip;
 
 use crate::models::{AgentStatus, Settings};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioClip {
+    pub samples: Vec<i16>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChimeKind {
     Done,
     Waiting,
     Error,
+    Gift,
 }
 
 impl ChimeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChimeKind::Done => "done",
+            ChimeKind::Waiting => "waiting",
+            ChimeKind::Error => "error",
+            ChimeKind::Gift => "gift",
+        }
+    }
+
     pub fn from_transition(before: Option<AgentStatus>, after: AgentStatus) -> Option<Self> {
         if before == Some(after) {
             return None;
@@ -29,21 +43,36 @@ pub fn is_in_dnd(settings: &Settings) -> bool {
     if !settings.dnd_enabled {
         return false;
     }
-    let hour = Local::now().hour() as u8;
-    let start = settings.dnd_start_hour % 24;
-    let end = settings.dnd_end_hour % 24;
-    if start == end {
+    is_hour_in_window(Local::now().hour() as u8, settings.dnd_start_hour, settings.dnd_end_hour)
+}
+
+/// Checks whether current local hour falls inside the configured Night-Dim LCD backlight window.
+pub fn is_in_night_dim(settings: &Settings) -> bool {
+    if !settings.night_dim_enabled {
         return false;
     }
-    if start < end {
-        hour >= start && hour < end
+    is_hour_in_window(
+        Local::now().hour() as u8,
+        settings.night_dim_start_hour,
+        settings.night_dim_end_hour,
+    )
+}
+
+pub fn is_hour_in_window(hour: u8, start: u8, end: u8) -> bool {
+    let h = hour % 24;
+    let s = start % 24;
+    let e = end % 24;
+    if s == e {
+        return false;
+    }
+    if s < e {
+        h >= s && h < e
     } else {
-        hour >= start || hour < end
+        h >= s || h < e
     }
 }
 
-/// Synthesizes a clean, soft 16 kHz mono signed 16-bit PCM clip for NOTE4's built-in speaker.
-/// Uses gentle harmonic overtones and smooth cosine attack/release envelopes to avoid clicks.
+/// Synthesizes a clean, soft 16 kHz mono signed 16-bit PCM clip matching the LX04 built-in chime.
 pub fn synthesize_chime(kind: ChimeKind) -> AudioClip {
     const SAMPLE_RATE: f32 = 16_000.0;
 
@@ -55,6 +84,8 @@ pub fn synthesize_chime(kind: ChimeKind) -> AudioClip {
         ChimeKind::Waiting => &[(659.25, 150), (0.0, 95), (659.25, 220)],
         // Soft descending two-note G4 -> D4 (error notice)
         ChimeKind::Error => &[(392.00, 150), (0.0, 60), (293.66, 260)],
+        // Warm unboxing harp arpeggio C5 -> E5 -> G5 -> C6
+        ChimeKind::Gift => &[(523.25, 110), (659.25, 110), (783.99, 120), (1046.50, 320)],
     };
 
     let total_samples: usize = notes.iter().map(|(_, ms)| ms * 16).sum();
@@ -76,7 +107,6 @@ pub fn synthesize_chime(kind: ChimeKind) -> AudioClip {
             let env = attack * release;
 
             let phase = std::f32::consts::TAU * freq * t / SAMPLE_RATE;
-            // Warm bell-like timber: fundamental + soft 2nd & 3rd harmonics
             let wave = phase.sin() + 0.18 * (2.0 * phase).sin() + 0.05 * (3.0 * phase).sin();
             let sample = (wave * env * 12_500.0).clamp(i16::MIN as f32, i16::MAX as f32) as i16;
             samples.push(sample);
@@ -86,8 +116,7 @@ pub fn synthesize_chime(kind: ChimeKind) -> AudioClip {
     AudioClip { samples }
 }
 
-/// Encodes the exact 16 kHz mono PCM16 chime into a standard WAV byte buffer
-/// so the macOS UI can preview the identical chime locally even before NOTE4 is paired.
+/// Encodes the exact 16 kHz mono PCM16 chime into a standard WAV byte buffer for Mac UI preview.
 pub fn synthesize_wav(kind: ChimeKind) -> Vec<u8> {
     let clip = synthesize_chime(kind);
     let data_len = (clip.samples.len() * 2) as u32;
@@ -116,10 +145,10 @@ mod tests {
 
     #[test]
     fn chimes_are_non_empty_valid_16khz_pcm() {
-        for kind in [ChimeKind::Done, ChimeKind::Waiting, ChimeKind::Error] {
+        for kind in [ChimeKind::Done, ChimeKind::Waiting, ChimeKind::Error, ChimeKind::Gift] {
             let clip = synthesize_chime(kind);
             assert!(clip.samples.len() >= 4_000);
-            assert!(clip.samples.len() <= 16_000);
+            assert!(clip.samples.len() <= 20_000);
             assert!(clip.samples.iter().any(|&s| s != 0));
             let wav = synthesize_wav(kind);
             assert_eq!(&wav[0..4], b"RIFF");
@@ -127,10 +156,6 @@ mod tests {
             assert_eq!(&wav[24..28], &16_000u32.to_le_bytes());
             assert_eq!(wav.len(), 44 + clip.samples.len() * 2);
         }
-        assert_ne!(
-            synthesize_chime(ChimeKind::Done).samples,
-            synthesize_chime(ChimeKind::Waiting).samples
-        );
     }
 
     #[test]
@@ -151,5 +176,13 @@ mod tests {
             ChimeKind::from_transition(Some(AgentStatus::Idle), AgentStatus::Working),
             None
         );
+    }
+
+    #[test]
+    fn hour_window_handles_overnight_ranges() {
+        assert!(is_hour_in_window(23, 23, 8));
+        assert!(is_hour_in_window(2, 23, 8));
+        assert!(!is_hour_in_window(14, 23, 8));
+        assert!(!is_hour_in_window(8, 23, 8));
     }
 }

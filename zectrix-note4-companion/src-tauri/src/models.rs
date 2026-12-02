@@ -3,24 +3,53 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::lx04_server::{default_mac_host_name, DiscoveredLanLx04, DEFAULT_LX04_SYNC_PORT};
+
 pub const DEFAULT_EVENT_PORT: u16 = 47890;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionMode {
+    /// Smart Auto (recommended): prefers USB ADB tunnel at office, seamlessly falls back to Wi-Fi LAN at home.
     #[default]
-    Active,
-    Passive,
-    AutoDirect,
-    BleDirect,
-    UsbDirect,
+    #[serde(alias = "auto_direct")]
+    Auto,
+    /// Office USB ADB Reverse mode (zero Wi-Fi required, bypasses corporate 802.1X).
+    #[serde(alias = "usb_direct", alias = "ble_direct")]
+    UsbAdb,
+    /// Home Wi-Fi LAN mode (zero-config UDP discovery + optional manual IP).
+    #[serde(alias = "active", alias = "passive")]
+    WifiLan,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayColorMode {
+    /// Full 24-bit color native for LX04 4.0" 800x480 IPS display.
+    #[default]
+    VividColor,
+    /// Gentle warm paper tint for reduced blue light during long desk sessions.
+    WarmPaper,
+    /// Classic high-contrast monochrome ink aesthetic.
+    EInkMono,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EInkTheme {
-    /// iPhone lock-screen layout: big time, quota rings, one notification card (default).
+    /// Classic Swiss editorial layout with restrained Swiss vermilion & alpine green accents (default).
     #[default]
+    #[serde(
+        alias = "ink_landscape",
+        alias = "aurora_studio",
+        alias = "apple_standby",
+        alias = "warm_atelier",
+        alias = "cyber_hud"
+    )]
+    EditorialSwiss,
+    BraunHardware,
+    PaperZen,
+    /// iPhone lock-screen layout: big time, quota rings, one notification card.
     LockScreen,
     /// Live-Activity layout: one big verb, 4-step progress, quotas as batteries.
     LiveActivity,
@@ -28,21 +57,16 @@ pub enum EInkTheme {
     EditorialLock,
     /// Handwritten note from the agent: one plain sentence with greeting and signature.
     Note,
-    /// 噜噜 keeps you company: character sticker + speech bubble + quota bars.
+    /// 噜噜 keeps you company: full-color character sticker + speech bubble + quota bars.
     Lulu,
-    /// 豆姐 keeps you company: character sticker + speech bubble + quota bars.
+    /// 豆姐 keeps you company: full-color character sticker + speech bubble + quota bars.
     Doujie,
-    /// 奶牛猫团子: Japanese hand-drawn line-art tuxedo kitten with cloud speech bubble.
+    /// 奶牛猫团子: Japanese hand-drawn tuxedo kitten with blush cheeks & cloud speech bubble.
     MochiCat,
-    /// 佛系水豚: 3D matte clay capybara with tangerine + gentle healing wording.
+    /// 佛系水豚: 3D matte clay caramel capybara with orange tangerine + gentle healing wording.
     Capybara,
-    /// 像素电子宠物机: retro Tamagotchi LCD handheld pet with pixel hearts & energy bars.
+    /// 像素电子宠物机: retro Tamagotchi olive-LCD handheld pet with pixel red hearts & energy bars.
     Tamagotchi,
-    /// Classic card layout.
-    #[serde(alias = "ink_landscape")] // removed theme: old settings fall back here
-    EditorialSwiss,
-    BraunHardware,
-    PaperZen,
     /// Müller-Brockmann concert-poster rhythm: quotas as concentric arcs.
     Rhythm,
     /// Crouwel-style constructed numerals on a visible module grid.
@@ -55,9 +79,9 @@ pub enum EInkTheme {
     Cover,
     /// Product-page minimalism: two-tone headline, ultra-thin giant numerals.
     Studio,
-    /// Museum wall label: the running task is "the work", the agent its co-author.
+    /// Museum wall label: the running task is "the work", finished work gets the red dot.
     GalleryLabel,
-    /// Poetry page: a classical line for the current solar term, agent status as a footnote.
+    /// Poetry page: a classical line for the current solar term, status as a footnote.
     PoetryPage,
     /// Almanac / tear-off calendar with status-aware 宜 / 忌.
     Almanac,
@@ -67,30 +91,60 @@ pub enum EInkTheme {
     DotMatrix,
     /// Newspaper front page: serif masthead, headline column, "quota market" sidebar.
     Broadsheet,
+    /// htop / systemd terminal: `[  OK  ]` tags, process table and `[||| ]` quota meters.
+    Terminal,
+    /// Convenience-store receipt: tasks as line items, quotas as balance, red rubber stamp.
+    Receipt,
+    /// Airport split-flap departures board.
+    FlapBoard,
+    /// Subway line map: 出发 → 写代码 → 等你确认 → 完成; quotas as colored transfer lines.
+    Metro,
+    /// Weather forecast: status as the sky, quotas as forecast cards.
+    Weather,
+    /// Readable from two metres away: one giant word + one number.
+    Glance,
+    /// 2×2 control-room grid for several agents running in parallel.
+    MultiSession,
+    /// End-of-day summary with a 24-hour activity heatmap.
+    DailyRecap,
+    /// 田字格作业本 with green grids and teacher's red marks & comments.
+    Workbook,
+    /// 春联: real crimson-red rice paper couplets, gold ink and an (upside-down when done) 福.
+    Couplet,
 }
 
 impl EInkTheme {
-    /// Gallery / tray / hardware-key order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 24] = [
+    /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
+    pub const ALL: [EInkTheme; 34] = [
+        EInkTheme::Lulu,
+        EInkTheme::Doujie,
+        EInkTheme::Capybara,
+        EInkTheme::MochiCat,
         EInkTheme::EditorialSwiss,
         EInkTheme::BraunHardware,
         EInkTheme::PaperZen,
+        EInkTheme::Tamagotchi,
         EInkTheme::LockScreen,
         EInkTheme::EditorialLock,
         EInkTheme::Note,
         EInkTheme::LiveActivity,
-        EInkTheme::Lulu,
-        EInkTheme::Doujie,
-        EInkTheme::MochiCat,
-        EInkTheme::Capybara,
-        EInkTheme::Tamagotchi,
-        EInkTheme::Rhythm,
-        EInkTheme::Grid,
-        EInkTheme::Studio,
+        EInkTheme::Couplet,
+        EInkTheme::Workbook,
+        EInkTheme::Metro,
+        EInkTheme::Weather,
+        EInkTheme::Receipt,
+        EInkTheme::Terminal,
+        EInkTheme::FlapBoard,
+        EInkTheme::Glance,
+        EInkTheme::MultiSession,
+        EInkTheme::DailyRecap,
         EInkTheme::GalleryLabel,
         EInkTheme::Maison,
         EInkTheme::Noir,
         EInkTheme::Cover,
+        EInkTheme::Studio,
+        EInkTheme::Rhythm,
+        EInkTheme::Grid,
         EInkTheme::PoetryPage,
         EInkTheme::Almanac,
         EInkTheme::LabPanel,
@@ -101,6 +155,47 @@ impl EInkTheme {
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
+    }
+
+    /// True when the theme natively outputs a full-bleed `500x300` (5:3 -> exact 800x480 at 1.6x) SVG!
+    pub fn is_native_500x300(self) -> bool {
+        matches!(
+            self,
+            EInkTheme::Lulu
+                | EInkTheme::Doujie
+                | EInkTheme::MochiCat
+                | EInkTheme::Capybara
+                | EInkTheme::EditorialSwiss
+                | EInkTheme::BraunHardware
+                | EInkTheme::PaperZen
+        )
+    }
+
+    /// Background color used to seamlessly match every theme onto the 800x480 IPS canvas.
+    pub fn backdrop_rgb(self) -> (u8, u8, u8) {
+        match self {
+            EInkTheme::Lulu => (0xFF, 0xFB, 0xF2),
+            EInkTheme::Doujie => (0xFC, 0xF8, 0xF6),
+            EInkTheme::MochiCat => (0xFB, 0xF8, 0xF0),
+            EInkTheme::Capybara => (0xFA, 0xF6, 0xEC),
+            EInkTheme::EditorialSwiss => (0xF9, 0xF8, 0xF4),
+            EInkTheme::BraunHardware => (0xF3, 0xF1, 0xEB),
+            EInkTheme::PaperZen => (0xFA, 0xF6, 0xEE),
+            EInkTheme::Tamagotchi => (0xF4, 0xEF, 0xE4),
+            EInkTheme::LockScreen
+            | EInkTheme::EditorialLock
+            | EInkTheme::LiveActivity
+            | EInkTheme::Note => (0xFA, 0xF9, 0xF6),
+            EInkTheme::Couplet => (0xFB, 0xF6, 0xEC),
+            EInkTheme::Workbook => (0xFA, 0xF8, 0xF1),
+            EInkTheme::GalleryLabel => (0xFA, 0xF9, 0xF5),
+            EInkTheme::PoetryPage | EInkTheme::Almanac => (0xFA, 0xF6, 0xEC),
+            EInkTheme::Receipt => (0xFC, 0xFB, 0xF7),
+            EInkTheme::Noir => (0x11, 0x11, 0x11),
+            EInkTheme::FlapBoard => (0x16, 0x18, 0x1D),
+            EInkTheme::Terminal => (0x14, 0x17, 0x1C),
+            _ => (0xFF, 0xFF, 0xFF),
+        }
     }
 
     pub fn label(&self) -> &'static str {
@@ -129,10 +224,19 @@ impl EInkTheme {
             EInkTheme::LabPanel => "极客调音台",
             EInkTheme::DotMatrix => "像素点阵",
             EInkTheme::Broadsheet => "晨报头版",
+            EInkTheme::Terminal => "终端",
+            EInkTheme::Receipt => "购物小票",
+            EInkTheme::FlapBoard => "翻牌屏",
+            EInkTheme::Metro => "地铁线路",
+            EInkTheme::Weather => "天气预报",
+            EInkTheme::Glance => "远看",
+            EInkTheme::MultiSession => "多会话",
+            EInkTheme::DailyRecap => "日终总结",
+            EInkTheme::Workbook => "作业本",
+            EInkTheme::Couplet => "春联",
         }
     }
 
-    /// Stable snake_case key (matches serde) used by tray menu ids and thumbnails.
     pub fn key(&self) -> &'static str {
         match self {
             EInkTheme::LockScreen => "lock_screen",
@@ -159,6 +263,16 @@ impl EInkTheme {
             EInkTheme::LabPanel => "lab_panel",
             EInkTheme::DotMatrix => "dot_matrix",
             EInkTheme::Broadsheet => "broadsheet",
+            EInkTheme::Terminal => "terminal",
+            EInkTheme::Receipt => "receipt",
+            EInkTheme::FlapBoard => "flap_board",
+            EInkTheme::Metro => "metro",
+            EInkTheme::Weather => "weather",
+            EInkTheme::Glance => "glance",
+            EInkTheme::MultiSession => "multi_session",
+            EInkTheme::DailyRecap => "daily_recap",
+            EInkTheme::Workbook => "workbook",
+            EInkTheme::Couplet => "couplet",
         }
     }
 
@@ -166,8 +280,6 @@ impl EInkTheme {
         Self::ALL.iter().copied().find(|t| t.key() == key)
     }
 
-    /// Long-press on the device cycles through the curated set only; from a non-featured
-    /// theme it jumps back into the set.
     pub fn cycle_next(self) -> Self {
         let f = Self::featured();
         match f.iter().position(|t| *t == self) {
@@ -192,16 +304,6 @@ pub enum EInkImageFormat {
     Gray4,
     #[default]
     Gray16,
-}
-
-impl From<EInkImageFormat> for zectrix_sdk::ImageFormat {
-    fn from(f: EInkImageFormat) -> Self {
-        match f {
-            EInkImageFormat::Mono => zectrix_sdk::ImageFormat::Mono,
-            EInkImageFormat::Gray4 => zectrix_sdk::ImageFormat::Gray4,
-            EInkImageFormat::Gray16 => zectrix_sdk::ImageFormat::Gray16,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -261,6 +363,16 @@ impl PageKind {
             PageKind::QuotaDetail => "额度详情",
             PageKind::Gallery => "图片画廊",
             PageKind::GiftCard => "开箱贺卡",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            PageKind::Overview => "overview",
+            PageKind::Timeline => "timeline",
+            PageKind::QuotaDetail => "quota_detail",
+            PageKind::Gallery => "gallery",
+            PageKind::GiftCard => "gift_card",
         }
     }
 
@@ -406,32 +518,25 @@ pub struct ProviderQuota {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GiftCardFrame {
-    /// Solo-exhibition opening invitation addressed to the recipient.
     #[default]
     Exhibition,
-    /// Perfume-box style centred card ("pour 挚友").
     MaisonCard,
-    /// Black campaign card; photo bleeds off the right edge.
     NoirCard,
     MinimalStamp,
     BotanicalInk,
     TechBlueprint,
-    /// Airline boarding pass with perforated stub and barcode.
     BoardingPass,
-    /// Envelope flap sealed with a scalloped wax seal.
     WaxSeal,
-    /// Swiss typographic poster with a giant inverted glyph block.
     PosterBold,
-    /// Full-black starry night with crescent moon and constellation.
     NightSky,
-    /// Gift box ribbon + bow with a hanging name tag.
     RibbonBox,
-    /// Traditional vertical (right-to-left) Chinese letter paper.
     VerticalLetter,
+    RedEnvelope,
+    Christmas,
 }
 
 impl GiftCardFrame {
-    pub const ALL: [GiftCardFrame; 12] = [
+    pub const ALL: [GiftCardFrame; 14] = [
         GiftCardFrame::Exhibition,
         GiftCardFrame::MaisonCard,
         GiftCardFrame::NoirCard,
@@ -444,6 +549,8 @@ impl GiftCardFrame {
         GiftCardFrame::NightSky,
         GiftCardFrame::RibbonBox,
         GiftCardFrame::VerticalLetter,
+        GiftCardFrame::RedEnvelope,
+        GiftCardFrame::Christmas,
     ];
 
     pub fn key(&self) -> &'static str {
@@ -460,8 +567,29 @@ impl GiftCardFrame {
             GiftCardFrame::NightSky => "night_sky",
             GiftCardFrame::RibbonBox => "ribbon_box",
             GiftCardFrame::VerticalLetter => "vertical_letter",
+            GiftCardFrame::RedEnvelope => "red_envelope",
+            GiftCardFrame::Christmas => "christmas",
         }
     }
+
+    pub fn backdrop_rgb(self) -> (u8, u8, u8) {
+        match self {
+            GiftCardFrame::NoirCard | GiftCardFrame::NightSky => (0x0E, 0x0E, 0x10),
+            GiftCardFrame::RedEnvelope => (0xFB, 0xF6, 0xEC),
+            GiftCardFrame::Christmas => (0xFA, 0xF8, 0xF2),
+            GiftCardFrame::MinimalStamp | GiftCardFrame::BotanicalInk => (0xFA, 0xF8, 0xF3),
+            GiftCardFrame::TechBlueprint => (0xF3, 0xF1, 0xEB),
+            _ => (0xFF, 0xFF, 0xFF),
+        }
+    }
+}
+
+fn default_gift_music_id() -> String {
+    crate::gift_audio::DEFAULT_GIFT_MUSIC_ID.into()
+}
+
+fn default_gift_music_volume() -> u8 {
+    crate::gift_audio::DEFAULT_GIFT_MUSIC_VOLUME
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -470,24 +598,51 @@ pub struct GiftCardConfig {
     pub message: String,
     pub signature: String,
     pub frame: GiftCardFrame,
-    /// Optional base64-encoded PNG/JPG photo for postcard mode
     pub photo_base64: Option<String>,
+    #[serde(default = "default_gift_music_id")]
+    pub music_id: String,
+    #[serde(default = "default_gift_music_volume")]
+    pub music_volume: u8,
+    #[serde(default)]
+    pub custom_audio_name: Option<String>,
+    #[serde(default)]
+    pub custom_audio_base64: Option<String>,
 }
 
 impl Default for GiftCardConfig {
     fn default() -> Self {
         Self {
             title: "致 挚友".into(),
-            message: "愿这块安静的小屏，像一面只属于你的展墙：\n挂上灵感，也替你守望每一件作品完成的时刻。".into(),
+            message: "愿这块安静的小屏，像一扇只属于你的桌面之窗：\n挂上灵感，也替你守望每一件作品完成的时刻。".into(),
             signature: "你的朋友".into(),
             frame: GiftCardFrame::Exhibition,
             photo_base64: None,
+            music_id: default_gift_music_id(),
+            music_volume: default_gift_music_volume(),
+            custom_audio_name: None,
+            custom_audio_base64: None,
         }
     }
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_brightness() -> u8 {
+    82
+}
+
+fn default_night_brightness() -> u8 {
+    12
+}
+
+fn default_standby_mode() -> String {
+    "clock".into()
+}
+
+fn default_host_id() -> String {
+    uuid::Uuid::new_v4().to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -516,20 +671,20 @@ impl Default for ProviderVisibility {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GalleryFit {
-    /// Fit entire image inside canvas with clean white margins (ideal for diagrams & screenshots).
     #[default]
     Contain,
-    /// Center-crop to fill canvas edge-to-edge (ideal for photos & artwork).
     Cover,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GalleryTone {
-    /// Fine-art 16-level grayscale photographic tone curve.
+    /// True full-color native rendering for LX04 IPS display.
     #[default]
+    Color,
+    /// Fine-art monochrome film tone curve.
     Photo,
-    /// High-contrast paper-white lift + crisp black-line sharpening for diagrams & docs.
+    /// High-contrast crisp document/diagram sharpening.
     Document,
 }
 
@@ -593,17 +748,31 @@ impl Default for GallerySettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(default = "default_host_id")]
+    pub host_id: String,
+    #[serde(default = "default_mac_host_name")]
+    pub host_name: String,
     pub device_ip: String,
     #[serde(default)]
-    pub ble_device_id: String,
-    #[serde(default)]
-    pub ble_pairing_pin: String,
-    #[serde(default)]
-    pub usb_port: String,
+    pub usb_serial: String,
+    #[serde(default = "default_true")]
+    pub usb_auto_launch: bool,
     pub connection_mode: ConnectionMode,
     pub auto_connect: bool,
     pub theme: EInkTheme,
+    #[serde(default)]
+    pub display_color_mode: DisplayColorMode,
     pub image_format: EInkImageFormat,
+    #[serde(default = "default_brightness")]
+    pub lx04_brightness: u8,
+    #[serde(default = "default_true")]
+    pub night_dim_enabled: bool,
+    pub night_dim_start_hour: u8,
+    pub night_dim_end_hour: u8,
+    #[serde(default = "default_night_brightness")]
+    pub night_dim_brightness: u8,
+    #[serde(default = "default_standby_mode")]
+    pub standby_mode: String,
     pub animation_enabled: bool,
     pub poll_interval_secs: u64,
     pub sound_enabled: bool,
@@ -624,16 +793,24 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            host_id: default_host_id(),
+            host_name: default_mac_host_name(),
             device_ip: String::new(),
-            ble_device_id: String::new(),
-            ble_pairing_pin: String::new(),
-            usb_port: String::new(),
-            connection_mode: ConnectionMode::Active,
-            auto_connect: false,
-            theme: EInkTheme::LockScreen,
+            usb_serial: String::new(),
+            usb_auto_launch: true,
+            connection_mode: ConnectionMode::Auto,
+            auto_connect: true,
+            theme: EInkTheme::Lulu,
+            display_color_mode: DisplayColorMode::VividColor,
             image_format: EInkImageFormat::Gray16,
+            lx04_brightness: 82,
+            night_dim_enabled: true,
+            night_dim_start_hour: 23,
+            night_dim_end_hour: 7,
+            night_dim_brightness: 12,
+            standby_mode: "clock".into(),
             animation_enabled: true,
-            poll_interval_secs: 90,
+            poll_interval_secs: 60,
             sound_enabled: true,
             sound_volume: 75,
             dnd_enabled: false,
@@ -652,14 +829,9 @@ impl Default for Settings {
 
 impl Settings {
     pub fn storage_dir() -> PathBuf {
-        #[cfg(feature = "direct-firmware")]
-        let folder = "com.zectrix.note4.aicompanion.direct";
-        #[cfg(not(feature = "direct-firmware"))]
-        let folder = "com.zectrix.note4.aicompanion";
-
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join(folder)
+            .join("com.lx04.aicompanion")
     }
 
     pub fn config_path() -> PathBuf {
@@ -673,11 +845,19 @@ impl Settings {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(parsed) = serde_json::from_str::<Settings>(&raw) {
+            if let Ok(mut parsed) = serde_json::from_str::<Settings>(&raw) {
+                if parsed.host_id.trim().is_empty() {
+                    parsed.host_id = default_host_id();
+                }
+                if parsed.host_name.trim().is_empty() {
+                    parsed.host_name = default_mac_host_name();
+                }
                 return parsed;
             }
         }
-        Self::default()
+        let fresh = Self::default();
+        let _ = fresh.save();
+        fresh
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -697,6 +877,14 @@ impl Settings {
             "cindy" => self.provider_visibility.cindy,
             "claude_code" => self.provider_visibility.claude_code,
             _ => true,
+        }
+    }
+
+    pub fn effective_brightness(&self) -> u8 {
+        if crate::sound::is_in_night_dim(self) {
+            self.night_dim_brightness.clamp(5, 100)
+        } else {
+            self.lx04_brightness.clamp(5, 100)
         }
     }
 }
@@ -722,14 +910,16 @@ pub struct DeviceState {
     #[serde(default)]
     pub transport: Option<String>,
     #[serde(default)]
-    pub fw_version: Option<String>,
-    #[serde(default)]
-    pub dual_boot_available: bool,
-    #[serde(default)]
-    pub active_ota_slot: Option<u8>,
+    pub app_version: Option<String>,
     pub battery_percent: Option<u8>,
     pub charging: Option<bool>,
     pub wifi_rssi_dbm: Option<i8>,
+    #[serde(default)]
+    pub free_ram_mb: Option<u32>,
+    #[serde(default)]
+    pub brightness: Option<u8>,
+    #[serde(default)]
+    pub gift_sealed: bool,
     pub last_push_at: Option<i64>,
     pub last_error: Option<String>,
 }
@@ -766,8 +956,33 @@ pub struct AppSnapshot {
     pub preview_png_base64: String,
     pub demo_active: bool,
     pub hook_port: u16,
+    pub sync_port: u16,
+    pub lan_ips: Vec<String>,
+    pub discovered_lan: Vec<DiscoveredLanLx04>,
     pub last_updated: i64,
     pub gallery_count: usize,
+}
+
+impl Default for AppSnapshot {
+    fn default() -> Self {
+        Self {
+            edition: "lx04".into(),
+            settings: Settings::default(),
+            device: DeviceState::default(),
+            current_page: PageKind::Overview,
+            tasks: Vec::new(),
+            quotas: Vec::new(),
+            active_quota_count: 0,
+            preview_png_base64: String::new(),
+            demo_active: false,
+            hook_port: DEFAULT_EVENT_PORT,
+            sync_port: DEFAULT_LX04_SYNC_PORT,
+            lan_ips: Vec::new(),
+            discovered_lan: Vec::new(),
+            last_updated: 0,
+            gallery_count: 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

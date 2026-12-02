@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::models::{
-    format_date_cn, format_hhmm, AgentStatus, AgentTask, DeviceLinkStatus, EInkTheme,
-    GiftCardConfig, GiftCardFrame, PageKind, ProviderQuota, RenderContext,
+    format_date_cn, format_hhmm, AgentStatus, AgentTask, DeviceLinkStatus, DisplayColorMode,
+    EInkTheme, GiftCardConfig, GiftCardFrame, PageKind, ProviderQuota, RenderContext,
 };
 
 mod apple;
@@ -18,11 +18,14 @@ pub mod gallery;
 mod gifts;
 mod kit;
 mod maison;
+mod metaphor;
+mod utility;
+mod folk;
 mod modern;
 mod themes;
 
-pub const CANVAS_W: u32 = 400;
-pub const CANVAS_H: u32 = 300;
+pub const CANVAS_W: u32 = 800;
+pub const CANVAS_H: u32 = 480;
 
 pub struct EInkRenderer {
     fontdb: Arc<fontdb::Database>,
@@ -81,19 +84,46 @@ impl EInkRenderer {
 
     pub fn render_png(&self, ctx: &RenderContext) -> Result<Vec<u8>> {
         let svg = build_svg(ctx);
-        self.rasterize_svg(&svg)
+        let bg = if ctx.page == PageKind::GiftCard {
+            ctx.gift_card.frame.backdrop_rgb()
+        } else {
+            ctx.theme.backdrop_rgb()
+        };
+        self.rasterize_svg_with_bg(&svg, bg)
     }
 
-    pub fn rasterize_svg(&self, svg: &str) -> Result<Vec<u8>> {
+    /// Auto-fits 800x480 (1:1), 500x300 (full-bleed 1.6x -> 800x480), or classic 400x300
+    /// (centered 1.6x -> 640x480 on matched theme paper backdrop) SVGs onto the 800x480 canvas.
+    pub fn rasterize_svg_with_bg(&self, svg: &str, bg_rgb: (u8, u8, u8)) -> Result<Vec<u8>> {
         let mut opt = Options::default();
         opt.fontdb = self.fontdb.clone();
         opt.font_family = "Noto Sans CJK SC".into();
 
         let tree = Tree::from_str(svg, &opt).context("SVG 解析失败")?;
-        let mut pixmap = Pixmap::new(CANVAS_W, CANVAS_H).context("创建 400x300 画布失败")?;
-        pixmap.fill(resvg::tiny_skia::Color::WHITE);
-        resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+        let mut pixmap = Pixmap::new(CANVAS_W, CANVAS_H).context("创建 800x480 画布失败")?;
+        pixmap.fill(resvg::tiny_skia::Color::from_rgba8(
+            bg_rgb.0, bg_rgb.1, bg_rgb.2, 0xFF,
+        ));
+        let w = tree.size().width();
+        let transform = if w >= 790.0 {
+            resvg::tiny_skia::Transform::identity()
+        } else if w >= 490.0 {
+            // Native 500x300 (5:3) -> exact 800x480 full-bleed with zero sidebars!
+            resvg::tiny_skia::Transform::from_scale(1.6, 1.6)
+        } else {
+            // Classic 400x300 (4:3) -> razor-sharp 640x480 centered on matched paper canvas
+            resvg::tiny_skia::Transform::from_scale(1.6, 1.6).post_translate(80.0, 0.0)
+        };
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
         pixmap.encode_png().context("PNG 编码失败")
+    }
+
+    pub fn rasterize_native_800x480_svg(&self, svg: &str) -> Result<Vec<u8>> {
+        self.rasterize_svg_with_bg(svg, (0x0F, 0x11, 0x15))
+    }
+
+    pub fn rasterize_svg(&self, svg: &str) -> Result<Vec<u8>> {
+        self.rasterize_svg_with_bg(svg, (255, 255, 255))
     }
 }
 
@@ -106,6 +136,12 @@ struct Palette {
     ink_muted: &'static str,
     line: &'static str,
     track: &'static str,
+    /// Primary brand/editorial accent (e.g. Swiss vermilion, Braun signal orange, Washi matcha)
+    accent: &'static str,
+    /// Semantic positive accent (Done / Connected)
+    accent_ok: &'static str,
+    /// Semantic urgent accent (Waiting / Error)
+    accent_alert: &'static str,
     radius: u32,
     /// Family used for headlines (hero titles, page titles).
     title_font: &'static str,
@@ -113,7 +149,7 @@ struct Palette {
 
 fn theme_palette(theme: EInkTheme) -> Palette {
     match theme {
-        // Literary themes draw every page themselves; this palette only backs fallbacks.
+        // Literary / luxury / character themes draw every page themselves; this palette backs fallbacks.
         EInkTheme::Maison
         | EInkTheme::Noir
         | EInkTheme::Cover
@@ -131,7 +167,17 @@ fn theme_palette(theme: EInkTheme) -> Palette {
         | EInkTheme::Rhythm
         | EInkTheme::Grid
         | EInkTheme::PoetryPage
-        | EInkTheme::Almanac => Palette {
+        | EInkTheme::Almanac
+        | EInkTheme::Terminal
+        | EInkTheme::Receipt
+        | EInkTheme::FlapBoard
+        | EInkTheme::Metro
+        | EInkTheme::Weather
+        | EInkTheme::Glance
+        | EInkTheme::MultiSession
+        | EInkTheme::DailyRecap
+        | EInkTheme::Workbook
+        | EInkTheme::Couplet => Palette {
             bg: "#FFFFFF",
             surface: "#FFFFFF",
             surface_alt: "#EFEFEF",
@@ -140,79 +186,100 @@ fn theme_palette(theme: EInkTheme) -> Palette {
             ink_muted: "#7A7A7A",
             line: "#D2D2D2",
             track: "#E2E2E2",
+            accent: "#D9381E",
+            accent_ok: "#1D7A4F",
+            accent_alert: "#C92A2A",
             radius: 0,
             title_font: "Noto Serif SC, Noto Sans CJK SC",
         },
         EInkTheme::EditorialSwiss => Palette {
-            bg: "#FFFFFF",
-            surface: "#F2F2F2",
-            surface_alt: "#E8E8E8",
-            ink: "#0B0B0B",
-            ink_soft: "#3A3A3A",
-            ink_muted: "#6E6E6E",
-            line: "#D4D4D4",
-            track: "#DCDCDC",
+            bg: "#F9F8F4",
+            surface: "#FFFFFF",
+            surface_alt: "#EFECE4",
+            ink: "#161615",
+            ink_soft: "#44423E",
+            ink_muted: "#7A766F",
+            line: "#DCD7CC",
+            track: "#E6E2D8",
+            accent: "#D9381E",       // Swiss International Vermilion
+            accent_ok: "#1D7A4F",    // Alpine Pine Green
+            accent_alert: "#C92A2A",
             radius: 10,
             title_font: "Noto Sans CJK SC",
         },
         EInkTheme::BraunHardware => Palette {
-            bg: "#F7F7F7",
+            bg: "#F3F1EB",
             surface: "#FFFFFF",
-            surface_alt: "#EAEAEA",
-            ink: "#0A0A0A",
-            ink_soft: "#333333",
-            ink_muted: "#666666",
-            line: "#BDBDBD",
-            track: "#D8D8D8",
+            surface_alt: "#E7E3D9",
+            ink: "#1A1A18",
+            ink_soft: "#42403C",
+            ink_muted: "#78746D",
+            line: "#CBC5B9",
+            track: "#DDD8CC",
+            accent: "#E85D04",       // Iconic Dieter Rams Braun Signal Orange
+            accent_ok: "#26734D",    // Braun Instrument Green
+            accent_alert: "#D9381E",
             radius: 4,
             title_font: "Noto Sans CJK SC",
         },
         EInkTheme::PaperZen => Palette {
-            bg: "#FAFAFA",
-            surface: "#F1F1F1",
-            surface_alt: "#E7E7E7",
-            ink: "#161616",
-            ink_soft: "#444444",
-            ink_muted: "#747474",
-            line: "#D8D8D8",
-            track: "#DFDFDF",
+            bg: "#FAF6EE",
+            surface: "#FFFDF9",
+            surface_alt: "#EFE8DA",
+            ink: "#231F1B",
+            ink_soft: "#574E44",
+            ink_muted: "#8C8174",
+            line: "#E0D6C4",
+            track: "#E8E0D0",
+            accent: "#4E7054",       // Calm Matcha Moss
+            accent_ok: "#4E7054",
+            accent_alert: "#C0392B", // Traditional Vermilion Ink Seal
             radius: 14,
             // Brush-like Kai headlines suit the stationery mood better than a grotesk.
             title_font: "LXGW WenKai, Noto Sans CJK SC",
         },
         EInkTheme::LabPanel => Palette {
-            bg: "#FFFFFF",
-            surface: "#F3F3F3",
-            surface_alt: "#E4E4E4",
-            ink: "#0A0A0A",
-            ink_soft: "#333333",
-            ink_muted: "#6F6F6F",
-            line: "#CFCFCF",
-            track: "#DDDDDD",
+            bg: "#F6F7F5",
+            surface: "#FFFFFF",
+            surface_alt: "#E6EAE6",
+            ink: "#121514",
+            ink_soft: "#3B4240",
+            ink_muted: "#707A77",
+            line: "#CFD6D3",
+            track: "#DDE2E0",
+            accent: "#0D7377",
+            accent_ok: "#1E824C",
+            accent_alert: "#D64541",
             radius: 2,
             title_font: "Noto Sans CJK SC",
         },
         EInkTheme::DotMatrix => Palette {
-            bg: "#FFFFFF",
+            bg: "#FAF8F2",
             surface: "#FFFFFF",
-            surface_alt: "#E2E2E2",
-            ink: "#000000",
-            ink_soft: "#1E1E1E",
-            ink_muted: "#4A4A4A",
-            line: "#111111",
-            track: "#D0D0D0",
+            surface_alt: "#EAE6DA",
+            ink: "#111111",
+            ink_soft: "#2D2D2B",
+            ink_muted: "#5A5852",
+            line: "#1A1A18",
+            track: "#D8D4C8",
+            accent: "#D9480F",
+            accent_ok: "#2B8A3E",
+            accent_alert: "#C92A2A",
             radius: 0,
             title_font: "Noto Sans CJK SC",
         },
         EInkTheme::Broadsheet => Palette {
-            bg: "#FFFFFF",
-            surface: "#FFFFFF",
-            surface_alt: "#ECECEC",
-            ink: "#111111",
-            ink_soft: "#383838",
-            ink_muted: "#686868",
-            line: "#B8B8B8",
-            track: "#E2E2E2",
+            bg: "#FAF7F0",
+            surface: "#FFFDF8",
+            surface_alt: "#EFEADF",
+            ink: "#161412",
+            ink_soft: "#423D37",
+            ink_muted: "#746D63",
+            line: "#C5BCAC",
+            track: "#E4DDD0",
+            accent: "#A62626",       // Financial Times / Editorial Burgundy
+            accent_ok: "#266D49",
+            accent_alert: "#B82929",
             radius: 0,
             title_font: "Noto Serif SC, Noto Sans CJK SC",
         },
@@ -228,13 +295,16 @@ fn build_svg(ctx: &RenderContext) -> String {
         return gallery::render_empty_gallery_svg();
     }
 
-    // Literary / luxury themes own every page (overview, journal, allowance).
+    // Literary / luxury / mascot themes own every page (overview, journal, allowance).
     if let Some(svg) = mascot::render(ctx)
         .or_else(|| tamagotchi::render(ctx))
         .or_else(|| apple::render(ctx))
         .or_else(|| modern::render(ctx))
         .or_else(|| maison::render(ctx))
         .or_else(|| artsy::render(ctx))
+        .or_else(|| metaphor::render(ctx))
+        .or_else(|| utility::render(ctx))
+        .or_else(|| folk::render(ctx))
     {
         return svg;
     }
@@ -247,40 +317,53 @@ fn build_svg(ctx: &RenderContext) -> String {
     }
 
     let p = theme_palette(ctx.theme);
-    let mut s = String::with_capacity(12_000);
+    let wide = ctx.theme.is_native_500x300();
+    let cw: i32 = if wide { 500 } else { 400 };
+    let mut s = String::with_capacity(14_000);
     s.push_str(&format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{cw}" height="300" viewBox="0 0 {cw} 300">"##
     ));
     s.push_str(&format!(
-        r##"<rect x="0" y="0" width="400" height="300" fill="{}"/>"##,
+        r##"<rect x="0" y="0" width="{cw}" height="300" fill="{}"/>"##,
         p.bg
     ));
 
     // Theme-specific subtle architectural backdrop details
     match ctx.theme {
+        EInkTheme::EditorialSwiss => {
+            // Signature Swiss top vermilion hairline accent
+            s.push_str(&format!(
+                r##"<rect x="0" y="0" width="{cw}" height="3" fill="{}"/>"##,
+                p.accent
+            ));
+        }
         EInkTheme::BraunHardware => {
-            // Precision corner registration marks
-            s.push_str(
-                r##"<g stroke="#B8B8B8" stroke-width="1" fill="none">
-                    <path d="M6 12 V6 H12 M388 6 H394 V12 M6 288 V294 H12 M388 294 H394 V288"/>
-                   </g>"##,
-            );
+            // Precision corner registration marks + signature Braun orange power dot
+            let r1 = cw - 12;
+            let r2 = cw - 6;
+            s.push_str(&format!(
+                r##"<g stroke="#B8B2A6" stroke-width="1" fill="none">
+                    <path d="M6 12 V6 H12 M{r1} 6 H{r2} V12 M6 288 V294 H12 M{r1} 294 H{r2} V288"/>
+                   </g>"##
+            ));
         }
         EInkTheme::PaperZen => {
-            // Delicate stationery inner hairline border
-            s.push_str(
-                r##"<rect x="6" y="6" width="388" height="288" rx="12" fill="none" stroke="#E2E2E2" stroke-width="1"/>"##,
-            );
+            // Delicate Washi stationery inner hairline border
+            let iw = cw - 14;
+            s.push_str(&format!(
+                r##"<rect x="7" y="7" width="{iw}" height="286" rx="12" fill="none" stroke="{}" stroke-width="1"/>"##,
+                p.line
+            ));
         }
         _ => {}
     }
 
-    draw_top_bar(&mut s, ctx, &p);
+    draw_top_bar(&mut s, ctx, &p, cw);
 
     match ctx.page {
-        PageKind::Overview => draw_overview_page(&mut s, ctx, &p),
-        PageKind::Timeline => draw_timeline_page(&mut s, ctx, &p),
-        PageKind::QuotaDetail => draw_quota_detail_page(&mut s, ctx, &p),
+        PageKind::Overview => draw_overview_page(&mut s, ctx, &p, cw),
+        PageKind::Timeline => draw_timeline_page(&mut s, ctx, &p, cw),
+        PageKind::QuotaDetail => draw_quota_detail_page(&mut s, ctx, &p, cw),
         PageKind::Gallery | PageKind::GiftCard => {}
     }
 
@@ -292,31 +375,33 @@ fn build_svg(ctx: &RenderContext) -> String {
 // Top Telemetry Bar (y = 0..34)
 // ---------------------------------------------------------------------------
 
-fn draw_top_bar(s: &mut String, ctx: &RenderContext, p: &Palette) {
+fn draw_top_bar(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
     let connected = ctx.device.status == DeviceLinkStatus::Connected;
+    let margin = 18;
+    let right_x = cw - margin;
 
-    // Left: connection glyph + page label + page index
+    // Left: semantic connection LED + page label + page index
     if connected {
         s.push_str(&format!(
-            r##"<circle cx="20" cy="19" r="3.6" fill="{}"/>"##,
-            p.ink
+            r##"<circle cx="22" cy="19" r="3.8" fill="{}"/>"##,
+            p.accent_ok
         ));
     } else {
         s.push_str(&format!(
-            r##"<circle cx="20" cy="19" r="3.2" fill="none" stroke="{}" stroke-width="1.5"/>"##,
+            r##"<circle cx="22" cy="19" r="3.2" fill="none" stroke="{}" stroke-width="1.5"/>"##,
             p.ink_muted
         ));
     }
 
     let page_title = ctx.page.label();
     s.push_str(&format!(
-        r##"<text x="29" y="23" font-family="Noto Sans CJK SC" font-weight="700" font-size="11.5" fill="{}">{}</text>"##,
+        r##"<text x="31" y="23" font-family="Noto Sans CJK SC" font-weight="700" font-size="11.5" fill="{}">{}</text>"##,
         p.ink,
         esc(page_title)
     ));
 
     // Page indicator pill (e.g. 1/3)
-    let pill_x = 34 + display_width(page_title) * 6 + 6;
+    let pill_x = 36 + display_width(page_title) * 6 + 6;
     s.push_str(&format!(
         r##"<rect x="{}" y="11" width="28" height="15" rx="4" fill="{}"/>
            <text x="{}" y="21.5" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="9.5" fill="{}">{}</text>"##,
@@ -333,36 +418,33 @@ fn draw_top_bar(s: &mut String, ctx: &RenderContext, p: &Palette) {
             r##"<rect x="{}" y="11" width="32" height="15" rx="4" fill="none" stroke="{}" stroke-width="1"/>
                <text x="{}" y="21.5" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="700" font-size="9" fill="{}">演示</text>"##,
             dx,
-            p.ink_soft,
+            p.accent,
             dx + 16,
-            p.ink_soft
+            p.accent
         ));
     }
 
-    // Right side: Battery (if known) + Timestamp
+    // Right side: USB / Wi-Fi link badge + Timestamp (LX04 is mains-powered, no battery icon!)
     let time_str = format!("{} 更新", format_hhmm(ctx.now_ts));
     s.push_str(&format!(
-        r##"<text x="384" y="22.5" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="10.5" fill="{}">{}</text>"##,
+        r##"<text x="{right_x}" y="22.5" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="10.5" fill="{}">{}</text>"##,
         p.ink_muted,
         esc(&time_str)
     ));
 
-    if let Some(batt) = ctx.device.battery_percent {
-        let bx = 286;
-        let fill_w = ((batt.min(100) as f32 / 100.0) * 14.0).round() as u32;
+    if connected {
+        let link_label = match ctx.device.transport.as_deref() {
+            Some("usb") => "USB",
+            Some("wifi") => "Wi-Fi",
+            _ => "LX04",
+        };
+        let lx = right_x - 102;
         s.push_str(&format!(
-            r##"<rect x="{bx}" y="13.5" width="18" height="10" rx="2" fill="none" stroke="{ink}" stroke-width="1.2"/>
-               <rect x="{tip}" y="16" width="2" height="5" rx="0.8" fill="{ink}"/>
-               <rect x="{fx}" y="15.5" width="{fill_w}" height="6" rx="1" fill="{ink}"/>
-               <text x="{tx}" y="22.5" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{ink_soft}">{batt}%</text>"##,
-            bx = bx,
-            tip = bx + 19,
-            fx = bx + 2,
-            fill_w = fill_w.max(1),
-            tx = bx - 4,
-            ink = p.ink,
-            ink_soft = p.ink_soft,
-            batt = batt
+            r##"<rect x="{lx}" y="11.5" width="38" height="14" rx="4" fill="{alt}"/>
+               <text x="{tx}" y="21.5" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="8.8" fill="{soft}">{link_label}</text>"##,
+            tx = lx + 19,
+            alt = p.surface_alt,
+            soft = p.ink_soft
         ));
     }
 
@@ -373,7 +455,7 @@ fn draw_top_bar(s: &mut String, ctx: &RenderContext, p: &Palette) {
         "1"
     };
     s.push_str(&format!(
-        r##"<line x1="16" y1="33" x2="384" y2="33" stroke="{}" stroke-width="{}"/>"##,
+        r##"<line x1="{margin}" y1="33" x2="{right_x}" y2="33" stroke="{}" stroke-width="{}"/>"##,
         p.line, rule_stroke
     ));
 }
@@ -382,9 +464,9 @@ fn draw_top_bar(s: &mut String, ctx: &RenderContext, p: &Palette) {
 // Page 1: Overview (Agent Hero + Dynamic 0..3 Quota Deck)
 // ---------------------------------------------------------------------------
 
-fn draw_overview_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
-    draw_agent_hero_card(s, ctx, p);
-    draw_dynamic_quota_deck(s, ctx, p);
+fn draw_overview_page(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
+    draw_agent_hero_card(s, ctx, p, cw);
+    draw_dynamic_quota_deck(s, ctx, p, cw);
 }
 
 fn select_primary_and_active_tasks(tasks: &[AgentTask]) -> (Vec<&AgentTask>, Option<&AgentTask>) {
@@ -405,17 +487,17 @@ fn select_primary_and_active_tasks(tasks: &[AgentTask]) -> (Vec<&AgentTask>, Opt
     (active, hero)
 }
 
-fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
+fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
     let tf = p.title_font;
     let (active_tasks, hero_opt) = select_primary_and_active_tasks(&ctx.tasks);
     let hero_status = hero_opt.map(|t| t.status).unwrap_or(AgentStatus::Idle);
 
-    // Card frame: x=16, y=42, w=368, h=110
-    let (x, y, w, h) = (16, 42, 368, 110);
+    // Card frame: x=18, y=42, w=cw-36, h=110
+    let (x, y, w, h) = (18, 42, cw - 36, 110);
     let inverted = hero_status == AgentStatus::Working;
 
     let card_fill = if inverted {
-        "#121212"
+        "#191918"
     } else if hero_status == AgentStatus::Done && hero_opt.is_some_and(|t| !t.acknowledged) {
         "#FFFFFF"
     } else {
@@ -423,10 +505,10 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
     };
 
     let (border_color, border_width) = match hero_status {
-        AgentStatus::Working => ("#121212", "1.5"),
-        AgentStatus::Done if hero_opt.is_some_and(|t| !t.acknowledged) => ("#0A0A0A", "2.4"),
-        AgentStatus::Waiting => ("#111111", "2.0"),
-        AgentStatus::Error => ("#111111", "1.8"),
+        AgentStatus::Working => ("#191918", "1.5"),
+        AgentStatus::Done if hero_opt.is_some_and(|t| !t.acknowledged) => (p.accent_ok, "2.0"),
+        AgentStatus::Waiting => (p.accent_alert, "2.2"),
+        AgentStatus::Error => (p.accent_alert, "2.0"),
         _ => (p.line, "1.1"),
     };
 
@@ -435,26 +517,34 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
         r = p.radius
     ));
 
-    // Left accent strip on Braun theme when non-inverted
-    if ctx.theme == EInkTheme::BraunHardware && !inverted {
+    // Signature left color strip on BraunHardware (Dieter Rams orange) or EditorialSwiss
+    if ctx.theme == EInkTheme::BraunHardware {
+        let strip = match hero_status {
+            AgentStatus::Done => p.accent_ok,
+            AgentStatus::Waiting | AgentStatus::Error => p.accent_alert,
+            _ => p.accent,
+        };
         s.push_str(&format!(
-            r##"<rect x="{x}" y="{y}" width="5" height="{h}" rx="2" fill="{}"/>"##,
-            p.ink
+            r##"<rect x="{x}" y="{y}" width="5" height="{h}" rx="2" fill="{strip}"/>"##
         ));
     }
 
-    let fg = if inverted { "#FFFFFF" } else { p.ink };
-    let fg_sub = if inverted { "#D6D6D6" } else { p.ink_soft };
-    let fg_muted = if inverted { "#AAAAAA" } else { p.ink_muted };
+    let fg = if inverted { "#FAF9F5" } else { p.ink };
+    let fg_sub = if inverted { "#D8D5CE" } else { p.ink_soft };
+    let fg_muted = if inverted { "#A6A29A" } else { p.ink_muted };
+    let headline_chars: usize = if cw >= 500 { 16 } else { 12 };
+    let sub_chars: usize = if cw >= 500 { 26 } else { 18 };
+    let content_x = x + 14;
 
     // Multi-agent parallel Working view (2+ active tasks)
     if active_tasks.len() > 1 {
         // Status pill
         s.push_str(&format!(
-            r##"<rect x="28" y="53" width="108" height="19" rx="5" fill="{pill_bg}"/>
-               <text x="82" y="66" text-anchor="middle" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="10" fill="{pill_fg}">● {n} AGENTS 运行中</text>"##,
-            pill_bg = if inverted { "#FFFFFF" } else { "#111111" },
-            pill_fg = if inverted { "#111111" } else { "#FFFFFF" },
+            r##"<rect x="{content_x}" y="53" width="112" height="19" rx="5" fill="{pill_bg}"/>
+               <text x="{px}" y="66" text-anchor="middle" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="10" fill="{pill_fg}">● {n} AGENTS 运行中</text>"##,
+            px = content_x + 56,
+            pill_bg = p.accent,
+            pill_fg = "#FFFFFF",
             n = active_tasks.len()
         ));
 
@@ -469,11 +559,11 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
                 "{} {} · {} ({})",
                 badge,
                 task.agent,
-                truncate_cjk(&task.workspace, 14),
+                truncate_cjk(&task.workspace, if cw >= 500 { 18 } else { 14 }),
                 task.elapsed_display(ctx.now_ts)
             );
             s.push_str(&format!(
-                r##"<text x="28" y="{row_y}" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="12.5" fill="{fg}">{}</text>"##,
+                r##"<text x="{content_x}" y="{row_y}" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="12.5" fill="{fg}">{}</text>"##,
                 esc(&line)
             ));
         }
@@ -483,33 +573,36 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
             AgentStatus::Working => {
                 let elapsed = task.elapsed_display(ctx.now_ts);
                 s.push_str(&format!(
-                    r##"<rect x="28" y="53" width="76" height="19" rx="5" fill="#FFFFFF"/>
-                       <text x="66" y="66" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="#111111">WORKING</text>
-                       <text x="112" y="66" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="11" fill="{fg_sub}">{} · 已运行 {}</text>"##,
+                    r##"<rect x="{content_x}" y="53" width="78" height="19" rx="5" fill="{accent}"/>
+                       <text x="{px}" y="66" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="#FFFFFF">WORKING</text>
+                       <text x="{tx}" y="66" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="11" fill="{fg_sub}">{} · 已运行 {}</text>"##,
                     esc(&task.agent),
-                    esc(&elapsed)
+                    esc(&elapsed),
+                    accent = p.accent,
+                    px = content_x + 39,
+                    tx = content_x + 88
                 ));
-                let headline = truncate_cjk(&task.title, 12);
+                let headline = truncate_cjk(&task.title, headline_chars);
                 s.push_str(&format!(
-                    r##"<text x="28" y="99" font-family="{tf}" font-weight="700" font-size="18.5" fill="{fg}">{}</text>"##,
+                    r##"<text x="{content_x}" y="99" font-family="{tf}" font-weight="700" font-size="19" fill="{fg}">{}</text>"##,
                     esc(&headline)
                 ));
                 let sub = if !task.detail.is_empty() {
-                    format!("{} · {}", task.workspace, truncate_cjk(&task.detail, 18))
+                    format!("{} · {}", task.workspace, truncate_cjk(&task.detail, sub_chars))
                 } else {
-                    format!("项目目录：{}", truncate_cjk(&task.workspace, 20))
+                    format!("项目目录：{}", truncate_cjk(&task.workspace, sub_chars))
                 };
                 s.push_str(&format!(
-                    r##"<text x="28" y="122" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="400" font-size="11.5" fill="{fg_muted}">{}</text>"##,
+                    r##"<text x="{content_x}" y="122" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="400" font-size="11.5" fill="{fg_muted}">{}</text>"##,
                     esc(&sub)
                 ));
                 // Subtle kinetic activity progress bar at bottom of dark hero card
                 let seg_active = ctx.anim_frame % 6;
                 for i in 0..6 {
-                    let sx = 28 + i * 24;
-                    let fill = if i == seg_active { "#FFFFFF" } else { "#444444" };
+                    let sx = content_x + i as i32 * 26;
+                    let fill = if i == seg_active { p.accent } else { "#3D3B37" };
                     s.push_str(&format!(
-                        r##"<rect x="{sx}" y="135" width="18" height="3.5" rx="1.7" fill="{fill}"/>"##
+                        r##"<rect x="{sx}" y="135" width="20" height="3.8" rx="1.9" fill="{fill}"/>"##
                     ));
                 }
             }
@@ -517,18 +610,19 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
             AgentStatus::Done => {
                 let hhmm = task.finish_time_hhmm();
                 let is_fresh = !task.acknowledged;
-                // Bold completion stamp!
-                let stamp_bg = if is_fresh { "#0A0A0A" } else { p.surface_alt };
+                let stamp_bg = if is_fresh { p.accent_ok } else { p.surface_alt };
                 let stamp_fg = if is_fresh { "#FFFFFF" } else { p.ink };
                 s.push_str(&format!(
-                    r##"<rect x="28" y="53" width="118" height="21" rx="5" fill="{stamp_bg}"/>
-                       <text x="87" y="67.5" text-anchor="middle" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="11" fill="{stamp_fg}">✓ 完成于 {hhmm}</text>
-                       <text x="154" y="67.5" font-family="JetBrains Mono" font-weight="700" font-size="11" fill="{fg_sub}">{}</text>"##,
-                    esc(&task.agent)
+                    r##"<rect x="{content_x}" y="53" width="118" height="21" rx="5" fill="{stamp_bg}"/>
+                       <text x="{px}" y="67.5" text-anchor="middle" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="11" fill="{stamp_fg}">✓ 完成于 {hhmm}</text>
+                       <text x="{tx}" y="67.5" font-family="JetBrains Mono" font-weight="700" font-size="11" fill="{fg_sub}">{}</text>"##,
+                    esc(&task.agent),
+                    px = content_x + 59,
+                    tx = content_x + 128
                 ));
-                let headline = truncate_cjk(&task.title, 12);
+                let headline = truncate_cjk(&task.title, headline_chars);
                 s.push_str(&format!(
-                    r##"<text x="28" y="102" font-family="{tf}" font-weight="700" font-size="18.5" fill="{fg}">{}</text>"##,
+                    r##"<text x="{content_x}" y="102" font-family="{tf}" font-weight="700" font-size="19" fill="{fg}">{}</text>"##,
                     esc(&headline)
                 ));
                 let cta = if is_fresh {
@@ -537,12 +631,11 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
                     "已阅 · 最近完成的 Coding Agent 任务"
                 };
                 s.push_str(&format!(
-                    r##"<text x="28" y="126" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{fg_muted}">{cta}</text>"##
+                    r##"<text x="{content_x}" y="126" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{fg_muted}">{cta}</text>"##
                 ));
-                // Subtle hint for front confirm button
                 if is_fresh {
                     s.push_str(&format!(
-                        r##"<text x="28" y="142" font-family="Noto Sans CJK SC" font-weight="400" font-size="9.5" fill="{fg_muted}">按正面确认键标记已读并刷新额度</text>"##
+                        r##"<text x="{content_x}" y="142" font-family="Noto Sans CJK SC" font-weight="400" font-size="9.5" fill="{fg_muted}">双击屏幕标记已读 · 左右滑动翻页</text>"##
                     ));
                 }
             }
@@ -550,18 +643,20 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
             AgentStatus::Waiting => {
                 let hhmm = task.finish_time_hhmm();
                 s.push_str(&format!(
-                    r##"<rect x="28" y="53" width="102" height="21" rx="5" fill="{ink}"/>
-                       <text x="79" y="67.5" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="700" font-size="11" fill="#FFFFFF">! 等待确认</text>
-                       <text x="138" y="67.5" font-family="JetBrains Mono" font-weight="500" font-size="11" fill="{fg_sub}">{} · {hhmm}</text>"##,
+                    r##"<rect x="{content_x}" y="53" width="104" height="21" rx="5" fill="{alert}"/>
+                       <text x="{px}" y="67.5" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="700" font-size="11" fill="#FFFFFF">! 等待确认</text>
+                       <text x="{tx}" y="67.5" font-family="JetBrains Mono" font-weight="500" font-size="11" fill="{fg_sub}">{} · {hhmm}</text>"##,
                     esc(&task.agent),
-                    ink = p.ink
+                    alert = p.accent_alert,
+                    px = content_x + 52,
+                    tx = content_x + 114
                 ));
                 s.push_str(&format!(
-                    r##"<text x="28" y="102" font-family="{tf}" font-weight="700" font-size="18.5" fill="{fg}">{}</text>"##,
-                    esc(&truncate_cjk(&task.title, 13))
+                    r##"<text x="{content_x}" y="102" font-family="{tf}" font-weight="700" font-size="19" fill="{fg}">{}</text>"##,
+                    esc(&truncate_cjk(&task.title, headline_chars))
                 ));
                 s.push_str(&format!(
-                    r##"<text x="28" y="128" font-family="Noto Sans CJK SC" font-weight="400" font-size="12" fill="{fg_sub}">请回到 {} 窗口审批或回复</text>"##,
+                    r##"<text x="{content_x}" y="128" font-family="Noto Sans CJK SC" font-weight="400" font-size="12" fill="{fg_sub}">请回到 {} 窗口审批或回复</text>"##,
                     esc(&task.agent)
                 ));
             }
@@ -569,15 +664,17 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
             AgentStatus::Error => {
                 let hhmm = task.finish_time_hhmm();
                 s.push_str(&format!(
-                    r##"<rect x="28" y="53" width="114" height="20" rx="5" fill="{ink}"/>
-                       <text x="85" y="67" text-anchor="middle" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="10.5" fill="#FFFFFF">× 异常中断 {hhmm}</text>
-                       <text x="150" y="67" font-family="JetBrains Mono" font-weight="700" font-size="11" fill="{fg_sub}">{}</text>"##,
+                    r##"<rect x="{content_x}" y="53" width="118" height="20" rx="5" fill="{alert}"/>
+                       <text x="{px}" y="67" text-anchor="middle" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="10.5" fill="#FFFFFF">× 异常中断 {hhmm}</text>
+                       <text x="{tx}" y="67" font-family="JetBrains Mono" font-weight="700" font-size="11" fill="{fg_sub}">{}</text>"##,
                     esc(&task.agent),
-                    ink = p.ink
+                    alert = p.accent_alert,
+                    px = content_x + 59,
+                    tx = content_x + 128
                 ));
                 s.push_str(&format!(
-                    r##"<text x="28" y="102" font-family="{tf}" font-weight="700" font-size="18.5" fill="{fg}">{}</text>"##,
-                    esc(&truncate_cjk(&task.title, 13))
+                    r##"<text x="{content_x}" y="102" font-family="{tf}" font-weight="700" font-size="19" fill="{fg}">{}</text>"##,
+                    esc(&truncate_cjk(&task.title, headline_chars))
                 ));
                 let detail = if task.detail.is_empty() {
                     "任务执行中止，请检查终端日志"
@@ -585,33 +682,36 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette) {
                     &task.detail
                 };
                 s.push_str(&format!(
-                    r##"<text x="28" y="128" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{fg_muted}">{}</text>"##,
-                    esc(&truncate_cjk(detail, 26))
+                    r##"<text x="{content_x}" y="128" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{fg_muted}">{}</text>"##,
+                    esc(&truncate_cjk(detail, sub_chars + 6))
                 ));
             }
 
             AgentStatus::Idle => {
-                draw_idle_hero_copy(s, fg, fg_muted, p);
+                draw_idle_hero_copy(s, content_x, fg, fg_muted, p);
             }
         }
     } else {
-        draw_idle_hero_copy(s, fg, fg_muted, p);
+        draw_idle_hero_copy(s, content_x, fg, fg_muted, p);
     }
 
     // Right side: Animated Vector Desk Companion ("Mochi-Bot")
-    draw_desk_companion(s, 290, 52, hero_status, ctx.anim_frame, inverted, ctx.theme);
+    let bot_x = x + w - 98;
+    draw_desk_companion(s, bot_x, 52, hero_status, ctx.anim_frame, inverted, ctx.theme, p);
 }
 
-fn draw_idle_hero_copy(s: &mut String, fg: &str, fg_muted: &str, p: &Palette) {
+fn draw_idle_hero_copy(s: &mut String, content_x: i32, fg: &str, fg_muted: &str, p: &Palette) {
     let tf = p.title_font;
     s.push_str(&format!(
-        r##"<rect x="28" y="54" width="76" height="19" rx="5" fill="{}"/>
-           <text x="66" y="67" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{}">STANDBY</text>"##,
-        p.surface_alt, p.ink_soft
+        r##"<rect x="{content_x}" y="54" width="76" height="19" rx="5" fill="{}"/>
+           <text x="{px}" y="67" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{}">STANDBY</text>"##,
+        p.surface_alt,
+        p.ink_soft,
+        px = content_x + 38
     ));
     s.push_str(&format!(
-        r##"<text x="28" y="102" font-family="{tf}" font-weight="700" font-size="20" fill="{fg}">安静待命中</text>
-           <text x="28" y="126" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{fg_muted}">启动 Codex / Antigravity / Claude 即自动点亮</text>"##
+        r##"<text x="{content_x}" y="102" font-family="{tf}" font-weight="700" font-size="20" fill="{fg}">安静待命中</text>
+           <text x="{content_x}" y="126" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{fg_muted}">启动 Codex / Antigravity / Claude 即自动点亮</text>"##
     ));
 }
 
@@ -624,11 +724,12 @@ fn draw_desk_companion(
     frame: usize,
     inverted: bool,
     theme: EInkTheme,
+    p: &Palette,
 ) {
     let phase = frame % 6;
-    let stroke = if inverted { "#FFFFFF" } else { "#141414" };
-    let fill_body = if inverted { "#1E1E1E" } else { "#FFFFFF" };
-    let accent = if inverted { "#CCCCCC" } else { "#777777" };
+    let stroke = if inverted { "#FAF9F5" } else { p.ink };
+    let fill_body = if inverted { "#252422" } else { "#FFFFFF" };
+    let accent = if inverted { p.accent } else { p.ink_muted };
 
     let (dx, dy) = if status == AgentStatus::Working {
         ([0, 1, 2, 1, 0, -1][phase], [0, -1, 0, 1, 0, -1][phase])
@@ -643,7 +744,7 @@ fn draw_desk_companion(
 
     // Soft halo circle behind companion on PaperZen / Swiss
     if theme != EInkTheme::BraunHardware {
-        let halo_fill = if inverted { "#222222" } else { "#E6E6E6" };
+        let halo_fill = if inverted { "#272522" } else { p.surface_alt };
         s.push_str(&format!(
             r##"<circle cx="42" cy="45" r="36" fill="{halo_fill}"/>"##
         ));
@@ -857,19 +958,21 @@ fn draw_desk_companion(
 // Automatically adapts to 0 / 1 / 2 / 3 active providers!
 // ---------------------------------------------------------------------------
 
-fn draw_dynamic_quota_deck(s: &mut String, ctx: &RenderContext, p: &Palette) {
+fn draw_dynamic_quota_deck(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
     let active = &ctx.active_quotas;
     match active.len() {
-        0 => draw_zen_focus_clock(s, ctx, p),
-        1 => draw_single_quota_showcase(s, &active[0], ctx, p),
-        2 => draw_dual_quota_cards(s, &active[0], &active[1], ctx, p),
-        _ => draw_triple_quota_grid(s, &active[..3], ctx, p),
+        0 => draw_zen_focus_clock(s, ctx, p, cw),
+        1 => draw_single_quota_showcase(s, &active[0], ctx, p, cw),
+        2 => draw_dual_quota_cards(s, &active[0], &active[1], ctx, p, cw),
+        _ => draw_triple_quota_grid(s, &active[..3], ctx, p, cw),
     }
 }
 
 /// 0 active quota providers: Calm Editorial Focus Clock + Latest Completion Recap
-fn draw_zen_focus_clock(s: &mut String, ctx: &RenderContext, p: &Palette) {
-    let (x, y, w, h) = (16, 162, 368, 124);
+fn draw_zen_focus_clock(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
+    let (x, y, w, h) = (18, 162, cw - 36, 124);
+    let div_x = x + (w * 52) / 100;
+    let right_tx = div_x + 18;
     s.push_str(&format!(
         r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>"##,
         r = p.radius,
@@ -881,31 +984,32 @@ fn draw_zen_focus_clock(s: &mut String, ctx: &RenderContext, p: &Palette) {
     let date_str = format_date_cn(ctx.now_ts);
 
     s.push_str(&format!(
-        r##"<text x="34" y="232" font-family="JetBrains Mono" font-weight="700" font-size="48" letter-spacing="-1" fill="{ink}">{time_str}</text>
-           <text x="34" y="256" font-family="Noto Sans CJK SC" font-weight="500" font-size="12.5" fill="{soft}">{date_str}</text>"##,
+        r##"<text x="{lx}" y="232" font-family="JetBrains Mono" font-weight="700" font-size="48" letter-spacing="-1" fill="{ink}">{time_str}</text>
+           <text x="{lx}" y="256" font-family="Noto Sans CJK SC" font-weight="500" font-size="12.5" fill="{soft}">{date_str}</text>"##,
+        lx = x + 18,
         ink = p.ink,
         soft = p.ink_soft
     ));
 
     // Vertical divider
     s.push_str(&format!(
-        r##"<line x1="204" y1="180" x2="204" y2="268" stroke="{}" stroke-width="1"/>"##,
+        r##"<line x1="{div_x}" y1="180" x2="{div_x}" y2="268" stroke="{}" stroke-width="1"/>"##,
         p.line
     ));
 
     // Right panel: Focus mode + last completed task
     s.push_str(&format!(
-        r##"<text x="220" y="194" font-family="JetBrains Mono" font-weight="700" font-size="9.5" letter-spacing="1" fill="{muted}">FOCUS MODE</text>"##,
-        muted = p.ink_muted
+        r##"<text x="{right_tx}" y="194" font-family="JetBrains Mono" font-weight="700" font-size="9.5" letter-spacing="1" fill="{accent}">FOCUS MODE</text>"##,
+        accent = p.accent
     ));
 
     if let Some(last_done) = ctx.tasks.iter().find(|t| t.status == AgentStatus::Done) {
         s.push_str(&format!(
-            r##"<text x="220" y="218" font-family="Noto Sans CJK SC" font-weight="700" font-size="13" fill="{ink}">上次完成 · {}</text>
-               <text x="220" y="240" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{soft}">{}</text>
-               <text x="220" y="262" font-family="JetBrains Mono" font-weight="500" font-size="10.5" fill="{muted}">{} · 耗时 {}</text>"##,
+            r##"<text x="{right_tx}" y="218" font-family="Noto Sans CJK SC" font-weight="700" font-size="13" fill="{ink}">上次完成 · {}</text>
+               <text x="{right_tx}" y="240" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{soft}">{}</text>
+               <text x="{right_tx}" y="262" font-family="JetBrains Mono" font-weight="500" font-size="10.5" fill="{muted}">{} · 耗时 {}</text>"##,
             last_done.finish_time_hhmm(),
-            esc(&truncate_cjk(&last_done.title, 11)),
+            esc(&truncate_cjk(&last_done.title, if cw >= 500 { 14 } else { 11 })),
             esc(&last_done.agent),
             last_done.elapsed_display(ctx.now_ts),
             ink = p.ink,
@@ -914,9 +1018,9 @@ fn draw_zen_focus_clock(s: &mut String, ctx: &RenderContext, p: &Palette) {
         ));
     } else {
         s.push_str(&format!(
-            r##"<text x="220" y="220" font-family="Noto Sans CJK SC" font-weight="700" font-size="13.5" fill="{ink}">专注时刻</text>
-               <text x="220" y="242" font-family="Noto Sans CJK SC" font-weight="400" font-size="11" fill="{soft}">已自动隐藏未登录的</text>
-               <text x="220" y="259" font-family="Noto Sans CJK SC" font-weight="400" font-size="11" fill="{soft}">AI 额度模块，保持极简</text>"##,
+            r##"<text x="{right_tx}" y="220" font-family="Noto Sans CJK SC" font-weight="700" font-size="13.5" fill="{ink}">专注时刻</text>
+               <text x="{right_tx}" y="242" font-family="Noto Sans CJK SC" font-weight="400" font-size="11" fill="{soft}">已自动隐藏未登录的</text>
+               <text x="{right_tx}" y="259" font-family="Noto Sans CJK SC" font-weight="400" font-size="11" fill="{soft}">AI 额度模块，保持极简</text>"##,
             ink = p.ink,
             soft = p.ink_soft
         ));
@@ -924,8 +1028,10 @@ fn draw_zen_focus_clock(s: &mut String, ctx: &RenderContext, p: &Palette) {
 }
 
 /// 1 active provider: Full-detail architectural showcase card
-fn draw_single_quota_showcase(s: &mut String, q: &ProviderQuota, ctx: &RenderContext, p: &Palette) {
-    let (x, y, w, h) = (16, 162, 368, 124);
+fn draw_single_quota_showcase(s: &mut String, q: &ProviderQuota, ctx: &RenderContext, p: &Palette, cw: i32) {
+    let (x, y, w, h) = (18, 162, cw - 36, 124);
+    let lx = x + 16;
+    let rx = x + w - 16;
     s.push_str(&format!(
         r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>"##,
         r = p.radius,
@@ -939,13 +1045,13 @@ fn draw_single_quota_showcase(s: &mut String, q: &ProviderQuota, ctx: &RenderCon
 
     // Top row: Platform name + plan pill + big remaining %
     s.push_str(&format!(
-        r##"<text x="30" y="191" font-family="Noto Sans CJK SC" font-weight="700" font-size="17" fill="{ink}">{}</text>"##,
+        r##"<text x="{lx}" y="191" font-family="Noto Sans CJK SC" font-weight="700" font-size="17" fill="{ink}">{}</text>"##,
         esc(&q.name),
         ink = p.ink
     ));
 
     if let Some(plan) = &q.plan {
-        let px = 34 + display_width(&q.name) * 9 + 6;
+        let px = lx + 4 + display_width(&q.name) * 9 + 6;
         s.push_str(&format!(
             r##"<rect x="{px}" y="177" width="46" height="17" rx="4" fill="{alt}"/>
                <text x="{tx}" y="189" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="9.5" fill="{soft}">{}</text>"##,
@@ -957,20 +1063,20 @@ fn draw_single_quota_showcase(s: &mut String, q: &ProviderQuota, ctx: &RenderCon
     }
 
     s.push_str(&format!(
-        r##"<text x="368" y="196" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="28" fill="{ink}">{pct}%</text>"##,
+        r##"<text x="{rx}" y="196" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="28" fill="{ink}">{pct}%</text>"##,
         ink = p.ink
     ));
 
     // Primary precision progress bar
-    draw_progress_bar(s, 30, 208, 338, 13, pct, ctx.theme, p);
+    draw_progress_bar(s, lx, 208, rx - lx, 13, pct, ctx.theme, p);
 
     // Primary reset countdown + label
     let reset_text = primary
         .and_then(|w| w.reset_countdown(ctx.now_ts))
         .unwrap_or_else(|| "实时剩余".into());
     s.push_str(&format!(
-        r##"<text x="30" y="238" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="10.5" fill="{soft}">{win_label} 窗口剩余</text>
-           <text x="368" y="238" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="10.5" fill="{muted}">{}</text>"##,
+        r##"<text x="{lx}" y="238" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="10.5" fill="{soft}">{win_label} 窗口剩余</text>
+           <text x="{rx}" y="238" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="10.5" fill="{muted}">{}</text>"##,
         esc(&reset_text),
         soft = p.ink_soft,
         muted = p.ink_muted
@@ -983,15 +1089,15 @@ fn draw_single_quota_showcase(s: &mut String, q: &ProviderQuota, ctx: &RenderCon
             .reset_countdown(ctx.now_ts)
             .unwrap_or_default();
         s.push_str(&format!(
-            r##"<line x1="30" y1="249" x2="368" y2="249" stroke="{line}" stroke-width="0.9"/>
-               <text x="30" y="269" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="11" fill="{soft}">{} {sec_pct}%</text>"##,
+            r##"<line x1="{lx}" y1="249" x2="{rx}" y2="249" stroke="{line}" stroke-width="0.9"/>
+               <text x="{lx}" y="269" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="11" fill="{soft}">{} {sec_pct}%</text>"##,
             esc(&sec.label),
             line = p.line,
             soft = p.ink_soft
         ));
-        draw_progress_bar(s, 112, 260, 152, 8, sec_pct, ctx.theme, p);
+        draw_progress_bar(s, lx + 86, 260, (rx - lx - 184).max(120), 8, sec_pct, ctx.theme, p);
         s.push_str(&format!(
-            r##"<text x="368" y="269" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="10" fill="{muted}">{}</text>"##,
+            r##"<text x="{rx}" y="269" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="10" fill="{muted}">{}</text>"##,
             esc(&sec_reset),
             muted = p.ink_muted
         ));
@@ -1005,10 +1111,14 @@ fn draw_dual_quota_cards(
     q2: &ProviderQuota,
     ctx: &RenderContext,
     p: &Palette,
+    cw: i32,
 ) {
+    let gap = 12;
+    let total_w = cw - 36;
+    let card_w = (total_w - gap) / 2;
     for (idx, q) in [q1, q2].iter().enumerate() {
-        let x = 16 + idx as i32 * 190;
-        let (y, w, h) = (162, 178, 124);
+        let x = 18 + idx as i32 * (card_w + gap);
+        let (y, w, h) = (162, card_w, 124);
 
         s.push_str(&format!(
             r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>"##,
@@ -1025,10 +1135,10 @@ fn draw_dual_quota_cards(
         s.push_str(&format!(
             r##"<text x="{tx}" y="185" font-family="Noto Sans CJK SC" font-weight="700" font-size="13.5" fill="{ink}">{}</text>
                <text x="{rx}" y="185" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{muted}">{}</text>"##,
-            esc(&truncate_cjk(&q.name, 10)),
+            esc(&truncate_cjk(&q.name, if cw >= 500 { 13 } else { 10 })),
             esc(p_label),
-            tx = x + 13,
-            rx = x + w - 13,
+            tx = x + 14,
+            rx = x + w - 14,
             ink = p.ink,
             muted = p.ink_muted
         ));
@@ -1036,7 +1146,7 @@ fn draw_dual_quota_cards(
         // Big tabular %
         s.push_str(&format!(
             r##"<text x="{tx}" y="220" font-family="JetBrains Mono" font-weight="700" font-size="27" fill="{ink}">{pct}%</text>"##,
-            tx = x + 13,
+            tx = x + 14,
             ink = p.ink
         ));
 
@@ -1045,31 +1155,31 @@ fn draw_dual_quota_cards(
             s.push_str(&format!(
                 r##"<text x="{rx}" y="218" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="9.5" fill="{muted}">{}</text>"##,
                 esc(&cd),
-                rx = x + w - 13,
+                rx = x + w - 14,
                 muted = p.ink_muted
             ));
         }
 
         // Primary progress bar
-        draw_progress_bar(s, x + 13, 230, w - 26, 9, pct, ctx.theme, p);
+        draw_progress_bar(s, x + 14, 230, w - 28, 9, pct, ctx.theme, p);
 
-        // Secondary weekly bar + label (stacked cleanly to prevent overlap on any label length)
+        // Secondary weekly bar + label
         if let Some(sec) = &q.secondary {
             let spct = sec.remaining_rounded();
             s.push_str(&format!(
                 r##"<text x="{tx}" y="258" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="500" font-size="9.5" fill="{soft}">{}</text>
                    <text x="{rx}" y="258" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="9.5" fill="{soft}">{spct}%</text>"##,
                 esc(&sec.label),
-                tx = x + 13,
-                rx = x + w - 13,
+                tx = x + 14,
+                rx = x + w - 14,
                 soft = p.ink_soft
             ));
-            draw_progress_bar(s, x + 13, 265, w - 26, 5, spct, ctx.theme, p);
+            draw_progress_bar(s, x + 14, 265, w - 28, 5, spct, ctx.theme, p);
         } else if let Some(note) = &q.extra_note {
             s.push_str(&format!(
                 r##"<text x="{tx}" y="264" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="10" fill="{muted}">{}</text>"##,
-                esc(&truncate_cjk(note, 16)),
-                tx = x + 13,
+                esc(&truncate_cjk(note, if cw >= 500 { 22 } else { 16 })),
+                tx = x + 14,
                 muted = p.ink_muted
             ));
         }
@@ -1082,8 +1192,13 @@ fn draw_triple_quota_grid(
     quotas: &[ProviderQuota],
     ctx: &RenderContext,
     p: &Palette,
+    cw: i32,
 ) {
-    let (x, y, w, h) = (16, 162, 368, 126);
+    let (x, y, w, h) = (18, 162, cw - 36, 126);
+    let lx = x + 14;
+    let rx = x + w - 14;
+    let bar_x = if cw >= 500 { 164 } else { 132 };
+    let bar_w = rx - bar_x - 66;
     s.push_str(&format!(
         r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>"##,
         r = p.radius,
@@ -1095,7 +1210,7 @@ fn draw_triple_quota_grid(
         let ry = y + idx as i32 * 42;
         if idx > 0 {
             s.push_str(&format!(
-                r##"<line x1="28" y1="{ry}" x2="372" y2="{ry}" stroke="{line}" stroke-width="0.9"/>"##,
+                r##"<line x1="{lx}" y1="{ry}" x2="{rx}" y2="{ry}" stroke="{line}" stroke-width="0.9"/>"##,
                 line = p.line
             ));
         }
@@ -1108,8 +1223,8 @@ fn draw_triple_quota_grid(
 
         // Column 1: Name & optional 7d mini tag
         s.push_str(&format!(
-            r##"<text x="28" y="{t1}" font-family="Noto Sans CJK SC" font-weight="700" font-size="12.5" fill="{ink}">{}</text>"##,
-            esc(&truncate_cjk(&q.name, 11)),
+            r##"<text x="{lx}" y="{t1}" font-family="Noto Sans CJK SC" font-weight="700" font-size="12.5" fill="{ink}">{}</text>"##,
+            esc(&truncate_cjk(&q.name, if cw >= 500 { 13 } else { 11 })),
             t1 = ry + 19,
             ink = p.ink
         ));
@@ -1119,17 +1234,17 @@ fn draw_triple_quota_grid(
             q.plan.clone().unwrap_or_else(|| q.short_name.clone())
         };
         s.push_str(&format!(
-            r##"<text x="28" y="{t2}" font-family="JetBrains Mono" font-weight="500" font-size="9.5" fill="{muted}">{}</text>"##,
+            r##"<text x="{lx}" y="{t2}" font-family="JetBrains Mono" font-weight="500" font-size="9.5" fill="{muted}">{}</text>"##,
             esc(&sub_tag),
             t2 = ry + 34,
             muted = p.ink_muted
         ));
 
-        // Column 2: Segmented precision bar (x=130..274)
-        draw_progress_bar(s, 132, ry + 12, 138, 10, pct, ctx.theme, p);
+        // Column 2: Segmented precision bar
+        draw_progress_bar(s, bar_x, ry + 12, bar_w, 10, pct, ctx.theme, p);
         if !reset.is_empty() {
             s.push_str(&format!(
-                r##"<text x="132" y="{t2}" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="9.5" fill="{muted}">{}</text>"##,
+                r##"<text x="{bar_x}" y="{t2}" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="9.5" fill="{muted}">{}</text>"##,
                 esc(&reset),
                 t2 = ry + 34,
                 muted = p.ink_muted
@@ -1138,14 +1253,14 @@ fn draw_triple_quota_grid(
 
         // Column 3: Bold remaining percentage right-aligned
         s.push_str(&format!(
-            r##"<text x="370" y="{tp}" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="20" fill="{ink}">{pct}%</text>"##,
+            r##"<text x="{rx}" y="{tp}" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="20" fill="{ink}">{pct}%</text>"##,
             tp = ry + 28,
             ink = p.ink
         ));
     }
 }
 
-/// High-contrast progress bar adapted to the chosen aesthetic theme.
+/// High-contrast progress bar adapted to the chosen aesthetic theme with restrained color accents.
 fn draw_progress_bar(
     s: &mut String,
     x: i32,
@@ -1157,16 +1272,27 @@ fn draw_progress_bar(
     p: &Palette,
 ) {
     let pct = percent.min(100) as f32 / 100.0;
+    let bar_fill = if percent <= 18 {
+        p.accent_alert
+    } else if matches!(theme, EInkTheme::BraunHardware | EInkTheme::PaperZen) {
+        p.accent
+    } else {
+        p.ink
+    };
     match theme {
         EInkTheme::BraunHardware => {
-            // Discrete 16-segment Dieter Rams hardware meter
-            let segs = if w >= 200 { 24 } else if w >= 120 { 16 } else { 10 };
+            // Discrete Dieter Rams hardware meter (warm signal orange for active segments!)
+            let segs = if w >= 220 { 26 } else if w >= 140 { 18 } else { 12 };
             let gap = 2;
             let seg_w = ((w - gap * (segs - 1)) as f32 / segs as f32).max(2.0);
             let filled = (pct * segs as f32).round() as i32;
             for i in 0..segs {
                 let sx = x as f32 + i as f32 * (seg_w + gap as f32);
-                let fill = if i < filled { p.ink } else { p.track };
+                let fill = if i < filled {
+                    if i == filled - 1 { p.accent } else { p.ink }
+                } else {
+                    p.track
+                };
                 s.push_str(&format!(
                     r##"<rect x="{sx:.1}" y="{y}" width="{seg_w:.1}" height="{h}" rx="1" fill="{fill}"/>"##
                 ));
@@ -1181,15 +1307,13 @@ fn draw_progress_bar(
             ));
             if fill_w > 0 {
                 s.push_str(&format!(
-                    r##"<rect x="{x}" y="{y}" width="{fw}" height="{h}" rx="{rx}" fill="{ink}"/>"##,
-                    fw = fill_w.max(3),
-                    ink = p.ink
+                    r##"<rect x="{x}" y="{y}" width="{fw}" height="{h}" rx="{rx}" fill="{bar_fill}"/>"##,
+                    fw = fill_w.max(3)
                 ));
             }
-            // Swiss quarter tick marks inside bar for visual precision
             for q in [25, 50, 75] {
                 let tx = x + (w * q) / 100;
-                let tick_color = if q <= percent as i32 { "#FFFFFF" } else { "#BDBDBD" };
+                let tick_color = if q <= percent as i32 { "#FFFFFF" } else { "#C5C0B6" };
                 s.push_str(&format!(
                     r##"<line x1="{tx}" y1="{y1}" x2="{tx}" y2="{y2}" stroke="{tick_color}" stroke-width="1" opacity="0.65"/>"##,
                     y1 = y + 2,
@@ -1198,7 +1322,6 @@ fn draw_progress_bar(
             }
         }
         EInkTheme::LabPanel => {
-            // Mixer-style tick meter: lit ticks full height, unlit ticks as short stubs.
             let pitch = 5;
             let ticks = (w / pitch).max(4);
             let lit = (pct * ticks as f32).round() as i32;
@@ -1206,8 +1329,7 @@ fn draw_progress_bar(
                 let tx = x + i * pitch;
                 if i < lit {
                     s.push_str(&format!(
-                        r##"<rect x="{tx}" y="{y}" width="3" height="{h}" fill="{ink}"/>"##,
-                        ink = p.ink
+                        r##"<rect x="{tx}" y="{y}" width="3" height="{h}" fill="{bar_fill}"/>"##
                     ));
                 } else {
                     s.push_str(&format!(
@@ -1219,7 +1341,6 @@ fn draw_progress_bar(
             }
         }
         EInkTheme::DotMatrix => {
-            // Chunky pixel blocks: filled = ink, empty = hollow outline (1-bit friendly).
             let pitch = (h + 2).clamp(6, 9);
             let bw = pitch - 2;
             let blocks = (w / pitch).max(4);
@@ -1228,8 +1349,7 @@ fn draw_progress_bar(
                 let bx = x + i * pitch;
                 if i < lit {
                     s.push_str(&format!(
-                        r##"<rect x="{bx}" y="{y}" width="{bw}" height="{h}" fill="{ink}"/>"##,
-                        ink = p.ink
+                        r##"<rect x="{bx}" y="{y}" width="{bw}" height="{h}" fill="{bar_fill}"/>"##
                     ));
                 } else {
                     s.push_str(&format!(
@@ -1244,7 +1364,6 @@ fn draw_progress_bar(
             }
         }
         EInkTheme::Broadsheet => {
-            // Hairline outline with an inset solid fill, like a printed bar chart.
             let inner_w = ((w - 3) as f32 * pct).round() as i32;
             s.push_str(&format!(
                 r##"<rect x="{xo}" y="{yo}" width="{wo}" height="{ho}" fill="none" stroke="{ink}" stroke-width="0.9"/>"##,
@@ -1256,11 +1375,10 @@ fn draw_progress_bar(
             ));
             if inner_w > 0 {
                 s.push_str(&format!(
-                    r##"<rect x="{xi}" y="{yi}" width="{inner_w}" height="{hi}" fill="{ink}"/>"##,
+                    r##"<rect x="{xi}" y="{yi}" width="{inner_w}" height="{hi}" fill="{bar_fill}"/>"##,
                     xi = x as f32 + 1.5,
                     yi = y as f32 + 1.5,
-                    hi = (h - 3).max(1),
-                    ink = p.ink
+                    hi = (h - 3).max(1)
                 ));
             }
         }
@@ -1282,7 +1400,17 @@ fn draw_progress_bar(
         | EInkTheme::Rhythm
         | EInkTheme::Grid
         | EInkTheme::PoetryPage
-        | EInkTheme::Almanac => {
+        | EInkTheme::Almanac
+        | EInkTheme::Terminal
+        | EInkTheme::Receipt
+        | EInkTheme::FlapBoard
+        | EInkTheme::Metro
+        | EInkTheme::Weather
+        | EInkTheme::Glance
+        | EInkTheme::MultiSession
+        | EInkTheme::DailyRecap
+        | EInkTheme::Workbook
+        | EInkTheme::Couplet => {
             let rx = h / 2;
             let fill_w = ((w as f32) * pct).round() as i32;
             s.push_str(&format!(
@@ -1291,9 +1419,8 @@ fn draw_progress_bar(
             ));
             if fill_w > 0 {
                 s.push_str(&format!(
-                    r##"<rect x="{x}" y="{y}" width="{fw}" height="{h}" rx="{rx}" fill="{ink}"/>"##,
-                    fw = fill_w.max(h),
-                    ink = p.ink
+                    r##"<rect x="{x}" y="{y}" width="{fw}" height="{h}" rx="{rx}" fill="{bar_fill}"/>"##,
+                    fw = fill_w.max(h)
                 ));
             }
         }
@@ -1304,20 +1431,24 @@ fn draw_progress_bar(
 // Page 2: Agent Task Timeline (Recent 5 tasks with exact timestamps)
 // ---------------------------------------------------------------------------
 
-fn draw_timeline_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
+fn draw_timeline_page(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
     let tf = p.title_font;
+    let margin = 18;
+    let right_x = cw - margin;
+    let full_w = cw - margin * 2;
+    let cx = cw / 2;
     s.push_str(&format!(
-        r##"<text x="16" y="57" font-family="{tf}" font-weight="700" font-size="15" fill="{ink}">Agent 任务时间线</text>
-           <text x="384" y="57" text-anchor="end" font-family="JetBrains Mono" font-weight="500" font-size="10" fill="{muted}">RECENT ACTIVITY</text>"##,
+        r##"<text x="{margin}" y="57" font-family="{tf}" font-weight="700" font-size="15" fill="{ink}">Agent 任务时间线</text>
+           <text x="{right_x}" y="57" text-anchor="end" font-family="JetBrains Mono" font-weight="500" font-size="10" fill="{muted}">RECENT ACTIVITY</text>"##,
         ink = p.ink,
         muted = p.ink_muted
     ));
 
     if ctx.tasks.is_empty() {
         s.push_str(&format!(
-            r##"<rect x="16" y="74" width="368" height="206" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>
-               <text x="200" y="168" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="700" font-size="16" fill="{ink}">暂无任务记录</text>
-               <text x="200" y="194" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="12" fill="{muted}">当 Codex / Antigravity / Claude 开始工作时将自动记录</text>"##,
+            r##"<rect x="{margin}" y="74" width="{full_w}" height="206" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>
+               <text x="{cx}" y="168" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="700" font-size="16" fill="{ink}">暂无任务记录</text>
+               <text x="{cx}" y="194" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="12" fill="{muted}">当 Codex / Antigravity / Claude 开始工作时将自动记录</text>"##,
             r = p.radius,
             fill = p.surface,
             line = p.line,
@@ -1337,23 +1468,25 @@ fn draw_timeline_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
         ));
     }
 
+    let row_w = right_x - 46;
+    let title_chars = if cw >= 500 { 24 } else { 18 };
     for (idx, task) in ctx.tasks.iter().take(5).enumerate() {
         let ry = 70 + idx as i32 * 44;
         let node_y = ry + 18;
         let is_active = matches!(task.status, AgentStatus::Working | AgentStatus::Waiting);
 
-        // Timeline node glyph
+        // Timeline node glyph with restrained semantic color
         if is_active {
+            let dot_col = if task.status == AgentStatus::Waiting { p.accent_alert } else { p.accent };
             s.push_str(&format!(
-                r##"<circle cx="30" cy="{node_y}" r="6" fill="{ink}"/>
-                   <circle cx="30" cy="{node_y}" r="2.2" fill="#FFFFFF"/>"##,
-                ink = p.ink
+                r##"<circle cx="30" cy="{node_y}" r="6" fill="{dot_col}"/>
+                   <circle cx="30" cy="{node_y}" r="2.2" fill="#FFFFFF"/>"##
             ));
         } else if task.status == AgentStatus::Done {
             s.push_str(&format!(
-                r##"<circle cx="30" cy="{node_y}" r="5.5" fill="#FFFFFF" stroke="{ink}" stroke-width="1.8"/>
-                   <path d="M27.5 {node_y} L29.5 {y2} L33 {y1}" fill="none" stroke="{ink}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"##,
-                ink = p.ink,
+                r##"<circle cx="30" cy="{node_y}" r="5.5" fill="#FFFFFF" stroke="{ok}" stroke-width="1.8"/>
+                   <path d="M27.5 {node_y} L29.5 {y2} L33 {y1}" fill="none" stroke="{ok}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"##,
+                ok = p.accent_ok,
                 y1 = node_y - 2,
                 y2 = node_y + 2
             ));
@@ -1366,20 +1499,20 @@ fn draw_timeline_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
         }
 
         // Row card
-        let row_fill = if idx == 0 && is_active { "#141414" } else { p.surface };
-        let fg = if idx == 0 && is_active { "#FFFFFF" } else { p.ink };
-        let fg_sub = if idx == 0 && is_active { "#CCCCCC" } else { p.ink_muted };
+        let row_fill = if idx == 0 && is_active { "#191918" } else { p.surface };
+        let fg = if idx == 0 && is_active { "#FAF9F5" } else { p.ink };
+        let fg_sub = if idx == 0 && is_active { "#CFCBC2" } else { p.ink_muted };
 
         s.push_str(&format!(
-            r##"<rect x="46" y="{ry}" width="338" height="36" rx="{r}" fill="{row_fill}" stroke="{line}" stroke-width="0.9"/>"##,
+            r##"<rect x="46" y="{ry}" width="{row_w}" height="36" rx="{r}" fill="{row_fill}" stroke="{line}" stroke-width="0.9"/>"##,
             r = p.radius.min(8),
-            line = if idx == 0 && is_active { "#141414" } else { p.line }
+            line = if idx == 0 && is_active { "#191918" } else { p.line }
         ));
 
         s.push_str(&format!(
             r##"<text x="58" y="{t1}" font-family="Noto Sans CJK SC" font-weight="700" font-size="12.5" fill="{fg}">{}</text>
                <text x="58" y="{t2}" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="9.5" fill="{fg_sub}">{} · {} · {}</text>"##,
-            esc(&truncate_cjk(&task.title, 18)),
+            esc(&truncate_cjk(&task.title, title_chars)),
             esc(&task.agent),
             task.status.zh_label(),
             task.elapsed_display(ctx.now_ts),
@@ -1394,8 +1527,9 @@ fn draw_timeline_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
             task.finish_time_hhmm()
         };
         s.push_str(&format!(
-            r##"<text x="374" y="{tm}" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="11" fill="{fg}">{}</text>"##,
+            r##"<text x="{tx}" y="{tm}" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="11" fill="{fg}">{}</text>"##,
             esc(&time_label),
+            tx = right_x - 10,
             tm = ry + 22
         ));
     }
@@ -1405,21 +1539,25 @@ fn draw_timeline_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
 // Page 3: Quota Detail Breakdown (5h + 7d exact reset clocks)
 // ---------------------------------------------------------------------------
 
-fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
+fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
     let tf = p.title_font;
+    let margin = 18;
+    let right_x = cw - margin;
+    let full_w = cw - margin * 2;
+    let cx = cw / 2;
     s.push_str(&format!(
-        r##"<text x="16" y="57" font-family="{tf}" font-weight="700" font-size="15" fill="{ink}">AI 额度与重置详情</text>
-           <text x="384" y="57" text-anchor="end" font-family="JetBrains Mono" font-weight="500" font-size="10" fill="{muted}">QUOTA TELEMETRY</text>"##,
+        r##"<text x="{margin}" y="57" font-family="{tf}" font-weight="700" font-size="15" fill="{ink}">AI 额度与重置详情</text>
+           <text x="{right_x}" y="57" text-anchor="end" font-family="JetBrains Mono" font-weight="500" font-size="10" fill="{muted}">QUOTA TELEMETRY</text>"##,
         ink = p.ink,
         muted = p.ink_muted
     ));
 
     if ctx.active_quotas.is_empty() {
         s.push_str(&format!(
-            r##"<rect x="16" y="74" width="368" height="206" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>
-               <text x="200" y="162" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="700" font-size="16" fill="{ink}">当前暂无活跃额度账号</text>
-               <text x="200" y="188" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="12" fill="{muted}">未安装或未登录的平台已自动隐藏</text>
-               <text x="200" y="210" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{muted}">在 Mac 端伴侣应用中可查看探测详情</text>"##,
+            r##"<rect x="{margin}" y="74" width="{full_w}" height="206" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>
+               <text x="{cx}" y="162" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="700" font-size="16" fill="{ink}">当前暂无活跃额度账号</text>
+               <text x="{cx}" y="188" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="12" fill="{muted}">未安装或未登录的平台已自动隐藏</text>
+               <text x="{cx}" y="210" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="{muted}">在 Mac 端伴侣应用中可查看探测详情</text>"##,
             r = p.radius,
             fill = p.surface,
             line = p.line,
@@ -1436,11 +1574,13 @@ fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
         _ => 67,
     };
     let gap = 8;
+    let inner_lx = margin + 12;
+    let inner_rx = right_x - 12;
 
     for (idx, q) in ctx.active_quotas.iter().take(3).enumerate() {
         let cy = 70 + idx as i32 * (card_h + gap);
         s.push_str(&format!(
-            r##"<rect x="16" y="{cy}" width="368" height="{card_h}" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>"##,
+            r##"<rect x="{margin}" y="{cy}" width="{full_w}" height="{card_h}" rx="{r}" fill="{fill}" stroke="{line}" stroke-width="1"/>"##,
             r = p.radius.min(10),
             fill = p.surface,
             line = p.line
@@ -1452,7 +1592,7 @@ fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
             .map(|pl| format!(" · {pl}"))
             .unwrap_or_default();
         s.push_str(&format!(
-            r##"<text x="28" y="{t}" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="13.5" fill="{ink}">{}{}</text>"##,
+            r##"<text x="{inner_lx}" y="{t}" font-family="Noto Sans CJK SC, JetBrains Mono" font-weight="700" font-size="13.5" fill="{ink}">{}{}</text>"##,
             esc(&q.name),
             esc(&plan_tag),
             t = cy + 21,
@@ -1460,19 +1600,20 @@ fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
         ));
 
         if n == 3 {
-            // Compact dual-window single card with generous label column (x=28..140)
+            let bar_x = inner_lx + 114;
+            let bar_w = (inner_rx - bar_x - 84).max(110);
             if let Some(w1) = &q.primary {
                 let pct1 = w1.remaining_rounded();
                 let rst = w1.reset_clock().unwrap_or_else(|| w1.reset_countdown(ctx.now_ts).unwrap_or_default());
                 s.push_str(&format!(
-                    r##"<text x="28" y="{y1}" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{soft}">{} {pct1}%</text>"##,
+                    r##"<text x="{inner_lx}" y="{y1}" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{soft}">{} {pct1}%</text>"##,
                     esc(&truncate_ascii(&w1.label, 10)),
                     y1 = cy + 41,
                     soft = p.ink_soft
                 ));
-                draw_progress_bar(s, 142, cy + 33, 134, 8, pct1, ctx.theme, p);
+                draw_progress_bar(s, bar_x, cy + 33, bar_w, 8, pct1, ctx.theme, p);
                 s.push_str(&format!(
-                    r##"<text x="372" y="{y1}" text-anchor="end" font-family="JetBrains Mono" font-weight="400" font-size="9.5" fill="{muted}">{}</text>"##,
+                    r##"<text x="{inner_rx}" y="{y1}" text-anchor="end" font-family="JetBrains Mono" font-weight="400" font-size="9.5" fill="{muted}">{}</text>"##,
                     esc(&rst),
                     y1 = cy + 41,
                     muted = p.ink_muted
@@ -1482,21 +1623,20 @@ fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
                 let pct2 = w2.remaining_rounded();
                 let rst = w2.reset_clock().unwrap_or_else(|| w2.reset_countdown(ctx.now_ts).unwrap_or_default());
                 s.push_str(&format!(
-                    r##"<text x="28" y="{y2}" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{soft}">{} {pct2}%</text>"##,
+                    r##"<text x="{inner_lx}" y="{y2}" font-family="JetBrains Mono" font-weight="700" font-size="10" fill="{soft}">{} {pct2}%</text>"##,
                     esc(&truncate_ascii(&w2.label, 10)),
                     y2 = cy + 58,
                     soft = p.ink_soft
                 ));
-                draw_progress_bar(s, 142, cy + 50, 134, 8, pct2, ctx.theme, p);
+                draw_progress_bar(s, bar_x, cy + 50, bar_w, 8, pct2, ctx.theme, p);
                 s.push_str(&format!(
-                    r##"<text x="372" y="{y2}" text-anchor="end" font-family="JetBrains Mono" font-weight="400" font-size="9.5" fill="{muted}">{}</text>"##,
+                    r##"<text x="{inner_rx}" y="{y2}" text-anchor="end" font-family="JetBrains Mono" font-weight="400" font-size="9.5" fill="{muted}">{}</text>"##,
                     esc(&rst),
                     y2 = cy + 58,
                     muted = p.ink_muted
                 ));
             }
         } else {
-            // Spacious 1 or 2 provider breakdown
             let row_gap = if n == 1 { 56 } else { 32 };
             let base_y = if n == 1 { cy + 58 } else { cy + 47 };
             for (wi, win_opt) in [&q.primary, &q.secondary].iter().enumerate() {
@@ -1510,14 +1650,14 @@ fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
                     .unwrap_or_default();
 
                 s.push_str(&format!(
-                    r##"<text x="28" y="{wy}" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="12" fill="{ink}">{} · {pct}%</text>
-                       <text x="372" y="{wy}" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="10.5" fill="{muted}">{}</text>"##,
+                    r##"<text x="{inner_lx}" y="{wy}" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="700" font-size="12" fill="{ink}">{} · {pct}%</text>
+                       <text x="{inner_rx}" y="{wy}" text-anchor="end" font-family="JetBrains Mono, Noto Sans CJK SC" font-weight="400" font-size="10.5" fill="{muted}">{}</text>"##,
                     esc(&win.label),
                     esc(&clock),
                     ink = p.ink,
                     muted = p.ink_muted
                 ));
-                draw_progress_bar(s, 28, wy + 7, 344, if n == 1 { 14 } else { 9 }, pct, ctx.theme, p);
+                draw_progress_bar(s, inner_lx, wy + 7, inner_rx - inner_lx, if n == 1 { 14 } else { 9 }, pct, ctx.theme, p);
             }
         }
     }
@@ -1530,7 +1670,7 @@ fn draw_quota_detail_page(s: &mut String, ctx: &RenderContext, p: &Palette) {
 fn build_gift_card_svg(cfg: &GiftCardConfig) -> String {
     let mut s = String::with_capacity(8_000);
     s.push_str(r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">"##);
-    s.push_str(r##"<rect x="0" y="0" width="400" height="300" fill="#FFFFFF"/>"##);
+    s.push_str(r##"<rect x="0" y="0" width="400" height="300" fill="#FAF8F3"/>"##);
 
     // Optional uploaded photo in a clean gallery matte on the left side
     let has_photo = cfg
@@ -1540,34 +1680,36 @@ fn build_gift_card_svg(cfg: &GiftCardConfig) -> String {
 
     match cfg.frame {
         GiftCardFrame::MinimalStamp => {
-            // Double stationery border + vintage postage stamp motif
+            // Double stationery border + vintage vermilion postage stamp motif
             s.push_str(
-                r##"<rect x="12" y="12" width="376" height="276" rx="4" fill="#FAFAFA" stroke="#141414" stroke-width="1.8"/>
-                   <rect x="18" y="18" width="364" height="264" rx="2" fill="none" stroke="#BDBDBD" stroke-width="0.9"/>
+                r##"<rect x="12" y="12" width="376" height="276" rx="4" fill="#FFFDF9" stroke="#1E1C1A" stroke-width="1.8"/>
+                   <rect x="18" y="18" width="364" height="264" rx="2" fill="none" stroke="#D2C9BA" stroke-width="0.9"/>
                    <g transform="translate(324, 28)">
-                     <rect x="0" y="0" width="46" height="54" rx="2" fill="#FFFFFF" stroke="#141414" stroke-width="1.2" stroke-dasharray="3 2"/>
-                     <circle cx="23" cy="23" r="11" fill="none" stroke="#141414" stroke-width="1.2"/>
-                     <text x="23" y="26.5" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="8.5" fill="#141414">N4</text>
-                     <text x="23" y="46" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="6.5" fill="#666666">E-INK</text>
+                     <rect x="0" y="0" width="46" height="54" rx="2" fill="#FFFFFF" stroke="#C0392B" stroke-width="1.2" stroke-dasharray="3 2"/>
+                     <circle cx="23" cy="23" r="11" fill="none" stroke="#C0392B" stroke-width="1.2"/>
+                     <text x="23" y="26.5" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="8" fill="#C0392B">LX04</text>
+                     <text x="23" y="46" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="6.5" fill="#8C6A5E">GIFT</text>
                    </g>"##,
             );
         }
         GiftCardFrame::BotanicalInk => {
-            // Refined ink-wash frame with delicate botanical corner stems
+            // Refined ink-wash frame with delicate sage-green botanical corner stems
             s.push_str(
-                r##"<rect x="14" y="14" width="372" height="272" rx="14" fill="#FFFFFF" stroke="#222222" stroke-width="1.4"/>
-                   <g stroke="#2B2B2B" stroke-width="1.4" fill="none" stroke-linecap="round">
+                r##"<rect x="14" y="14" width="372" height="272" rx="14" fill="#FFFDF8" stroke="#4E7054" stroke-width="1.4"/>
+                   <g stroke="#4E7054" stroke-width="1.4" fill="none" stroke-linecap="round">
                      <path d="M24 270 Q44 235 84 225"/>
-                     <ellipse cx="48" cy="242" rx="10" ry="4.5" transform="rotate(-35 48 242)" fill="#EAEAEA"/>
-                     <ellipse cx="66" cy="233" rx="9" ry="4" transform="rotate(-15 66 233)" fill="#EAEAEA"/>
+                     <ellipse cx="48" cy="242" rx="10" ry="4.5" transform="rotate(-35 48 242)" fill="#DCE8DC"/>
+                     <ellipse cx="66" cy="233" rx="9" ry="4" transform="rotate(-15 66 233)" fill="#DCE8DC"/>
                      <path d="M376 30 Q356 65 316 75"/>
-                     <ellipse cx="352" cy="58" rx="10" ry="4.5" transform="rotate(-35 352 58)" fill="#EAEAEA"/>
-                     <ellipse cx="334" cy="67" rx="9" ry="4" transform="rotate(-15 334 67)" fill="#EAEAEA"/>
+                     <ellipse cx="352" cy="58" rx="10" ry="4.5" transform="rotate(-35 352 58)" fill="#DCE8DC"/>
+                     <ellipse cx="334" cy="67" rx="9" ry="4" transform="rotate(-15 334 67)" fill="#DCE8DC"/>
                    </g>"##,
             );
         }
         // Newer frames are fully composed in `gifts::build`; never reached.
         GiftCardFrame::Exhibition
+        | GiftCardFrame::RedEnvelope
+        | GiftCardFrame::Christmas
         | GiftCardFrame::MaisonCard
         | GiftCardFrame::NoirCard
         | GiftCardFrame::BoardingPass
@@ -1577,13 +1719,14 @@ fn build_gift_card_svg(cfg: &GiftCardConfig) -> String {
         | GiftCardFrame::RibbonBox
         | GiftCardFrame::VerticalLetter => {}
         GiftCardFrame::TechBlueprint => {
-            // Swiss Dieter Rams hardware spec postcard
+            // Swiss Dieter Rams hardware spec postcard with Braun signal orange accent
             s.push_str(
-                r##"<rect x="0" y="0" width="400" height="300" fill="#F4F4F4"/>
-                   <rect x="14" y="14" width="372" height="272" fill="#FFFFFF" stroke="#111111" stroke-width="1.6"/>
-                   <line x1="14" y1="46" x2="386" y2="46" stroke="#111111" stroke-width="1.2"/>
-                   <text x="26" y="34" font-family="JetBrains Mono" font-weight="700" font-size="10.5" fill="#111111">ZECTRIX NOTE4 // GIFT EDITION</text>
-                   <text x="374" y="34" text-anchor="end" font-family="JetBrains Mono" font-weight="500" font-size="9.5" fill="#666666">400×300 · E-INK</text>"##,
+                r##"<rect x="0" y="0" width="400" height="300" fill="#F3F1EB"/>
+                   <rect x="14" y="14" width="372" height="272" fill="#FFFFFF" stroke="#1A1A18" stroke-width="1.6"/>
+                   <rect x="14" y="14" width="372" height="4" fill="#E85D04"/>
+                   <line x1="14" y1="46" x2="386" y2="46" stroke="#1A1A18" stroke-width="1.2"/>
+                   <text x="26" y="34" font-family="JetBrains Mono" font-weight="700" font-size="10.5" fill="#1A1A18">XIAOAI LX04 // GIFT EDITION</text>
+                   <text x="374" y="34" text-anchor="end" font-family="JetBrains Mono" font-weight="500" font-size="9.5" fill="#78746D">800×480 · IPS</text>"##,
             );
         }
     }
@@ -1691,13 +1834,45 @@ pub fn png_to_base64(png: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(png)
 }
 
+/// Optional post-processing filter for LX04 LCD display color preference.
+pub fn apply_display_color_mode(png: &[u8], mode: DisplayColorMode) -> Result<Vec<u8>> {
+    match mode {
+        DisplayColorMode::VividColor => Ok(png.to_vec()),
+        DisplayColorMode::WarmPaper => {
+            let mut rgb = image::load_from_memory(png)
+                .context("解码 PNG 失败")?
+                .to_rgb8();
+            for p in rgb.pixels_mut() {
+                p[0] = (p[0] as f32 * 1.0).min(255.0) as u8;
+                p[1] = (p[1] as f32 * 0.96).min(255.0) as u8;
+                p[2] = (p[2] as f32 * 0.87).min(255.0) as u8;
+            }
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(rgb)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .context("编码暖纸 PNG 失败")?;
+            Ok(out.into_inner())
+        }
+        DisplayColorMode::EInkMono => {
+            let gray = image::load_from_memory(png)
+                .context("解码 PNG 失败")?
+                .to_luma8();
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageLuma8(gray)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .context("编码灰阶 PNG 失败")?;
+            Ok(out.into_inner())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::{DeviceState, QuotaWindow};
 
     #[test]
-    fn renders_valid_400x300_png_for_all_pages_and_themes() {
+    fn renders_valid_800x480_png_for_all_pages_and_themes() {
         let renderer = EInkRenderer::default_with_bundled_fonts(None);
         let now = 1_795_876_200;
 
@@ -1715,14 +1890,14 @@ mod tests {
                     now_ts: now,
                     device: DeviceState {
                         status: DeviceLinkStatus::Connected,
-                        battery_percent: Some(86),
+                        transport: Some("wifi".into()),
                         ..Default::default()
                     },
                     tasks: vec![AgentTask {
                         id: "t1".into(),
                         agent: "Codex".into(),
                         workspace: "ai_display".into(),
-                        title: "重构渲染引擎与动画状态机".into(),
+                        title: "重构 800x480 彩屏渲染与动效".into(),
                         detail: "cargo test".into(),
                         status: AgentStatus::Working,
                         started_at: now - 180,
@@ -1758,22 +1933,19 @@ mod tests {
                     demo_mode: false,
                 };
 
-                let frames: Vec<GiftCardFrame> = if page == PageKind::GiftCard {
-                    GiftCardFrame::ALL.to_vec()
+                if page == PageKind::GiftCard && theme == EInkTheme::Lulu {
+                    for frame in GiftCardFrame::ALL {
+                        let mut c = ctx.clone();
+                        c.gift_card.frame = frame;
+                        let png = renderer.render_png(&c).unwrap();
+                        let img = image::load_from_memory(&png).unwrap();
+                        assert_eq!((img.width(), img.height()), (800, 480));
+                    }
                 } else {
-                    vec![GiftCardFrame::default()]
-                };
-                for frame in frames {
-                    let mut ctx = ctx.clone();
-                    ctx.gift_card.frame = frame;
                     let png = renderer.render_png(&ctx).unwrap();
                     let img = image::load_from_memory(&png).unwrap();
-                    assert_eq!((img.width(), img.height()), (400, 300));
+                    assert_eq!((img.width(), img.height()), (800, 480));
                 }
-                let png = renderer.render_png(&ctx).unwrap();
-                let img = image::load_from_memory(&png).unwrap();
-                assert_eq!(img.width(), 400);
-                assert_eq!(img.height(), 300);
             }
         }
     }

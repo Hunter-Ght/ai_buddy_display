@@ -1,23 +1,19 @@
 pub mod cindy_watcher;
 pub mod codex_watcher;
 pub mod device;
-#[cfg(feature = "direct-firmware")]
-pub mod direct_protocol;
-#[cfg(feature = "direct-firmware")]
-pub mod direct_transport;
 pub mod events_server;
-#[cfg(feature = "direct-firmware")]
-pub mod firmware_tools;
 pub mod gallery;
+pub mod gift_audio;
 pub mod hooks;
+pub mod lx04_adb;
+pub mod lx04_server;
 pub mod models;
-#[cfg(feature = "direct-firmware")]
-pub mod partition_table;
 pub mod quota;
 pub mod renderer;
 pub mod sleep_monitor;
 pub mod sound;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,14 +25,17 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt as _;
 use tokio::sync::{mpsc, RwLock};
-use zectrix_sdk::{Key, KeyAction};
 
 use crate::cindy_watcher::CindySessionWatcher;
 use crate::codex_watcher::CodexSessionWatcher;
-use crate::device::{spawn_device_manager, DeviceCallbackEvent, DeviceCommand, DeviceManagerHandle};
+use crate::device::{
+    spawn_device_manager, DeviceCallbackEvent, DeviceCommand, DeviceManagerHandle,
+};
 use crate::events_server::{is_pid_alive, spawn_event_server, IncomingAgentEvent};
 use crate::gallery::GalleryStore;
 use crate::hooks::{inspect_hooks, install_all_hooks, uninstall_all_hooks, HookPaths};
+use crate::lx04_adb::Lx04UsbProbeReport;
+use crate::lx04_server::{list_local_lan_ips, Lx04RuntimeConfig};
 use crate::models::{
     AgentStatus, AgentTask, AppSnapshot, ConnectionMode, DeviceLinkStatus, DeviceState, EInkTheme,
     GalleryFit, GalleryFrame, GalleryItemView, GalleryTone, GiftCardConfig, GiftCardFrame,
@@ -44,8 +43,8 @@ use crate::models::{
     DEFAULT_EVENT_PORT,
 };
 use crate::quota::{filter_active_quotas, QuotaRegistry};
-use crate::renderer::{png_to_base64, EInkRenderer};
-use crate::sound::{is_in_dnd, ChimeKind};
+use crate::renderer::{apply_display_color_mode, png_to_base64, EInkRenderer};
+use crate::sound::{is_in_dnd, is_in_night_dim, ChimeKind};
 
 pub struct CoreState {
     pub settings: Settings,
@@ -54,11 +53,14 @@ pub struct CoreState {
     pub tasks: Vec<AgentTask>,
     pub quotas: Vec<ProviderQuota>,
     pub demo_tasks: Option<Vec<AgentTask>>,
-    pub demo_quotas: Option<Vec<ProviderQuota>>,
+    pub demo_quotas: Option<Vec<AgentTaskQuotas>>,
     pub last_preview_png: Vec<u8>,
     pub last_updated: i64,
     pub hook_port: u16,
 }
+
+// Type alias keeps CoreState clean and readable
+pub type AgentTaskQuotas = ProviderQuota;
 
 pub struct AppController {
     pub core: RwLock<CoreState>,
@@ -66,6 +68,7 @@ pub struct AppController {
     pub renderer: Arc<EInkRenderer>,
     pub gallery: Arc<GalleryStore>,
     pub quota_registry: Arc<QuotaRegistry>,
+    pub resource_dir: Option<PathBuf>,
     pub render_trigger_tx: mpsc::UnboundedSender<bool>,
 }
 
@@ -97,59 +100,75 @@ impl AppController {
         }
     }
 
+    pub async fn runtime_lx04_config(&self) -> Lx04RuntimeConfig {
+        let core = self.core.read().await;
+        let night = is_in_night_dim(&core.settings);
+        Lx04RuntimeConfig {
+            brightness: core.settings.effective_brightness(),
+            night_dim: night,
+            standby_mode: core.settings.standby_mode.clone(),
+            keep_awake: true,
+            gift_sealed: self.device.current_state().gift_sealed,
+        }
+    }
+
+    pub async fn push_runtime_config(&self) {
+        let cfg = self.runtime_lx04_config().await;
+        self.device.send(DeviceCommand::UpdateConfig(cfg)).await;
+    }
+
     pub async fn render_and_push(&self, force_push: bool) -> anyhow::Result<Vec<u8>> {
         let ctx = self.build_render_context().await;
-        let (active_gallery_id, format) = {
+        let (active_gallery_id, color_mode) = {
             let core = self.core.read().await;
             (
                 core.settings.gallery.active_item_id.clone(),
-                core.settings.image_format,
+                core.settings.display_color_mode,
             )
         };
+        let page_key = ctx.page.key().to_string();
+        let theme_key = ctx.theme.key().to_string();
         let renderer = self.renderer.clone();
         let gallery = self.gallery.clone();
 
-        let (png, preview) = tokio::task::spawn_blocking(move || {
-            let render = || {
-                if ctx.page == PageKind::Gallery {
-                    let target_id = active_gallery_id.or_else(|| {
-                        gallery.load_items().into_iter().next().map(|it| it.id)
-                    });
-                    if let Some(id) = target_id {
-                        if let Ok((item, bytes)) = gallery.load_image_bytes(&id) {
-                            return crate::renderer::gallery::render_gallery_png(
-                                &renderer,
-                                &bytes,
-                                item.fit,
-                                item.tone,
-                                item.frame,
-                                &item.caption,
-                            );
-                        }
+        let png = tokio::task::spawn_blocking(move || {
+            let raw_png = if ctx.page == PageKind::Gallery {
+                let target_id = active_gallery_id
+                    .or_else(|| gallery.load_items().into_iter().next().map(|it| it.id));
+                if let Some(id) = target_id {
+                    if let Ok((item, bytes)) = gallery.load_image_bytes(&id) {
+                        crate::renderer::gallery::render_gallery_png(
+                            &renderer,
+                            &bytes,
+                            item.fit,
+                            item.tone,
+                            item.frame,
+                            &item.caption,
+                        )?
+                    } else {
+                        renderer.render_png(&ctx)?
                     }
+                } else {
+                    renderer.render_png(&ctx)?
                 }
-                renderer.render_png(&ctx)
+            } else {
+                renderer.render_png(&ctx)?
             };
-            let png = render()?;
-            let preview = zectrix_sdk::preview_png(&png, format.into(), None)?;
-            Ok::<_, anyhow::Error>((png, preview))
+            apply_display_color_mode(&raw_png, color_mode)
         })
         .await??;
 
         {
             let mut core = self.core.write().await;
-            if core.settings.image_format != format {
-                // A newer gray-depth selection is already being rendered.
-                return Ok(png);
-            }
-            core.last_preview_png = preview;
+            core.last_preview_png = png.clone();
             core.last_updated = Utc::now().timestamp();
         }
 
         self.device
             .send(DeviceCommand::PushFrame {
                 png: png.clone(),
-                format,
+                page: page_key,
+                theme: theme_key,
                 force: force_push,
             })
             .await;
@@ -176,24 +195,34 @@ impl AppController {
             filter_active_quotas(&core.quotas, &core.settings).len()
         };
         let gallery_count = self.gallery.load_items().len();
+        let settings = core.settings.clone();
+        let current_page = core.current_page;
+        let quotas = core.quotas.clone();
+        let preview_png_base64 = png_to_base64(&core.last_preview_png);
+        let hook_port = core.hook_port;
+        let last_updated = core.last_updated;
+        drop(core);
 
-        #[cfg(feature = "direct-firmware")]
-        let edition = "direct".to_string();
-        #[cfg(not(feature = "direct-firmware"))]
-        let edition = "stock".to_string();
+        let discovered_lan = self.device.discovered_lan().await;
+        let lan_ips = tokio::task::spawn_blocking(list_local_lan_ips)
+            .await
+            .unwrap_or_default();
 
         AppSnapshot {
-            edition,
-            settings: core.settings.clone(),
+            edition: "lx04".into(),
+            settings,
             device,
-            current_page: core.current_page,
+            current_page,
             tasks,
-            quotas: core.quotas.clone(),
+            quotas,
             active_quota_count,
-            preview_png_base64: png_to_base64(&core.last_preview_png),
+            preview_png_base64,
             demo_active,
-            hook_port: core.hook_port,
-            last_updated: core.last_updated,
+            hook_port,
+            sync_port: self.device.sync_port(),
+            lan_ips,
+            discovered_lan,
+            last_updated,
             gallery_count,
         }
     }
@@ -229,8 +258,6 @@ impl AppController {
 
             if let Some(pos) = core.tasks.iter().position(|t| t.id == id) {
                 let mut task = core.tasks.remove(pos);
-                // A finished session that starts working again is a new turn: restart the
-                // elapsed-time clock instead of counting from the very first turn.
                 if task.status.is_terminal() && !new_status.is_terminal() {
                     task.started_at = now;
                 }
@@ -276,12 +303,8 @@ impl AppController {
             }
             core.tasks.truncate(30);
 
-            // Replayed history (e.g. the Codex session watcher seeding recent sessions on
-            // launch) must not trigger a burst of chimes; only ring for fresh transitions.
             let is_fresh_event = Utc::now().timestamp().saturating_sub(now) < 120;
 
-            // Smart yield: if NOTE4 is displaying the Photo/Diagram Gallery and a fresh Agent
-            // event arrives, switch to Overview so the user never misses Working/Waiting/Done!
             if is_fresh_event
                 && core.current_page == PageKind::Gallery
                 && core.settings.gallery.yield_to_agent
@@ -319,7 +342,6 @@ impl AppController {
     pub async fn acknowledge_and_refresh(&self) {
         let on_gallery = self.core.read().await.current_page == PageKind::Gallery;
         if on_gallery {
-            // Confirm key on the Gallery page steps to the next saved photo/diagram!
             let current_id = self.core.read().await.settings.gallery.active_item_id.clone();
             if let Some(next_id) = self.gallery.step_active_id(current_id.as_deref(), 1) {
                 let mut core = self.core.write().await;
@@ -345,72 +367,25 @@ impl AppController {
             }
         }
         self.refresh_quotas().await;
-        self.device.send(DeviceCommand::QueryStatus).await;
         let _ = self.render_and_push(true).await;
     }
 
-    /// Re-establishes the saved connection (startup auto-connect and wake from sleep).
     pub async fn reconnect_from_settings(&self) {
-        let (auto, mode, ip, ble_id, ble_pin, usb_port) = {
+        let (mode, serial, auto_launch) = {
             let core = self.core.read().await;
             (
-                core.settings.auto_connect,
                 core.settings.connection_mode,
-                core.settings.device_ip.clone(),
-                core.settings.ble_device_id.clone(),
-                core.settings.ble_pairing_pin.clone(),
-                core.settings.usb_port.clone(),
+                core.settings.usb_serial.clone(),
+                core.settings.usb_auto_launch,
             )
         };
-        let _ = (&ble_id, &ble_pin, &usb_port);
-        if !auto || self.device.current_state().status == DeviceLinkStatus::Connected {
-            return;
-        }
-        match mode {
-            ConnectionMode::Active if !ip.trim().is_empty() => {
-                self.device.send(DeviceCommand::ConnectActive { ip }).await;
-            }
-            ConnectionMode::Passive => {
-                self.device.send(DeviceCommand::StartPassiveListener).await;
-            }
-            #[cfg(feature = "direct-firmware")]
-            ConnectionMode::BleDirect => {
-                self.device
-                    .send(DeviceCommand::ConnectBle {
-                        device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
-                        pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
-                    })
-                    .await;
-            }
-            #[cfg(feature = "direct-firmware")]
-            ConnectionMode::UsbDirect => {
-                self.device
-                    .send(DeviceCommand::ConnectUsb {
-                        port: (!usb_port.trim().is_empty()).then_some(usb_port),
-                    })
-                    .await;
-            }
-            #[cfg(feature = "direct-firmware")]
-            ConnectionMode::AutoDirect => {
-                self.device
-                    .send(DeviceCommand::ConnectAutoDirect {
-                        ble_device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
-                        pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
-                        usb_port: (!usb_port.trim().is_empty()).then_some(usb_port),
-                    })
-                    .await;
-            }
-            _ => {}
-        }
-    }
-
-    /// A manual disconnect must stick: otherwise the next launch or wake reconnects.
-    pub async fn forget_auto_connect(&self) {
-        let mut core = self.core.write().await;
-        if core.settings.auto_connect {
-            core.settings.auto_connect = false;
-            let _ = core.settings.save();
-        }
+        self.device
+            .send(DeviceCommand::ConfigureLink {
+                mode,
+                usb_serial: (!serial.trim().is_empty()).then_some(serial),
+                usb_auto_launch: auto_launch,
+            })
+            .await;
     }
 
     pub async fn sweep_stale_working_tasks(&self) -> bool {
@@ -418,7 +393,8 @@ impl AppController {
         let mut changed = false;
         let mut core = self.core.write().await;
         for task in &mut core.tasks {
-            if task.status == AgentStatus::Working && now.saturating_sub(task.updated_at) > 30 * 60 {
+            if task.status == AgentStatus::Working && now.saturating_sub(task.updated_at) > 30 * 60
+            {
                 let alive = task.pid.map(is_pid_alive).unwrap_or(false);
                 if !alive {
                     task.status = AgentStatus::Idle;
@@ -456,13 +432,27 @@ async fn save_settings(
     settings: Settings,
 ) -> Result<AppSnapshot, String> {
     let autostart_desired = settings.launch_at_login;
+    let host_name = settings.host_name.clone();
+    let mode = settings.connection_mode;
+    let serial = settings.usb_serial.clone();
+    let auto_launch = settings.usb_auto_launch;
+
     settings.save().map_err(|e| e.to_string())?;
     {
         let mut core = ctrl.core.write().await;
         core.settings = settings;
     }
 
-    // Apply macOS Launch at Login safely (ignore errors in unsigned dev mode)
+    ctrl.device.server.set_host_name(host_name).await;
+    ctrl.device
+        .send(DeviceCommand::ConfigureLink {
+            mode,
+            usb_serial: (!serial.trim().is_empty()).then_some(serial),
+            usb_auto_launch: auto_launch,
+        })
+        .await;
+    ctrl.push_runtime_config().await;
+
     let autostart_mgr = app.autolaunch();
     if autostart_desired {
         let _ = autostart_mgr.enable();
@@ -470,7 +460,7 @@ async fn save_settings(
         let _ = autostart_mgr.disable();
     }
 
-    let _ = ctrl.render_and_push(false).await;
+    let _ = ctrl.render_and_push(true).await;
     let snap = ctrl.snapshot().await;
     let _ = app.emit("state-updated", &snap);
     Ok(snap)
@@ -483,65 +473,22 @@ async fn connect_device(
     ip: String,
     mode: ConnectionMode,
 ) -> Result<AppSnapshot, String> {
-    {
+    let (usb_serial, auto_launch) = {
         let mut core = ctrl.core.write().await;
         core.settings.device_ip = ip.trim().to_string();
         core.settings.connection_mode = mode;
         core.settings.auto_connect = true;
         let _ = core.settings.save();
-    }
-    match mode {
-        ConnectionMode::Active => {
-            ctrl.device
-                .send(DeviceCommand::ConnectActive { ip })
-                .await;
-        }
-        ConnectionMode::Passive => {
-            ctrl.device.send(DeviceCommand::StartPassiveListener).await;
-        }
-        #[cfg(feature = "direct-firmware")]
-        ConnectionMode::BleDirect | ConnectionMode::UsbDirect | ConnectionMode::AutoDirect => {
-            let (ble_id, ble_pin, usb_port) = {
-                let core = ctrl.core.read().await;
-                (
-                    core.settings.ble_device_id.clone(),
-                    core.settings.ble_pairing_pin.clone(),
-                    core.settings.usb_port.clone(),
-                )
-            };
-            match mode {
-                ConnectionMode::BleDirect => {
-                    ctrl.device
-                        .send(DeviceCommand::ConnectBle {
-                            device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
-                            pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
-                        })
-                        .await;
-                }
-                ConnectionMode::UsbDirect => {
-                    ctrl.device
-                        .send(DeviceCommand::ConnectUsb {
-                            port: (!usb_port.trim().is_empty()).then_some(usb_port),
-                        })
-                        .await;
-                }
-                _ => {
-                    ctrl.device
-                        .send(DeviceCommand::ConnectAutoDirect {
-                            ble_device_id: (!ble_id.trim().is_empty()).then_some(ble_id),
-                            pin: (!ble_pin.trim().is_empty()).then_some(ble_pin),
-                            usb_port: (!usb_port.trim().is_empty()).then_some(usb_port),
-                        })
-                        .await;
-                }
-            }
-        }
-        #[cfg(not(feature = "direct-firmware"))]
-        _ => {
-            return Err("当前为原厂无刷机版，请使用 NOTE4 AI 伴侣 Direct 版进行蓝牙/USB-C 直连".into());
-        }
-    }
-    tokio::time::sleep(Duration::from_millis(350)).await;
+        (core.settings.usb_serial.clone(), core.settings.usb_auto_launch)
+    };
+    ctrl.device
+        .send(DeviceCommand::ConfigureLink {
+            mode,
+            usb_serial: (!usb_serial.trim().is_empty()).then_some(usb_serial),
+            usb_auto_launch: auto_launch,
+        })
+        .await;
+    let _ = ctrl.render_and_push(true).await;
     let snap = ctrl.snapshot().await;
     let _ = app.emit("state-updated", &snap);
     Ok(snap)
@@ -552,12 +499,133 @@ async fn disconnect_device(
     app: AppHandle,
     ctrl: State<'_, Arc<AppController>>,
 ) -> Result<AppSnapshot, String> {
-    ctrl.forget_auto_connect().await;
     ctrl.device.send(DeviceCommand::Disconnect).await;
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let snap = ctrl.snapshot().await;
     let _ = app.emit("state-updated", &snap);
     Ok(snap)
+}
+
+#[tauri::command]
+async fn set_lx04_brightness(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    brightness: u8,
+) -> Result<AppSnapshot, String> {
+    let clamped = brightness.clamp(5, 100);
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.lx04_brightness = clamped;
+        let _ = core.settings.save();
+    }
+    let cfg = Lx04RuntimeConfig {
+        brightness: clamped,
+        night_dim: false,
+        standby_mode: ctrl.core.read().await.settings.standby_mode.clone(),
+        keep_awake: true,
+        gift_sealed: ctrl.device.current_state().gift_sealed,
+    };
+    ctrl.device.send(DeviceCommand::UpdateConfig(cfg)).await;
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn probe_lx04_usb(
+    ctrl: State<'_, Arc<AppController>>,
+) -> Result<Lx04UsbProbeReport, String> {
+    let res_dir = ctrl.resource_dir.clone();
+    tokio::task::spawn_blocking(move || crate::lx04_adb::probe_lx04_usb(res_dir.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct ProvisionResult {
+    serial: String,
+    probe: Lx04UsbProbeReport,
+    snapshot: AppSnapshot,
+}
+
+#[tauri::command]
+async fn provision_lx04_usb(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    serial: Option<String>,
+) -> Result<ProvisionResult, String> {
+    let res_dir = ctrl.resource_dir.clone();
+    let sync_port = ctrl.device.sync_port();
+    let app_ev = app.clone();
+
+    let chosen_serial = tokio::task::spawn_blocking(move || {
+        crate::lx04_adb::provision_lx04(res_dir.as_deref(), serial.as_deref(), sync_port, |ev| {
+            let _ = app_ev.emit("lx04-setup-progress", &ev);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.usb_serial = chosen_serial.clone();
+        let _ = core.settings.save();
+    }
+
+    let _ = ctrl.render_and_push(true).await;
+    tokio::time::sleep(Duration::from_millis(650)).await;
+
+    let res_dir2 = ctrl.resource_dir.clone();
+    let probe =
+        tokio::task::spawn_blocking(move || crate::lx04_adb::probe_lx04_usb(res_dir2.as_deref()))
+            .await
+            .map_err(|e| e.to_string())?;
+    let snapshot = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snapshot);
+
+    Ok(ProvisionResult {
+        serial: chosen_serial,
+        probe,
+        snapshot,
+    })
+}
+
+#[tauri::command]
+async fn launch_lx04_app(
+    ctrl: State<'_, Arc<AppController>>,
+    serial: Option<String>,
+) -> Result<String, String> {
+    let res_dir = ctrl.resource_dir.clone();
+    let sync_port = ctrl.device.sync_port();
+    tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+        let s = crate::lx04_adb::ensure_usb_reverse_tunnel(
+            res_dir.as_deref(),
+            serial.as_deref(),
+            sync_port,
+        )?;
+        crate::lx04_adb::wake_and_launch_app(res_dir.as_deref(), Some(&s))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn uninstall_lx04_usb(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    serial: Option<String>,
+) -> Result<String, String> {
+    let res_dir = ctrl.resource_dir.clone();
+    let msg = tokio::task::spawn_blocking(move || {
+        crate::lx04_adb::uninstall_lx04(res_dir.as_deref(), serial.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    emit_state_update(&app, ctrl.inner().clone());
+    Ok(msg)
 }
 
 #[tauri::command]
@@ -566,7 +634,6 @@ async fn refresh_now(
     ctrl: State<'_, Arc<AppController>>,
 ) -> Result<AppSnapshot, String> {
     ctrl.refresh_quotas().await;
-    ctrl.device.send(DeviceCommand::QueryStatus).await;
     let _ = ctrl.render_and_push(true).await;
     let snap = ctrl.snapshot().await;
     let _ = app.emit("state-updated", &snap);
@@ -694,7 +761,7 @@ async fn launch_antigravity_login() -> Result<(), String> {
         .unwrap_or_else(|| "agy".to_string());
 
     let shell_cmd = format!(
-        "clear && echo '=== NOTE4 AI 伴侣 · Antigravity 账号登录引导 ===' && echo '请按下方提示完成 Google 账号登录；登录成功后输入 /exit 退出本窗口，再回到 NOTE4 伴侣点【我已登录，刷新检测】即可。' && echo '' && '{}'",
+        "clear && echo '=== 小爱 LX04 AI 伴侣 · Antigravity 账号登录引导 ===' && echo '请按下方提示完成 Google 账号登录；登录成功后输入 /exit 退出本窗口，再回到伴侣点【我已登录，刷新检测】即可。' && echo '' && '{}'",
         agy_cmd.replace('\'', "'\\''")
     );
     let escaped_applescript = shell_cmd.replace('\\', "\\\\").replace('"', "\\\"");
@@ -862,13 +929,13 @@ async fn preview_gallery_item_cmd(
 ) -> Result<String, String> {
     let gallery = ctrl.gallery.clone();
     let renderer = ctrl.renderer.clone();
-    let format = ctrl.core.read().await.settings.image_format.into();
+    let color_mode = ctrl.core.read().await.settings.display_color_mode;
     let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
         let (_item, bytes) = gallery.load_image_bytes(&id)?;
-        let png = crate::renderer::gallery::render_gallery_png(
+        let raw = crate::renderer::gallery::render_gallery_png(
             &renderer, &bytes, fit, tone, frame, &caption,
         )?;
-        Ok(zectrix_sdk::preview_png(&png, format, None)?)
+        apply_display_color_mode(&raw, color_mode)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -929,6 +996,10 @@ async fn step_gallery_item_cmd(
     Ok(snap)
 }
 
+// ---------------------------------------------------------------------------
+// Gift Card Studio & LX04 Persistent Gift Sealing Commands
+// ---------------------------------------------------------------------------
+
 #[tauri::command]
 async fn preview_gift_card(
     ctrl: State<'_, Arc<AppController>>,
@@ -938,14 +1009,14 @@ async fn preview_gift_card(
     ctx.page = PageKind::GiftCard;
     ctx.gift_card = gift_card;
     let renderer = ctrl.renderer.clone();
-    let format = ctrl.core.read().await.settings.image_format.into();
+    let color_mode = ctrl.core.read().await.settings.display_color_mode;
     let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
-        let png = renderer.render_png(&ctx)?;
-        Ok(zectrix_sdk::preview_png(&png, format, None)?)
+        let raw = renderer.render_png(&ctx)?;
+        apply_display_color_mode(&raw, color_mode)
     })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
     Ok(png_to_base64(&png))
 }
 
@@ -967,8 +1038,144 @@ async fn push_gift_card(
     Ok(snap)
 }
 
-/// Renders every gift-card frame with the user's current draft so the picker can show real
-/// thumbnails instead of text-only tiles.
+#[tauri::command]
+fn list_gift_music_cmd() -> Vec<crate::gift_audio::GiftMusicTrackInfo> {
+    crate::gift_audio::builtin_tracks()
+}
+
+#[tauri::command]
+fn get_gift_music_preview_cmd(music_id: String) -> Result<String, String> {
+    crate::gift_audio::builtin_track_data_url(music_id.trim())
+        .ok_or_else(|| format!("未找到内置开箱音乐：{music_id}"))
+}
+
+#[tauri::command]
+async fn import_custom_gift_audio_cmd(
+    filename: String,
+    data_base64: String,
+    trim_to_15s: bool,
+) -> Result<crate::gift_audio::PreparedCustomAudio, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::gift_audio::prepare_custom_audio(&filename, &data_base64, trim_to_15s)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// Persistently seals an 800x480 gift card + ONLY the single selected opening audio track onto LX04
+/// internal flash, enables boot unboxing screen, and unpairs the sender's Mac.
+#[tauri::command]
+async fn seal_gift_card_to_lx04(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    gift_card: GiftCardConfig,
+) -> Result<AppSnapshot, String> {
+    let title = gift_card.title.clone();
+    let signature = gift_card.signature.clone();
+    let resolved_audio = crate::gift_audio::resolve_gift_audio_payload(&gift_card);
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.gift_card = gift_card.clone();
+        core.current_page = PageKind::GiftCard;
+        let _ = core.settings.save();
+    }
+
+    let mut ctx = ctrl.build_render_context().await;
+    ctx.page = PageKind::GiftCard;
+    ctx.gift_card = gift_card;
+    let renderer = ctrl.renderer.clone();
+    let color_mode = ctrl.core.read().await.settings.display_color_mode;
+    let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let raw = renderer.render_png(&ctx)?;
+        apply_display_color_mode(&raw, color_mode)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut core = ctrl.core.write().await;
+        core.last_preview_png = png.clone();
+        core.last_updated = Utc::now().timestamp();
+    }
+
+    ctrl.device
+        .send(DeviceCommand::SealGiftCard {
+            png,
+            title,
+            signature,
+            audio: resolved_audio,
+        })
+        .await;
+
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+/// Live-rehearses the full unboxing experience (800x480 card + 0.8s delayed offline audio + volume
+/// calibration) on the connected LX04 speaker WITHOUT locking boot or unpairing the sender's Mac.
+#[tauri::command]
+async fn rehearse_gift_on_lx04(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    gift_card: GiftCardConfig,
+) -> Result<AppSnapshot, String> {
+    let title = gift_card.title.clone();
+    let signature = gift_card.signature.clone();
+    let resolved_audio = crate::gift_audio::resolve_gift_audio_payload(&gift_card);
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.gift_card = gift_card.clone();
+        let _ = core.settings.save();
+    }
+
+    let mut ctx = ctrl.build_render_context().await;
+    ctx.page = PageKind::GiftCard;
+    ctx.gift_card = gift_card;
+    let renderer = ctrl.renderer.clone();
+    let color_mode = ctrl.core.read().await.settings.display_color_mode;
+    let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let raw = renderer.render_png(&ctx)?;
+        apply_display_color_mode(&raw, color_mode)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    ctrl.device
+        .send(DeviceCommand::RehearseGiftCard {
+            png,
+            title,
+            signature,
+            audio: resolved_audio,
+        })
+        .await;
+
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn clear_gift_card_on_lx04(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+) -> Result<AppSnapshot, String> {
+    ctrl.device.send(DeviceCommand::ClearGiftCard).await;
+    {
+        let mut core = ctrl.core.write().await;
+        if core.current_page == PageKind::GiftCard {
+            core.current_page = PageKind::Overview;
+        }
+    }
+    let _ = ctrl.render_and_push(true).await;
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
 #[tauri::command]
 async fn get_gift_card_thumbnails(
     ctrl: State<'_, Arc<AppController>>,
@@ -1010,6 +1217,7 @@ async fn test_chime(
     let k = match kind.as_str() {
         "waiting" => ChimeKind::Waiting,
         "error" => ChimeKind::Error,
+        "gift" => ChimeKind::Gift,
         _ => ChimeKind::Done,
     };
     let connected = ctrl.device.current_state().status == DeviceLinkStatus::Connected;
@@ -1116,8 +1324,8 @@ async fn set_demo_scenario(
                 core.demo_tasks = Some(vec![AgentTask {
                     id: "demo-w".into(),
                     agent: "Codex".into(),
-                    workspace: "note4-companion".into(),
-                    title: "重构 400×300 墨水屏渲染与动效".into(),
+                    workspace: "lx04-companion".into(),
+                    title: "重构 800×480 全彩渲染与动效".into(),
                     detail: "cargo test --release".into(),
                     status: AgentStatus::Working,
                     started_at: now - 195,
@@ -1135,7 +1343,7 @@ async fn set_demo_scenario(
                     id: "demo-d".into(),
                     agent: "Antigravity".into(),
                     workspace: "ai_display".into(),
-                    title: "完成 macOS 菜单栏与 DMG 打包".into(),
+                    title: "完成小爱 LX04 伴侣与 APK 打包".into(),
                     detail: "全部测试通过".into(),
                     status: AgentStatus::Done,
                     started_at: now - 420,
@@ -1171,7 +1379,7 @@ async fn set_demo_scenario(
                     id: "demo-idle".into(),
                     agent: "Codex".into(),
                     workspace: "desk-app".into(),
-                    title: "优化字体渲染清晰度".into(),
+                    title: "优化夜间护眼亮度曲线".into(),
                     detail: String::new(),
                     status: AgentStatus::Done,
                     started_at: now - 1800,
@@ -1277,8 +1485,8 @@ async fn get_theme_thumbnails(
         let sample_tasks = vec![AgentTask {
             id: "thumb-w".into(),
             agent: "Codex".into(),
-            workspace: "note4-app".into(),
-            title: "优化 E-Ink 视觉与动效".into(),
+            workspace: "lx04-app".into(),
+            title: "优化 800×480 彩屏动效".into(),
             detail: "cargo test --release".into(),
             status: AgentStatus::Working,
             started_at: now - 180,
@@ -1344,7 +1552,7 @@ async fn get_theme_thumbnails(
                 now_ts: now,
                 device: DeviceState {
                     status: DeviceLinkStatus::Connected,
-                    battery_percent: Some(88),
+                    transport: Some("wifi".into()),
                     ..Default::default()
                 },
                 tasks: sample_tasks.clone(),
@@ -1363,250 +1571,9 @@ async fn get_theme_thumbnails(
     Ok(result)
 }
 
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn scan_direct_devices(
-    duration_ms: Option<u64>,
-) -> Result<Vec<crate::direct_transport::DirectDiscoveredDevice>, String> {
-    let mut devices = crate::direct_transport::list_usb_direct_devices();
-    match crate::direct_transport::scan_ble_devices(duration_ms.unwrap_or(2800)).await {
-        Ok(ble) => devices.extend(ble),
-        Err(err) => {
-            if devices.is_empty() {
-                return Err(err.to_string());
-            }
-        }
-    }
-    Ok(devices)
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn connect_direct_device(
-    app: AppHandle,
-    ctrl: State<'_, Arc<AppController>>,
-    mode: ConnectionMode,
-    ble_device_id: Option<String>,
-    ble_pairing_pin: Option<String>,
-    usb_port: Option<String>,
-) -> Result<AppSnapshot, String> {
-    let ble_id = ble_device_id.unwrap_or_default().trim().to_string();
-    let pin = ble_pairing_pin.unwrap_or_default().trim().to_string();
-    let port = usb_port.unwrap_or_default().trim().to_string();
-
-    {
-        let mut core = ctrl.core.write().await;
-        core.settings.connection_mode = mode;
-        core.settings.ble_device_id = ble_id.clone();
-        core.settings.ble_pairing_pin = pin.clone();
-        core.settings.usb_port = port.clone();
-        core.settings.auto_connect = true;
-        let _ = core.settings.save();
-    }
-
-    match mode {
-        ConnectionMode::BleDirect => {
-            ctrl.device
-                .send(DeviceCommand::ConnectBle {
-                    device_id: (!ble_id.is_empty()).then_some(ble_id),
-                    pin: (!pin.is_empty()).then_some(pin),
-                })
-                .await;
-        }
-        ConnectionMode::UsbDirect => {
-            ctrl.device
-                .send(DeviceCommand::ConnectUsb {
-                    port: (!port.is_empty()).then_some(port),
-                })
-                .await;
-        }
-        _ => {
-            ctrl.device
-                .send(DeviceCommand::ConnectAutoDirect {
-                    ble_device_id: (!ble_id.is_empty()).then_some(ble_id),
-                    pin: (!pin.is_empty()).then_some(pin),
-                    usb_port: (!port.is_empty()).then_some(port),
-                })
-                .await;
-        }
-    }
-    tokio::time::sleep(Duration::from_millis(350)).await;
-    let snap = ctrl.snapshot().await;
-    let _ = app.emit("state-updated", &snap);
-    Ok(snap)
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn switch_device_ota_slot(
-    app: AppHandle,
-    ctrl: State<'_, Arc<AppController>>,
-) -> Result<AppSnapshot, String> {
-    ctrl.device.send(DeviceCommand::SwitchOtaSlot).await;
-    tokio::time::sleep(Duration::from_millis(450)).await;
-    let snap = ctrl.snapshot().await;
-    let _ = app.emit("state-updated", &snap);
-    Ok(snap)
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn firmware_toolbox_status(
-    app: AppHandle,
-) -> Result<crate::firmware_tools::FirmwareToolboxStatus, String> {
-    let res_dir = app.path().resource_dir().ok();
-    tokio::task::spawn_blocking(move || {
-        crate::firmware_tools::inspect_toolbox_status(res_dir.as_deref())
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn firmware_probe_chip(
-    port: String,
-) -> Result<crate::firmware_tools::ChipProbeResult, String> {
-    tokio::task::spawn_blocking(move || crate::firmware_tools::probe_esp32_chip(&port))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn firmware_backup_factory(
-    app: AppHandle,
-    ctrl: State<'_, Arc<AppController>>,
-    port: String,
-) -> Result<crate::firmware_tools::BackupRecord, String> {
-    // Release any open USB serial connection before esptool takes the port
-    ctrl.device.send(DeviceCommand::Disconnect).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let app_ev = app.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::firmware_tools::backup_factory_flash(&port, |ev| {
-            let _ = app_ev.emit("firmware-progress", &ev);
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn firmware_analyze_backup(
-    backup_path: String,
-) -> Result<crate::partition_table::PartitionAnalysis, String> {
-    tokio::task::spawn_blocking(move || {
-        let bytes = std::fs::read(&backup_path).map_err(|e| e.to_string())?;
-        crate::partition_table::analyze_flash_image(&bytes).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn firmware_flash_dual_ota(
-    app: AppHandle,
-    ctrl: State<'_, Arc<AppController>>,
-    port: String,
-    backup_path: String,
-    app_bin_path: Option<String>,
-) -> Result<String, String> {
-    ctrl.device.send(DeviceCommand::Disconnect).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let res_dir = app.path().resource_dir().ok();
-    let chosen_bin = match app_bin_path.filter(|s| !s.trim().is_empty()) {
-        Some(p) => std::path::PathBuf::from(p),
-        None => crate::firmware_tools::find_bundled_firmware(res_dir.as_deref())
-            .0
-            .ok_or_else(|| {
-                "尚未编译 note4-link-app.bin。请先在 note4-link-firmware 目录运行 ./scripts/build_firmware.sh，或手动指定 .bin 路径。".to_string()
-            })?,
-    };
-    let app_ev = app.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::firmware_tools::flash_dual_ota(
-            &port,
-            std::path::Path::new(&backup_path),
-            &chosen_bin,
-            |ev| {
-                let _ = app_ev.emit("firmware-progress", &ev);
-            },
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn firmware_flash_full(
-    app: AppHandle,
-    ctrl: State<'_, Arc<AppController>>,
-    port: String,
-    backup_path: String,
-    merged_bin_path: Option<String>,
-) -> Result<String, String> {
-    ctrl.device.send(DeviceCommand::Disconnect).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let res_dir = app.path().resource_dir().ok();
-    let chosen_bin = match merged_bin_path.filter(|s| !s.trim().is_empty()) {
-        Some(p) => std::path::PathBuf::from(p),
-        None => crate::firmware_tools::find_bundled_firmware(res_dir.as_deref())
-            .1
-            .ok_or_else(|| {
-                "尚未编译 note4-link-merged-0x0.bin。请先在 note4-link-firmware 目录运行 ./scripts/build_firmware.sh。".to_string()
-            })?,
-    };
-    let app_ev = app.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::firmware_tools::flash_full_firmware(
-            &port,
-            &chosen_bin,
-            std::path::Path::new(&backup_path),
-            |ev| {
-                let _ = app_ev.emit("firmware-progress", &ev);
-            },
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "direct-firmware")]
-#[tauri::command]
-async fn firmware_restore_backup(
-    app: AppHandle,
-    ctrl: State<'_, Arc<AppController>>,
-    port: String,
-    backup_path: String,
-) -> Result<String, String> {
-    ctrl.device.send(DeviceCommand::Disconnect).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let app_ev = app.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::firmware_tools::restore_factory_backup(
-            &port,
-            std::path::Path::new(&backup_path),
-            |ev| {
-                let _ = app_ev.emit("firmware-progress", &ev);
-            },
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 async fn quit_app(app: AppHandle, ctrl: State<'_, Arc<AppController>>) -> Result<(), String> {
-    ctrl.device.shutdown_and_wait(Duration::from_millis(2600)).await;
+    ctrl.device.shutdown_and_wait(Duration::from_millis(600)).await;
     app.exit(0);
     Ok(())
 }
@@ -1617,7 +1584,7 @@ async fn quit_app(app: AppHandle, ctrl: State<'_, Arc<AppController>>) -> Result
 
 pub fn run() {
     tracing_subscriber::fmt()
-        .with_env_filter("info,zectrix_sdk=info")
+        .with_env_filter("info")
         .init();
 
     let builder = tauri::Builder::default()
@@ -1629,7 +1596,6 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
-            // Keep app discreetly in macOS menubar (no Dock clutter)
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
@@ -1637,7 +1603,7 @@ pub fn run() {
             let renderer = Arc::new(EInkRenderer::default_with_bundled_fonts(
                 resource_dir.as_deref(),
             ));
-            let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
             let quota_registry = Arc::new(QuotaRegistry::default_for_home(
                 home.clone(),
                 Settings::claude_cache_path(),
@@ -1647,7 +1613,15 @@ pub fn run() {
             let (dev_ev_tx, mut dev_ev_rx) = mpsc::unbounded_channel::<DeviceCallbackEvent>();
             let (render_tx, mut render_rx) = mpsc::unbounded_channel::<bool>();
 
-            let device = spawn_device_manager(dev_ev_tx);
+            let device = spawn_device_manager(
+                settings.host_id.clone(),
+                settings.host_name.clone(),
+                resource_dir.clone(),
+                settings.connection_mode,
+                (!settings.usb_serial.trim().is_empty()).then_some(settings.usb_serial.clone()),
+                settings.usb_auto_launch,
+                dev_ev_tx,
+            );
             let gallery = Arc::new(GalleryStore::default_system());
 
             let controller = Arc::new(AppController {
@@ -1667,32 +1641,38 @@ pub fn run() {
                 renderer,
                 gallery,
                 quota_registry,
+                resource_dir,
                 render_trigger_tx: render_tx,
             });
 
             app.manage(controller.clone());
 
-            // 1. Register macOS sleep listener -> gracefully close() NOTE4 before lid close!
+            // 1. Register macOS sleep listener -> gracefully put LX04 into calm Standby Clock!
             let ctrl_sleep = controller.clone();
             let ctrl_wake = controller.clone();
             sleep_monitor::install_macos_sleep_listener(
                 move || {
                     ctrl_sleep.device.request_shutdown_now();
                 },
-                // Shutdown on sleep forgets the target; without this the companion stayed
-                // disconnected after every lid-close until the user reconnected by hand.
                 move || {
                     let ctrl = ctrl_wake.clone();
                     tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(4)).await;
+                        tokio::time::sleep(Duration::from_secs(3)).await;
                         ctrl.reconnect_from_settings().await;
+                        ctrl.push_runtime_config().await;
+                        let _ = ctrl.render_and_push(true).await;
                     });
                 },
             );
 
-            // 2. Build macOS Menubar Tray Icon + Menu (left-click directly opens menu)
-            let open_item =
-                MenuItem::with_id(app, "open", "打开 NOTE4 主界面", true, None::<&str>)?;
+            // 2. Build macOS Menubar Tray Icon + Menu
+            let open_item = MenuItem::with_id(
+                app,
+                "open",
+                "打开小爱 LX04 主界面",
+                true,
+                None::<&str>,
+            )?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let make_theme_item = |t: &EInkTheme| {
                 MenuItem::with_id(app, format!("theme_{}", t.key()), t.label(), true, None::<&str>)
@@ -1718,7 +1698,7 @@ pub fn run() {
             theme_item_refs.push(&theme_sep);
             theme_item_refs.push(&more_submenu);
             let theme_submenu =
-                Submenu::with_items(app, "切换墨水屏风格", true, &theme_item_refs)?;
+                Submenu::with_items(app, "切换彩屏风格", true, &theme_item_refs)?;
             let next_page_item = MenuItem::with_id(
                 app,
                 "next_page",
@@ -1729,10 +1709,15 @@ pub fn run() {
             let refresh_item =
                 MenuItem::with_id(app, "refresh", "立即刷新额度与屏幕", true, None::<&str>)?;
             let disconnect_item =
-                MenuItem::with_id(app, "disconnect", "断开设备（退回原厂时钟）", true, None::<&str>)?;
+                MenuItem::with_id(app, "disconnect", "让小爱进入待机时钟", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
-            let quit_item =
-                MenuItem::with_id(app, "quit", "彻底退出 NOTE4 AI 伴侣", true, Some("CmdOrCtrl+Q"))?;
+            let quit_item = MenuItem::with_id(
+                app,
+                "quit",
+                "彻底退出小爱 LX04 AI 伴侣",
+                true,
+                Some("CmdOrCtrl+Q"),
+            )?;
 
             let tray_menu = Menu::with_items(
                 app,
@@ -1752,18 +1737,16 @@ pub fn run() {
             let tray_image = tauri::image::Image::from_bytes(tray_icon_bytes)?;
 
             let ctrl_tray = controller.clone();
-            let _tray = TrayIconBuilder::with_id("note4-tray")
+            let _tray = TrayIconBuilder::with_id("lx04-tray")
                 .icon(tray_image)
                 .icon_as_template(true)
-                .tooltip("NOTE4 AI 桌搭伴侣")
+                .tooltip("小爱 LX04 AI 桌搭伴侣")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(true)
                 .on_menu_event(move |app, event| {
                     let ctrl = ctrl_tray.clone();
                     match event.id.as_ref() {
-                        "open" => {
-                            show_and_activate_main_window(app);
-                        }
+                        "open" => show_and_activate_main_window(app),
                         id if id.starts_with("theme_") => {
                             let Some(target_theme) = EInkTheme::from_key(&id["theme_".len()..])
                             else {
@@ -1804,7 +1787,6 @@ pub fn run() {
                         "disconnect" => {
                             let app_h = app.clone();
                             tauri::async_runtime::spawn(async move {
-                                ctrl.forget_auto_connect().await;
                                 ctrl.device.send(DeviceCommand::Disconnect).await;
                                 emit_state_update(&app_h, ctrl);
                             });
@@ -1812,7 +1794,7 @@ pub fn run() {
                         "quit" => {
                             let app_h = app.clone();
                             tauri::async_runtime::spawn(async move {
-                                ctrl.device.shutdown_and_wait(Duration::from_millis(2600)).await;
+                                ctrl.device.shutdown_and_wait(Duration::from_millis(600)).await;
                                 app_h.exit(0);
                             });
                         }
@@ -1821,7 +1803,6 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Hide to menubar instead of quitting when clicking the window red close button
             if let Some(win) = app.get_webview_window("main") {
                 let win_clone = win.clone();
                 win.on_window_event(move |event| {
@@ -1832,10 +1813,8 @@ pub fn run() {
                 });
             }
 
-            // Bring main window visibly to the foreground on initial launch
             show_and_activate_main_window(app.handle());
 
-            // 3. Spawn background services
             let app_handle = app.handle().clone();
 
             // 3a. Local Agent Hook HTTP Server (127.0.0.1:47890)
@@ -1857,22 +1836,18 @@ pub fn run() {
                 }
             });
 
-            // 3b. Debounced render & push loop (2.2s debounce for rapid hook bursts)
+            // 3b. Snappy LCD debounced render & push loop (400ms coalesce)
             let ctrl_render = controller.clone();
             let app_render = app_handle.clone();
             tauri::async_runtime::spawn(async move {
-                // Initial probe & render
                 ctrl_render.refresh_quotas().await;
-                let _ = ctrl_render.render_and_push(false).await;
+                ctrl_render.push_runtime_config().await;
+                let _ = ctrl_render.render_and_push(true).await;
                 emit_state_update(&app_render, ctrl_render.clone());
 
-                // Auto-connect if previously configured
-                ctrl_render.reconnect_from_settings().await;
-
                 while let Some(mut force) = render_rx.recv().await {
-                    // Debounce rapid burst of hook events (2.2 seconds) unless forced (key press)
                     if !force {
-                        let deadline = tokio::time::Instant::now() + Duration::from_millis(2200);
+                        let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
                         loop {
                             tokio::select! {
                                 Some(next_force) = render_rx.recv() => {
@@ -1888,7 +1863,7 @@ pub fn run() {
                 }
             });
 
-            // 3c. Device callback events (Physical Keys + Connection State Changes)
+            // 3c. Device callbacks (LX04 touchscreen gestures + connect/disconnect events)
             let ctrl_dev = controller.clone();
             let app_dev = app_handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -1898,24 +1873,16 @@ pub fn run() {
                         DeviceCallbackEvent::StateChanged(st) => {
                             let is_conn = st.status == DeviceLinkStatus::Connected;
                             if is_conn && !was_connected {
-                                // Freshly connected -> immediately render & push current screen!
+                                ctrl_dev.push_runtime_config().await;
                                 let _ = ctrl_dev.render_and_push(true).await;
                             }
                             was_connected = is_conn;
                             emit_state_update(&app_dev, ctrl_dev.clone());
                         }
-                        DeviceCallbackEvent::KeyPressed { key, action } => {
+                        DeviceCallbackEvent::TouchAction { action, value } => {
                             let has_gallery = !ctrl_dev.gallery.load_items().is_empty();
-                            match (key, action) {
-                                (Key::Up, KeyAction::Short) => {
-                                    {
-                                        let mut core = ctrl_dev.core.write().await;
-                                        core.current_page =
-                                            core.current_page.cycle_prev_with_gallery(has_gallery);
-                                    }
-                                    let _ = ctrl_dev.render_and_push(true).await;
-                                }
-                                (Key::Down, KeyAction::Short) => {
+                            match action.as_str() {
+                                "next_page" => {
                                     {
                                         let mut core = ctrl_dev.core.write().await;
                                         core.current_page =
@@ -1923,15 +1890,15 @@ pub fn run() {
                                     }
                                     let _ = ctrl_dev.render_and_push(true).await;
                                 }
-                                (Key::Up, KeyAction::Long) => {
+                                "prev_page" => {
                                     {
                                         let mut core = ctrl_dev.core.write().await;
-                                        core.settings.theme = core.settings.theme.cycle_prev();
-                                        let _ = core.settings.save();
+                                        core.current_page =
+                                            core.current_page.cycle_prev_with_gallery(has_gallery);
                                     }
                                     let _ = ctrl_dev.render_and_push(true).await;
                                 }
-                                (Key::Down, KeyAction::Long) => {
+                                "next_theme" => {
                                     {
                                         let mut core = ctrl_dev.core.write().await;
                                         core.settings.theme = core.settings.theme.cycle_next();
@@ -1939,9 +1906,33 @@ pub fn run() {
                                     }
                                     let _ = ctrl_dev.render_and_push(true).await;
                                 }
-                                (Key::Confirm, _) => {
+                                "prev_theme" => {
+                                    {
+                                        let mut core = ctrl_dev.core.write().await;
+                                        core.settings.theme = core.settings.theme.cycle_prev();
+                                        let _ = core.settings.save();
+                                    }
+                                    let _ = ctrl_dev.render_and_push(true).await;
+                                }
+                                "confirm" => {
                                     ctrl_dev.acknowledge_and_refresh().await;
                                 }
+                                "brightness" => {
+                                    if let Some(v) = value {
+                                        let clamped = (v as i32).clamp(5, 100) as u8;
+                                        let mut core = ctrl_dev.core.write().await;
+                                        core.settings.lx04_brightness = clamped;
+                                        let _ = core.settings.save();
+                                    }
+                                }
+                                "unbox_dismissed" => {
+                                    {
+                                        let mut core = ctrl_dev.core.write().await;
+                                        core.current_page = PageKind::Overview;
+                                    }
+                                    let _ = ctrl_dev.render_and_push(true).await;
+                                }
+                                _ => {}
                             }
                             emit_state_update(&app_dev, ctrl_dev.clone());
                         }
@@ -1952,27 +1943,34 @@ pub fn run() {
                 }
             });
 
-            // 3d. Quota polling + Built-in Codex & Cindy Session Watchers + Stale Task Watchdog
+            // 3d. Quota polling + Codex & Cindy Watchers + Night-Dim schedule + Stale watchdog
             let ctrl_poll = controller.clone();
             let app_poll = app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 let mut codex_watcher = CodexSessionWatcher::new(home.join(".codex"));
                 let mut cindy_watcher = CindySessionWatcher::new(home.clone());
                 let mut last_quota_poll = tokio::time::Instant::now();
+                let mut last_minute_tick = tokio::time::Instant::now();
+                let mut last_night_dim: Option<bool> = None;
                 let mut tick = tokio::time::interval(Duration::from_secs(4));
 
                 loop {
                     tick.tick().await;
 
-                    // Local Codex & Cindy session auto-follow
-                    let (follow_codex, follow_cindy, poll_secs) = {
+                    let (follow_codex, follow_cindy, poll_secs, night_now) = {
                         let core = ctrl_poll.core.read().await;
                         (
                             core.settings.codex_auto_follow,
                             core.settings.cindy_auto_follow,
                             core.settings.poll_interval_secs.max(30),
+                            is_in_night_dim(&core.settings),
                         )
                     };
+
+                    if last_night_dim != Some(night_now) {
+                        last_night_dim = Some(night_now);
+                        ctrl_poll.push_runtime_config().await;
+                    }
 
                     if follow_codex {
                         let events = codex_watcher.scan();
@@ -1988,12 +1986,17 @@ pub fn run() {
                         }
                     }
 
-                    // Stale WORKING watchdog (> 30m + dead PID -> IDLE)
                     if ctrl_poll.sweep_stale_working_tasks().await {
                         let _ = ctrl_poll.render_trigger_tx.send(false);
                     }
 
-                    // Periodic quota poll
+                    // Refresh clock & LAN discovery list every 30s
+                    if last_minute_tick.elapsed() >= Duration::from_secs(30) {
+                        last_minute_tick = tokio::time::Instant::now();
+                        let _ = ctrl_poll.render_trigger_tx.send(false);
+                        emit_state_update(&app_poll, ctrl_poll.clone());
+                    }
+
                     if last_quota_poll.elapsed() >= Duration::from_secs(poll_secs) {
                         last_quota_poll = tokio::time::Instant::now();
                         ctrl_poll.refresh_quotas().await;
@@ -2003,11 +2006,11 @@ pub fn run() {
                 }
             });
 
-            // 3e. Calm E-Ink Working Micro-Animation Loop (2.8s cadence, ONLY while WORKING)
+            // 3e. Smooth LCD Working Micro-Animation Loop (950ms cadence while WORKING)
             let ctrl_anim = controller.clone();
             let app_anim = app_handle.clone();
             tauri::async_runtime::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_millis(2800));
+                let mut tick = tokio::time::interval(Duration::from_millis(950));
                 loop {
                     tick.tick().await;
                     let should_animate = {
@@ -2035,7 +2038,7 @@ pub fn run() {
                 }
             });
 
-            // 3f. Photo Wall Slideshow Loop (advances Gallery page on configured interval)
+            // 3f. Photo Wall Slideshow Loop
             let ctrl_slide = controller.clone();
             let app_slide = app_handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -2078,12 +2081,16 @@ pub fn run() {
             Ok(())
         });
 
-    #[cfg(feature = "direct-firmware")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_snapshot,
         save_settings,
         connect_device,
         disconnect_device,
+        set_lx04_brightness,
+        probe_lx04_usb,
+        provision_lx04_usb,
+        launch_lx04_app,
+        uninstall_lx04_usb,
         refresh_now,
         set_page,
         cycle_page,
@@ -2102,48 +2109,12 @@ pub fn run() {
         step_gallery_item_cmd,
         preview_gift_card,
         push_gift_card,
-        get_gift_card_thumbnails,
-        test_chime,
-        set_demo_scenario,
-        cycle_theme,
-        get_theme_thumbnails,
-        scan_direct_devices,
-        connect_direct_device,
-        switch_device_ota_slot,
-        firmware_toolbox_status,
-        firmware_probe_chip,
-        firmware_backup_factory,
-        firmware_analyze_backup,
-        firmware_flash_dual_ota,
-        firmware_flash_full,
-        firmware_restore_backup,
-        quit_app,
-    ]);
-
-    #[cfg(not(feature = "direct-firmware"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        get_snapshot,
-        save_settings,
-        connect_device,
-        disconnect_device,
-        refresh_now,
-        set_page,
-        cycle_page,
-        press_confirm,
-        inspect_hooks_cmd,
-        install_hooks_cmd,
-        uninstall_hooks_cmd,
-        install_antigravity_cli,
-        launch_antigravity_login,
-        list_gallery_cmd,
-        add_gallery_item_cmd,
-        update_gallery_item_cmd,
-        delete_gallery_item_cmd,
-        preview_gallery_item_cmd,
-        push_gallery_item_cmd,
-        step_gallery_item_cmd,
-        preview_gift_card,
-        push_gift_card,
+        list_gift_music_cmd,
+        get_gift_music_preview_cmd,
+        import_custom_gift_audio_cmd,
+        rehearse_gift_on_lx04,
+        seal_gift_card_to_lx04,
+        clear_gift_card_on_lx04,
         get_gift_card_thumbnails,
         test_chime,
         set_demo_scenario,
@@ -2155,19 +2126,16 @@ pub fn run() {
     builder
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            match event {
-                #[cfg(target_os = "macos")]
-                tauri::RunEvent::Reopen { .. } => {
-                    // Clicking the app again in Launchpad / Finder / Spotlight restores the main window
-                    show_and_activate_main_window(app_handle);
-                }
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                    if let Some(ctrl) = app_handle.try_state::<Arc<AppController>>() {
-                        ctrl.device.request_shutdown_now();
-                    }
-                }
-                _ => {}
+        .run(|app_handle, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                show_and_activate_main_window(app_handle);
             }
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                if let Some(ctrl) = app_handle.try_state::<Arc<AppController>>() {
+                    ctrl.device.request_shutdown_now();
+                }
+            }
+            _ => {}
         });
 }

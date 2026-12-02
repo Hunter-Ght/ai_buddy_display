@@ -648,8 +648,8 @@ body,
 
 .theme-thumb {
   width: 100%;
-  aspect-ratio: 4 / 3;
-  background: #eceee8;
+  aspect-ratio: 5 / 3;
+  background: #0d111b;
   border-radius: 6px;
   overflow: hidden;
   border: 1px solid #dad8cf;
@@ -1135,10 +1135,10 @@ body,
 }
 
 .gift-frame-thumb {
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 5 / 3;
   border-radius: 6px;
   overflow: hidden;
-  background: #f1f1f1;
+  background: #14171f;
   margin-bottom: 4px;
 }
 
@@ -1386,4 +1386,567 @@ body,
   grid-template-columns: 1.1fr 1fr 1fr 0.8fr;
   gap: 8px;
   align-items: center;
+}
+
+/* =========================================================================
+   Xiaomi XiaoAi Touchscreen Speaker LX04 Hardware Preview & Toolbox Styles
+   ========================================================================= */
+
+.workspace {
+  grid-template-columns: 420px 1fr;
+}
+
+.lx04-body {
+  width: 368px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+
+/* Top acoustic mic array strip on matte white shell */
+.lx04-top-mics {
+  width: 136px;
+  height: 10px;
+  background: linear-gradient(180deg, #f3f2ed 0%, #e5e3db 100%);
+  border-radius: 10px 10px 0 0;
+  border: 1px solid #d7d4ca;
+  border-bottom: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+
+.lx04-mic-dot {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: #8e8b82;
+}
+
+.lx04-mic-pill {
+  width: 16px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: #c8c5bc;
+}
+
+/* Main matte-white LX04 tilted front shell */
+.lx04-shell {
+  width: 368px;
+  background: linear-gradient(168deg, #fdfcf9 0%, #f1efe9 62%, #e6e3db 100%);
+  border-radius: 24px 24px 20px 20px;
+  border: 1px solid #d5d2c8;
+  box-shadow: var(--shadow-device), inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
+  padding: 12px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  z-index: 2;
+}
+
+/* Glossy black IPS glass bezel */
+.lx04-bezel {
+  width: 342px;
+  background: #0c0e13;
+  border-radius: 14px;
+  padding: 9px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+/* Exact 800x480 (5:3) color IPS screen */
+.lx04-screen {
+  width: 324px;
+  aspect-ratio: 5 / 3;
+  background: #0b101b;
+  border-radius: 7px;
+  overflow: hidden;
+  position: relative;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.lx04-screen > [role="status"] {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.lx04-screen img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.lx04-chin-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  font-size: 10px;
+  color: #8a877e;
+  letter-spacing: 0.06em;
+}
+
+.lx04-speaker-mesh {
+  width: 140px;
+  height: 6px;
+  border-radius: 99px;
+  background-image: radial-gradient(circle, #b4b1a8 1px, transparent 1.4px);
+  background-size: 6px 6px;
+}
+
+/* Subtle sculptural angled speaker pedestal */
+.lx04-stand {
+  width: 300px;
+  height: 14px;
+  margin-top: -5px;
+  background: linear-gradient(180deg, #dcd9d0 0%, #c9c6bc 100%);
+  border-radius: 0 0 18px 18px;
+  box-shadow: 0 8px 18px -6px rgba(21, 21, 19, 0.25);
+  z-index: 1;
+}
+
+/* Compact Brightness Bar under LX04 Mockup */
+.brightness-bar {
+  width: 100%;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* LX04 Toolbox & Provisioning UI */
+.stack-lg {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.card-head h3 {
+  font-size: 14.5px;
+  font-weight: 700;
+  margin: 2px 0 4px;
+}
+
+.step-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.06em;
+  display: inline-block;
+}
+
+.muted {
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.status-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-deep);
+  color: var(--ink-soft);
+}
+
+.pill-ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.pill-warn {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.callout-ok {
+  background: var(--success-soft);
+  color: #145a37;
+  border: 1px solid rgba(27, 120, 74, 0.22);
+}
+
+.callout-warn {
+  background: #fef5e7;
+  color: #9a5b0c;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+}
+
+.callout-info {
+  background: var(--card-soft);
+  color: var(--ink-soft);
+  border: 1px solid var(--border);
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.device-row {
+  border: 1px solid var(--border);
+  background: var(--card-soft);
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: all 0.14s;
+}
+
+.device-row.active,
+.device-row:hover {
+  border-color: var(--ink);
+  background: #ffffff;
+}
+
+.device-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.device-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.mini-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+}
+
+.badge-warn {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-secondary {
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--ink);
+  padding: 7.5px 13px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.btn-secondary:disabled,
+.btn-danger-ghost:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.btn-danger-ghost {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #b91c1c;
+  padding: 7.5px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-danger-ghost:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.progress-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card-soft);
+  border: 1px solid var(--border);
+}
+
+.progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--bg-deep);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.progress-log {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #171715;
+  color: #e6e4dd;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  max-height: 130px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.lan-ip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lan-ip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--card-soft);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.sub-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.checklist {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.gift-seal-banner {
+  background: linear-gradient(135deg, #1b1d28 0%, #2b2334 100%);
+  color: #f8fafc;
+  border-radius: 12px;
+  padding: 13px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.gift-music-box {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--card-soft);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gift-music-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gift-music-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gift-music-tile {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.gift-music-tile:hover {
+  border-color: var(--ink-muted);
+}
+
+.gift-music-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
+}
+
+.gift-music-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gift-music-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gift-music-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--card-soft);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+}
+
+.gift-music-tile.active .gift-music-tag {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.gift-music-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.gift-music-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.gift-music-size {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.gift-custom-audio-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px dashed var(--border);
+}
+
+.gift-custom-audio-row.active {
+  border-style: solid;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.gift-trim-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  margin-top: 2px;
+}
+
+.gift-volume-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.spin {
+  animation: lx04-spin 0.9s linear infinite;
+}
+
+@keyframes lx04-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }

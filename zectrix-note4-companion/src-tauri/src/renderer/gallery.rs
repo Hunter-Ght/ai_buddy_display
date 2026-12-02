@@ -1,17 +1,16 @@
-//! High-craft 400x300 E-Ink Photo & Diagram Gallery renderer.
-//! Produces clean continuous-tone grayscale PNGs so `zectrix-sdk` performs optimal
-//! device-palette quantization and Floyd–Steinberg dithering without double-dithering.
+//! High-craft 800x480 IPS Color & Monochrome Photo/Diagram Gallery renderer
+//! tailored for Xiaomi XiaoAi Touchscreen Speaker LX04.
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use image::imageops::FilterType;
-use image::{GrayImage, Luma, RgbImage};
+use image::{GrayImage, Luma, Rgb, RgbImage};
 use std::io::Cursor;
 
 use crate::models::{GalleryFit, GalleryFrame, GalleryTone};
 use crate::renderer::{EInkRenderer, CANVAS_H, CANVAS_W};
 
-/// Renders an image into a 400x300 continuous-tone PNG tailored for ZECTRIX NOTE4.
+/// Renders an image into a razor-sharp 800x480 PNG tailored for LX04's 4.0" IPS screen.
 pub fn render_gallery_png(
     renderer: &EInkRenderer,
     raw_image: &[u8],
@@ -22,51 +21,62 @@ pub fn render_gallery_png(
 ) -> Result<Vec<u8>> {
     let decoded = image::load_from_memory(raw_image).context("解码画廊图片失败")?;
 
-    // Compute inner aperture rectangle based on chosen framing
+    // Compute inner aperture rectangle on 800x480 canvas based on chosen framing
     let (ax, ay, aw, ah) = match frame {
         GalleryFrame::Borderless => (0u32, 0u32, CANVAS_W, CANVAS_H),
         GalleryFrame::GalleryMat => {
             if caption.trim().is_empty() {
-                (18, 16, 364, 268)
+                (34, 26, 732, 428)
             } else {
-                (18, 14, 364, 252)
+                (34, 22, 732, 398)
             }
         }
-        GalleryFrame::Polaroid => (22, 16, 356, 234),
+        GalleryFrame::Polaroid => (44, 26, 712, 376),
     };
 
-    // Resize / fit onto clean white aperture canvas
-    let mut aperture = GrayImage::from_pixel(aw, ah, Luma([255]));
-    let rgb_src = flatten_alpha_on_white(&decoded);
+    let bg_rgb = match frame {
+        GalleryFrame::Borderless if tone == GalleryTone::Color => Rgb([13, 17, 27]),
+        _ => Rgb([255, 255, 255]),
+    };
+    let rgb_src = flatten_alpha_on_color(&decoded, bg_rgb);
 
+    // Resize / fit onto aperture canvas in full RGB
+    let mut color_aperture = RgbImage::from_pixel(aw, ah, bg_rgb);
     match fit {
         GalleryFit::Contain => {
-            let resized = image::DynamicImage::ImageRgb8(rgb_src).resize(aw, ah, FilterType::Lanczos3);
-            let gray = resized.to_luma8();
-            let ox = (aw.saturating_sub(gray.width())) / 2;
-            let oy = (ah.saturating_sub(gray.height())) / 2;
-            for (x, y, px) in gray.enumerate_pixels() {
-                aperture.put_pixel(ox + x, oy + y, *px);
+            let resized =
+                image::DynamicImage::ImageRgb8(rgb_src).resize(aw, ah, FilterType::Lanczos3);
+            let rgb = resized.to_rgb8();
+            let ox = aw.saturating_sub(rgb.width()) / 2;
+            let oy = ah.saturating_sub(rgb.height()) / 2;
+            for (x, y, px) in rgb.enumerate_pixels() {
+                color_aperture.put_pixel(ox + x, oy + y, *px);
             }
         }
         GalleryFit::Cover => {
-            let cropped = image::DynamicImage::ImageRgb8(rgb_src)
+            color_aperture = image::DynamicImage::ImageRgb8(rgb_src)
                 .resize_to_fill(aw, ah, FilterType::Lanczos3)
-                .to_luma8();
-            aperture = cropped;
+                .to_rgb8();
         }
     }
 
-    // Apply E-ink tone curve tailored to either Diagrams/Docs or Fine-Art Photos
-    let processed = match tone {
-        GalleryTone::Document => enhance_document(&aperture),
-        GalleryTone::Photo => enhance_photo(&aperture),
+    // Apply tone mode: Full Color, Silver-Gelatin Monochrome, or Document Sharpen
+    let final_dyn = match tone {
+        GalleryTone::Color => image::DynamicImage::ImageRgb8(color_aperture),
+        GalleryTone::Photo => {
+            let gray = image::DynamicImage::ImageRgb8(color_aperture).to_luma8();
+            image::DynamicImage::ImageLuma8(enhance_photo(&gray))
+        }
+        GalleryTone::Document => {
+            let gray = image::DynamicImage::ImageRgb8(color_aperture).to_luma8();
+            image::DynamicImage::ImageLuma8(enhance_document(&gray))
+        }
     };
 
-    // Fast path for borderless with no overlay text
+    // Fast path for borderless with no frame overlay
     if frame == GalleryFrame::Borderless {
         let mut out = Cursor::new(Vec::new());
-        image::DynamicImage::ImageLuma8(processed)
+        final_dyn
             .write_to(&mut out, image::ImageFormat::Png)
             .context("编码画廊 PNG 失败")?;
         return Ok(out.into_inner());
@@ -74,7 +84,7 @@ pub fn render_gallery_png(
 
     // Encode processed aperture PNG as embedded SVG image so frames & typography are razor-sharp
     let mut ap_buf = Cursor::new(Vec::new());
-    image::DynamicImage::ImageLuma8(processed)
+    final_dyn
         .write_to(&mut ap_buf, image::ImageFormat::Png)
         .context("编码裁切图失败")?;
     let uri = format!(
@@ -84,39 +94,40 @@ pub fn render_gallery_png(
 
     let clean_caption = caption.trim();
     let mut svg = String::with_capacity(uri.len() + 2048);
-    svg.push_str(r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">"##);
+    svg.push_str(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480">"##,
+    );
 
     match frame {
         GalleryFrame::Borderless => {}
         GalleryFrame::GalleryMat => {
-            svg.push_str(r##"<rect x="0" y="0" width="400" height="300" fill="#FAFAFA"/>"##);
-            svg.push_str(r##"<rect x="6" y="6" width="388" height="288" fill="none" stroke="#E0E0E0" stroke-width="1"/>"##);
+            svg.push_str(r##"<rect x="0" y="0" width="800" height="480" fill="#FBF9F6"/>"##);
+            svg.push_str(r##"<rect x="12" y="12" width="776" height="456" fill="none" stroke="#E4DFD7" stroke-width="1.5"/>"##);
             svg.push_str(&format!(
-                r##"<rect x="{bx}" y="{by}" width="{bw}" height="{bh}" fill="#FFFFFF" stroke="#CCCCCC" stroke-width="1"/>
+                r##"<rect x="{bx}" y="{by}" width="{bw}" height="{bh}" fill="#FFFFFF" stroke="#CFC9BF" stroke-width="1.5"/>
                    <image x="{ax}" y="{ay}" width="{aw}" height="{ah}" preserveAspectRatio="none" href="{uri}"/>"##,
-                bx = ax - 1,
-                by = ay - 1,
-                bw = aw + 2,
-                bh = ah + 2,
+                bx = ax - 2,
+                by = ay - 2,
+                bw = aw + 4,
+                bh = ah + 4,
             ));
             if !clean_caption.is_empty() {
                 svg.push_str(&format!(
-                    r##"<text x="200" y="285" text-anchor="middle" font-family="Noto Serif SC, Noto Sans CJK SC" font-weight="400" font-size="11.5" letter-spacing="0.6" fill="#333333">{}</text>"##,
-                    esc_xml(&truncate_caption(clean_caption, 28))
+                    r##"<text x="400" y="454" text-anchor="middle" font-family="Noto Serif SC, Noto Sans CJK SC" font-weight="400" font-size="18" letter-spacing="1.0" fill="#2F2B26">{}</text>"##,
+                    esc_xml(&truncate_caption(clean_caption, 32))
                 ));
             }
         }
         GalleryFrame::Polaroid => {
-            svg.push_str(r##"<rect x="0" y="0" width="400" height="300" fill="#F2F2F2"/>"##);
-            // Crisp drop-shadow + white Polaroid stationery card
-            svg.push_str(r##"<rect x="13" y="9" width="376" height="284" rx="3" fill="#DCDCDC"/>"##);
-            svg.push_str(r##"<rect x="10" y="6" width="376" height="284" rx="3" fill="#FFFFFF" stroke="#1E1E1E" stroke-width="1.2"/>"##);
+            svg.push_str(r##"<rect x="0" y="0" width="800" height="480" fill="#ECEAE5"/>"##);
+            svg.push_str(r##"<rect x="26" y="16" width="752" height="452" rx="6" fill="#D5D1C9"/>"##);
+            svg.push_str(r##"<rect x="20" y="10" width="752" height="452" rx="6" fill="#FFFFFF" stroke="#222222" stroke-width="1.8"/>"##);
             svg.push_str(&format!(
                 r##"<image x="{ax}" y="{ay}" width="{aw}" height="{ah}" preserveAspectRatio="none" href="{uri}"/>
-                   <rect x="{ax}" y="{ay}" width="{aw}" height="{ah}" fill="none" stroke="#BDBDBD" stroke-width="0.9"/>"##
+                   <rect x="{ax}" y="{ay}" width="{aw}" height="{ah}" fill="none" stroke="#C5C1B9" stroke-width="1.2"/>"##
             ));
             let label = if clean_caption.is_empty() {
-                "NOTE 4 · GALLERY"
+                "LX04 · DESK GALLERY"
             } else {
                 clean_caption
             };
@@ -125,68 +136,72 @@ pub fn render_gallery_png(
             } else {
                 "LXGW WenKai, Noto Serif SC, Noto Sans CJK SC"
             };
-            let size = if clean_caption.is_empty() { "10" } else { "13.5" };
-            let fill = if clean_caption.is_empty() { "#7A7A7A" } else { "#1C1C1C" };
+            let size = if clean_caption.is_empty() { "15" } else { "21" };
+            let fill = if clean_caption.is_empty() {
+                "#7A766E"
+            } else {
+                "#1C1A17"
+            };
             svg.push_str(&format!(
-                r##"<text x="198" y="274" text-anchor="middle" font-family="{font}" font-weight="500" font-size="{size}" letter-spacing="0.8" fill="{fill}">{}</text>"##,
-                esc_xml(&truncate_caption(label, 24))
+                r##"<text x="396" y="438" text-anchor="middle" font-family="{font}" font-weight="500" font-size="{size}" letter-spacing="1.2" fill="{fill}">{}</text>"##,
+                esc_xml(&truncate_caption(label, 28))
             ));
         }
     }
 
     svg.push_str("</svg>");
-    renderer.rasterize_svg(&svg)
+    renderer.rasterize_native_800x480_svg(&svg)
 }
 
-/// Renders a refined placeholder frame if the Gallery page is visited with no saved images yet.
+/// Renders a refined 800x480 placeholder frame if the Gallery page is visited with no saved images yet.
 pub fn render_empty_gallery_svg() -> String {
-    r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
-  <rect x="0" y="0" width="400" height="300" fill="#FAFAFA"/>
-  <rect x="16" y="16" width="368" height="268" rx="6" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="1.2"/>
-  <rect x="24" y="24" width="352" height="252" rx="3" fill="none" stroke="#D4D4D4" stroke-width="0.9"/>
-  <text x="200" y="112" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="10" letter-spacing="2.4" fill="#777777">NOTE4 GALLERY</text>
-  <text x="200" y="150" text-anchor="middle" font-family="Noto Serif SC, Noto Sans CJK SC" font-weight="700" font-size="22" fill="#141414">你的桌面展墙</text>
-  <line x1="176" y1="166" x2="224" y2="166" stroke="#141414" stroke-width="1.4"/>
-  <text x="200" y="196" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="12" fill="#555555">在 Mac 伴侣「画廊与贺卡」按 ⌘V 粘贴截图或拖入照片</text>
-  <text x="200" y="218" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="11.5" fill="#7A7A7A">架构图 · 流程图 · 摄影作品，一秒钉在桌边</text>
+    r##"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480">
+  <rect x="0" y="0" width="800" height="480" fill="#0D111B"/>
+  <rect x="32" y="28" width="736" height="424" rx="18" fill="#141C2E" stroke="#253352" stroke-width="1.5"/>
+  <rect x="48" y="44" width="704" height="392" rx="12" fill="none" stroke="#1E2B45" stroke-width="1"/>
+  <text x="400" y="176" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="14" letter-spacing="3.5" fill="#38BDF8">LX04 COLOR GALLERY</text>
+  <text x="400" y="238" text-anchor="middle" font-family="Noto Serif SC, Noto Sans CJK SC" font-weight="700" font-size="38" fill="#F8FAFC">你的全彩桌面展墙</text>
+  <line x1="352" y1="264" x2="448" y2="264" stroke="#38BDF8" stroke-width="2.5"/>
+  <text x="400" y="314" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="19" fill="#CBD5E1">在 Mac 伴侣「画廊与送礼」按 ⌘V 粘贴截图或拖入彩色照片</text>
+  <text x="400" y="348" text-anchor="middle" font-family="Noto Sans CJK SC" font-weight="400" font-size="17" fill="#64748B">架构图 · 设计稿 · 摄影作品，800×480 原彩点亮桌边</text>
 </svg>"##
         .to_string()
 }
 
-/// Composites any transparent PNG onto pure paper white before grayscale conversion.
-fn flatten_alpha_on_white(img: &image::DynamicImage) -> RgbImage {
+fn flatten_alpha_on_color(img: &image::DynamicImage, bg: Rgb<u8>) -> RgbImage {
     let rgba = img.to_rgba8();
     let mut out = RgbImage::new(rgba.width(), rgba.height());
     for (x, y, p) in rgba.enumerate_pixels() {
         let a = p[3] as f32 / 255.0;
-        let r = (p[0] as f32 * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
-        let g = (p[1] as f32 * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
-        let b = (p[2] as f32 * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
-        out.put_pixel(x, y, image::Rgb([r, g, b]));
+        let r = (p[0] as f32 * a + bg[0] as f32 * (1.0 - a))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let g = (p[1] as f32 * a + bg[1] as f32 * (1.0 - a))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let b = (p[2] as f32 * a + bg[2] as f32 * (1.0 - a))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        out.put_pixel(x, y, Rgb([r, g, b]));
     }
     out
 }
 
-/// Fine-art gentle S-curve for silver-gelatin E-ink photographic depth.
 fn enhance_photo(src: &GrayImage) -> GrayImage {
     let mut out = GrayImage::new(src.width(), src.height());
     for (x, y, p) in src.enumerate_pixels() {
         let v = p[0] as f32 / 255.0;
-        // Subtle contrast S-curve centered around 0.5
         let contrasted = ((v - 0.5) * 1.12 + 0.5).clamp(0.0, 1.0);
-        // Mild highlight lift for reflective e-ink paper
         let lifted = contrasted.powf(0.95);
         out.put_pixel(x, y, Luma([(lifted * 255.0).round().clamp(0.0, 255.0) as u8]));
     }
     out
 }
 
-/// High-contrast unsharp-masked tone curve for architecture diagrams, flowcharts, and text screenshots.
 fn enhance_document(src: &GrayImage) -> GrayImage {
     let (w, h) = (src.width(), src.height());
     let mut sharpened = GrayImage::new(w, h);
 
-    // 1. Subtle 3x3 unsharp mask to keep thin lines & diagram labels razor sharp
     for y in 0..h {
         for x in 0..w {
             let center = src.get_pixel(x, y)[0] as f32;
@@ -202,14 +217,11 @@ fn enhance_document(src: &GrayImage) -> GrayImage {
             }
             let blur = sum / count;
             let crisp = (center + 0.75 * (center - blur)).clamp(0.0, 255.0);
-
-            // 2. Lift light gray screenshot paper to pure white & pull dark strokes deeper
             let mapped = if crisp >= 218.0 {
                 255.0
             } else if crisp <= 78.0 {
                 (crisp * 0.55).clamp(0.0, 255.0)
             } else {
-                // Stretch mid-range cleanly between 43..255
                 43.0 + (crisp - 78.0) * (212.0 / 140.0)
             };
             sharpened.put_pixel(x, y, Luma([mapped.round().clamp(0.0, 255.0) as u8]));
@@ -254,20 +266,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_gallery_in_all_modes_and_frames_at_exact_400x300() {
+    fn renders_gallery_in_all_modes_and_frames_at_exact_800x480() {
         let renderer = EInkRenderer::default_with_bundled_fonts(None);
-        // Synthetic diagram-like source image (light gray background with dark box & lines)
-        let mut src = RgbImage::from_pixel(300, 180, image::Rgb([238, 238, 238]));
+        let mut src = RgbImage::from_pixel(300, 180, Rgb([238, 120, 90]));
         for x in 40..260 {
-            src.put_pixel(x, 40, image::Rgb([30, 30, 30]));
-            src.put_pixel(x, 140, image::Rgb([30, 30, 30]));
+            src.put_pixel(x, 40, Rgb([30, 30, 30]));
+            src.put_pixel(x, 140, Rgb([30, 30, 30]));
         }
         let mut raw = Cursor::new(Vec::new());
         src.write_to(&mut raw, image::ImageFormat::Png).unwrap();
         let bytes = raw.into_inner();
 
         for fit in [GalleryFit::Contain, GalleryFit::Cover] {
-            for tone in [GalleryTone::Photo, GalleryTone::Document] {
+            for tone in [GalleryTone::Color, GalleryTone::Photo, GalleryTone::Document] {
                 for frame in [
                     GalleryFrame::Borderless,
                     GalleryFrame::GalleryMat,
@@ -283,8 +294,8 @@ mod tests {
                     )
                     .unwrap();
                     let out = image::load_from_memory(&png).unwrap();
-                    assert_eq!(out.width(), 400);
-                    assert_eq!(out.height(), 300);
+                    assert_eq!(out.width(), 800);
+                    assert_eq!(out.height(), 480);
                 }
             }
         }

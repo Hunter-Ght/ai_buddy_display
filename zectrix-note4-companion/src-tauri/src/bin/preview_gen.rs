@@ -491,6 +491,16 @@ fn main() -> anyhow::Result<()> {
         EInkTheme::LabPanel,
         EInkTheme::DotMatrix,
         EInkTheme::Broadsheet,
+        EInkTheme::Terminal,
+        EInkTheme::Receipt,
+        EInkTheme::FlapBoard,
+        EInkTheme::Metro,
+        EInkTheme::Weather,
+        EInkTheme::Glance,
+        EInkTheme::MultiSession,
+        EInkTheme::DailyRecap,
+        EInkTheme::Workbook,
+        EInkTheme::Couplet,
     ] {
         let key = theme.key();
         let states: Vec<(&str, PageKind, Vec<AgentTask>, Vec<ProviderQuota>)> = vec![

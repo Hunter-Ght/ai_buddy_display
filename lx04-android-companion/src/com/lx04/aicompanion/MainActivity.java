@@ -35,6 +35,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -111,6 +112,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private boolean giftRehearseMode = false;
     private boolean giftAudioPlaying = false;
     private boolean pendingUnboxNotify = false;
+    private File rehearsalAudioFile = null;
+    private int rehearsalAudioVolume = 0;
 
     // Layer 4: Touch Control Dock
     private LinearLayout controlDock;
@@ -996,7 +999,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
     @Override
     public void onGiftRehearse(final String title, final String signature, final Bitmap bmp,
-                               final boolean hasAudio, final int volume) {
+                               final File rehearsalAudio, final int volume) {
         uiHandler.post(new Runnable() {
             @Override
             public void run() {
@@ -1006,6 +1009,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 }
                 hideControlDock();
                 hidePairingDrawer();
+                final boolean hasAudio = rehearsalAudio != null && volume > 0;
+                rehearsalAudioFile = hasAudio ? rehearsalAudio : null;
+                rehearsalAudioVolume = volume;
                 showGiftUnboxingScreen(title, signature, bmp, true, true, hasAudio, 800L);
                 if (hasAudio) {
                     showFeedback("真机开箱试演（音量 " + volume + "%）");
@@ -1227,7 +1233,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (giftAudioPlayer != null) {
             giftAudioPlayer.stopImmediately();
         }
-        boolean hasAudio = prefs.hasGiftAudioFile() && prefs.getGiftAudioVolume() > 0;
+        if (!rehearseMode) {
+            rehearsalAudioFile = null;
+        }
+        boolean hasAudio = currentGiftAudioFile() != null && currentGiftAudioVolume() > 0;
         if (autoPlayAudio && hasAudio) {
             startGiftAudioPlayback(audioDelayMs);
         } else {
@@ -1237,16 +1246,17 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     }
 
     private void startGiftAudioPlayback(long delayMs) {
-        if (giftAudioPlayer == null || !prefs.hasGiftAudioFile()) {
+        File audioFile = currentGiftAudioFile();
+        if (giftAudioPlayer == null || audioFile == null) {
             giftAudioPlaying = false;
             updateGiftAudioPill();
             return;
         }
-        int vol = prefs.getGiftAudioVolume();
+        int vol = currentGiftAudioVolume();
         if (vol <= 0) {
             vol = 55;
         }
-        giftAudioPlayer.playDelayed(prefs.getGiftAudioFile(), vol, delayMs, new GiftAudioPlayer.StateListener() {
+        giftAudioPlayer.playDelayed(audioFile, vol, delayMs, new GiftAudioPlayer.StateListener() {
             @Override
             public void onAudioPlayingChanged(boolean playing) {
                 giftAudioPlaying = playing;
@@ -1255,8 +1265,24 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         });
     }
 
+    /** Audio for the gift screen currently shown: rehearsal cache while rehearsing, else the sealed gift's. */
+    private File currentGiftAudioFile() {
+        if (giftRehearseMode) {
+            File f = rehearsalAudioFile;
+            return (f != null && f.exists() && f.length() > 0) ? f : null;
+        }
+        return (prefs != null && prefs.hasGiftAudioFile()) ? prefs.getGiftAudioFile() : null;
+    }
+
+    private int currentGiftAudioVolume() {
+        if (giftRehearseMode) {
+            return rehearsalAudioVolume;
+        }
+        return prefs != null ? prefs.getGiftAudioVolume() : 0;
+    }
+
     private void handleGiftAudioPillTap() {
-        if (giftAudioPlayer == null || !prefs.hasGiftAudioFile()) {
+        if (giftAudioPlayer == null || currentGiftAudioFile() == null) {
             updateGiftAudioPill();
             return;
         }
@@ -1273,7 +1299,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (giftAudioPill == null) {
             return;
         }
-        boolean hasAudio = prefs != null && prefs.hasGiftAudioFile() && prefs.getGiftAudioVolume() > 0;
+        boolean hasAudio = currentGiftAudioFile() != null && currentGiftAudioVolume() > 0;
         if (!giftVisible || !hasAudio) {
             giftAudioPill.setVisibility(View.GONE);
             return;
@@ -1306,6 +1332,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         giftVisible = false;
         giftReplayMode = false;
         giftRehearseMode = false;
+        rehearsalAudioFile = null;
         giftAudioPlaying = false;
         if (giftAudioPlayer != null) {
             giftAudioPlayer.fadeOutAndStop(600L);

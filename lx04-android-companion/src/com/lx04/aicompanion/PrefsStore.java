@@ -17,6 +17,7 @@ public final class PrefsStore {
     private static final String KEY_PAIRED_HOST_ID = "paired_host_id";
     private static final String KEY_PAIRED_HOST_NAME = "paired_host_name";
     private static final String KEY_LAST_HOST_IP = "last_host_ip";
+    private static final String KEY_LAST_HOST_PORT = "last_host_port";
     private static final String KEY_MANUAL_HOST_IP = "manual_host_ip";
     private static final String KEY_BRIGHTNESS = "brightness";
     private static final String KEY_NIGHT_DIM = "night_dim";
@@ -74,11 +75,16 @@ public final class PrefsStore {
         return prefs.getString(KEY_LAST_HOST_IP, "");
     }
 
+    public int getLastHostPort() {
+        int port = prefs.getInt(KEY_LAST_HOST_PORT, 0);
+        return (port > 0 && port <= 65535) ? port : SyncClient.DEFAULT_PORT;
+    }
+
     public String getManualHostIp() {
         return prefs.getString(KEY_MANUAL_HOST_IP, "");
     }
 
-    public void setPairedHost(String hostId, String hostName, String hostIp) {
+    public void setPairedHost(String hostId, String hostName, String hostIp, int hostPort) {
         SharedPreferences.Editor ed = prefs.edit();
         if (hostId != null && !hostId.isEmpty()) {
             ed.putString(KEY_PAIRED_HOST_ID, hostId);
@@ -88,6 +94,9 @@ public final class PrefsStore {
         }
         if (hostIp != null && !hostIp.isEmpty() && !"127.0.0.1".equals(hostIp)) {
             ed.putString(KEY_LAST_HOST_IP, hostIp);
+            if (hostPort > 0 && hostPort <= 65535) {
+                ed.putInt(KEY_LAST_HOST_PORT, hostPort);
+            }
         }
         ed.apply();
     }
@@ -101,6 +110,7 @@ public final class PrefsStore {
                 .remove(KEY_PAIRED_HOST_ID)
                 .remove(KEY_PAIRED_HOST_NAME)
                 .remove(KEY_LAST_HOST_IP)
+                .remove(KEY_LAST_HOST_PORT)
                 .remove(KEY_MANUAL_HOST_IP)
                 .apply();
     }
@@ -216,6 +226,22 @@ public final class PrefsStore {
     public boolean hasGiftAudioFile() {
         File f = getGiftAudioFile();
         return f.exists() && f.length() > 0;
+    }
+
+    /** Throwaway audio used only by a live rehearsal; never touches the sealed gift's files. */
+    public File getRehearsalAudioFileForExt(String ext) {
+        String cleanExt = (ext == null || ext.trim().isEmpty()) ? "mp3" : ext.trim().toLowerCase();
+        return new File(appContext.getCacheDir(), "rehearsal_audio." + cleanExt);
+    }
+
+    public void clearRehearsalAudioFiles() {
+        for (String ext : GIFT_AUDIO_EXTS) {
+            File f = new File(appContext.getCacheDir(), "rehearsal_audio." + ext);
+            if (f.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
     }
 
     public void clearGiftAudioFiles() {

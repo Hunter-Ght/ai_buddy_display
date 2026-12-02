@@ -117,6 +117,8 @@ pub fn find_bundled_apk(resource_dir: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn run_adb_with_timeout(adb: &Path, args: &[&str], timeout: Duration) -> Result<String> {
+    use std::io::Read;
+
     let mut child = Command::new(adb)
         .args(args)
         .stdout(Stdio::piped())
@@ -124,22 +126,24 @@ fn run_adb_with_timeout(adb: &Path, args: &[&str], timeout: Duration) -> Result<
         .spawn()
         .with_context(|| format!("启动 adb 失败: {}", adb.display()))?;
 
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(_status) = child.try_wait()? {
-            let out = child.wait_with_output()?;
-            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-            if out.status.success() {
-                return Ok(stdout);
-            } else {
-                let detail = if !stderr.trim().is_empty() {
-                    stderr.trim()
-                } else {
-                    stdout.trim()
-                };
-                bail!("adb {:?} 执行失败: {}", args, detail);
+    // Drain both pipes on background threads; otherwise output larger than the OS pipe
+    // buffer (~64 KB, e.g. `dumpsys`) blocks adb from exiting and we would just time out.
+    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
             }
+            buf
+        })
+    }
+    let out_reader = drain(child.stdout.take());
+    let err_reader = drain(child.stderr.take());
+
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
         }
         if start.elapsed() >= timeout {
             let _ = child.kill();
@@ -147,6 +151,19 @@ fn run_adb_with_timeout(adb: &Path, args: &[&str], timeout: Duration) -> Result<
             bail!("adb {:?} 执行超时（{}s）", args, timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(40));
+    };
+
+    let stdout = String::from_utf8_lossy(&out_reader.join().unwrap_or_default()).to_string();
+    let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).to_string();
+    if status.success() {
+        Ok(stdout)
+    } else {
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        bail!("adb {:?} 执行失败: {}", args, detail);
     }
 }
 
@@ -397,10 +414,11 @@ pub fn ensure_usb_reverse_tunnel(
         bail!("未检测到已授权的 USB 设备");
     };
 
-    let spec = format!("tcp:{sync_port}");
+    let device_spec = format!("tcp:{LX04_SYNC_PORT}");
+    let host_spec = format!("tcp:{sync_port}");
     run_adb_with_timeout(
         &adb,
-        &["-s", &serial, "reverse", &spec, &spec],
+        &["-s", &serial, "reverse", &device_spec, &host_spec],
         Duration::from_secs(4),
     )?;
     Ok(serial)
@@ -570,10 +588,12 @@ where
     );
 
     emit("tunnel", 82, "正在打通 USB 极速专线（adb reverse）…");
-    let spec = format!("tcp:{sync_port}");
+    // The LX04 app always dials 127.0.0.1:47891; map it to whatever port the Mac server actually bound.
+    let device_spec = format!("tcp:{LX04_SYNC_PORT}");
+    let host_spec = format!("tcp:{sync_port}");
     run_adb_with_timeout(
         &adb,
-        &["-s", &target_serial, "reverse", &spec, &spec],
+        &["-s", &target_serial, "reverse", &device_spec, &host_spec],
         Duration::from_secs(5),
     )?;
 

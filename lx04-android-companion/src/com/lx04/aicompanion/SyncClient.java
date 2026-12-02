@@ -63,7 +63,7 @@ public final class SyncClient {
         void onFrameBitmap(long seq, Bitmap bitmap, String page, String theme);
         void onConfigChanged(int brightness, boolean nightDim, String standbyMode, boolean keepAwake);
         void onGiftSealed(String title, String signature, Bitmap giftBitmap, boolean hasAudio);
-        void onGiftRehearse(String title, String signature, Bitmap giftBitmap, boolean hasAudio, int volume);
+        void onGiftRehearse(String title, String signature, Bitmap giftBitmap, File rehearsalAudio, int volume);
         void onGiftCleared();
         void onSleep(String reason);
         void onChime(String kind, int volume);
@@ -318,7 +318,7 @@ public final class SyncClient {
             }
             String lastIp = prefs.getLastHostIp();
             if (lastIp != null && !lastIp.isEmpty() && (found == null || !lastIp.equals(found.ip))) {
-                HostTarget t = new HostTarget(lastIp, DEFAULT_PORT, "wifi", pairedId, pairedName, true, false);
+                HostTarget t = new HostTarget(lastIp, prefs.getLastHostPort(), "wifi", pairedId, pairedName, true, false);
                 if (tryHelloAndActivate(t)) {
                     return t;
                 }
@@ -395,7 +395,7 @@ public final class SyncClient {
             boolean hostGiftSealed = obj.optBoolean("gift_sealed", false);
 
             if (target.persistPairing && !"usb".equals(target.transport)) {
-                prefs.setPairedHost(hostId, hostName, target.ip);
+                prefs.setPairedHost(hostId, hostName, target.ip, target.port);
             }
 
             prefs.setBrightness(brightness);
@@ -417,7 +417,12 @@ public final class SyncClient {
                 boolean hasAudio = obj.optBoolean("gift_has_audio", false);
                 String audioExt = obj.optString("gift_audio_ext", "mp3");
                 int audioVol = obj.optInt("gift_audio_volume", prefs.getGiftAudioVolume());
-                handleGiftSeal(target, prefs.getGiftTitle(), prefs.getGiftSignature(), hasAudio, audioExt, audioVol);
+                String giftTitle = obj.optString("gift_title", "");
+                String giftSignature = obj.optString("gift_signature", "");
+                handleGiftSeal(target,
+                        giftTitle.isEmpty() ? prefs.getGiftTitle() : giftTitle,
+                        giftSignature.isEmpty() ? prefs.getGiftSignature() : giftSignature,
+                        hasAudio, audioExt, audioVol);
             } else if (!prefs.isGiftSealed() && frameSeq > 0L) {
                 fetchAndDeliverFrame(target.ip, target.port, frameSeq, page, theme);
             }
@@ -574,16 +579,28 @@ public final class SyncClient {
 
     private void handleGiftRehearse(HostTarget target, String title, String signature,
                                     boolean hasAudio, String audioExt, int audioVolume) {
+        // Rehearsal is a preview only: keep the card in memory and the audio in cache so it can
+        // never overwrite a sealed gift (gift_card.png / gift_audio.*) that "重温开箱贺卡" replays.
         byte[] pngBytes = downloadBytes("http://" + target.ip + ":" + target.port + "/lx04/gift", MAX_IMAGE_BYTES);
-        Bitmap giftBmp = null;
-        if (pngBytes != null && pngBytes.length > 0) {
-            if (writeFileAtomically(prefs.getGiftCardFile(), pngBytes)) {
-                giftBmp = decodeRgb565(pngBytes);
+        Bitmap giftBmp = (pngBytes != null && pngBytes.length > 0) ? decodeRgb565(pngBytes) : null;
+
+        prefs.clearRehearsalAudioFiles();
+        File rehearsalAudio = null;
+        if (hasAudio && audioVolume > 0) {
+            String cleanExt = (audioExt == null || audioExt.trim().isEmpty()) ? "mp3" : audioExt.trim().toLowerCase();
+            byte[] audioBytes = downloadBytes(
+                    "http://" + target.ip + ":" + target.port + "/lx04/gift_audio",
+                    MAX_AUDIO_BYTES
+            );
+            if (audioBytes != null && audioBytes.length > 0) {
+                File dest = prefs.getRehearsalAudioFileForExt(cleanExt);
+                if (writeFileAtomically(dest, audioBytes)) {
+                    rehearsalAudio = dest;
+                }
             }
         }
-        boolean audioSaved = syncGiftAudioFromHost(target, hasAudio, audioExt, audioVolume);
         // Do NOT lock gift_sealed or clear pairing during live rehearsal!
-        listener.onGiftRehearse(title, signature, giftBmp, audioSaved, audioVolume);
+        listener.onGiftRehearse(title, signature, giftBmp, rehearsalAudio, audioVolume);
     }
 
     private boolean syncGiftAudioFromHost(HostTarget target, boolean hasAudio, String audioExt, int audioVolume) {

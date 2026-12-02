@@ -195,7 +195,8 @@ impl AppController {
             filter_active_quotas(&core.quotas, &core.settings).len()
         };
         let gallery_count = self.gallery.load_items().len();
-        let settings = core.settings.clone();
+        let mut settings = core.settings.clone();
+        settings.gift_card = settings.gift_card.without_custom_audio_payload();
         let current_page = core.current_page;
         let quotas = core.quotas.clone();
         let preview_png_base64 = png_to_base64(&core.last_preview_png);
@@ -429,8 +430,14 @@ async fn get_snapshot(ctrl: State<'_, Arc<AppController>>) -> Result<AppSnapshot
 async fn save_settings(
     app: AppHandle,
     ctrl: State<'_, Arc<AppController>>,
-    settings: Settings,
+    mut settings: Settings,
 ) -> Result<AppSnapshot, String> {
+    {
+        let core = ctrl.core.read().await;
+        settings
+            .gift_card
+            .restore_custom_audio_from(&core.settings.gift_card);
+    }
     let autostart_desired = settings.launch_at_login;
     let host_name = settings.host_name.clone();
     let mode = settings.connection_mode;
@@ -1024,10 +1031,11 @@ async fn preview_gift_card(
 async fn push_gift_card(
     app: AppHandle,
     ctrl: State<'_, Arc<AppController>>,
-    gift_card: GiftCardConfig,
+    mut gift_card: GiftCardConfig,
 ) -> Result<AppSnapshot, String> {
     {
         let mut core = ctrl.core.write().await;
+        gift_card.restore_custom_audio_from(&core.settings.gift_card);
         core.settings.gift_card = gift_card;
         core.current_page = PageKind::GiftCard;
         let _ = core.settings.save();
@@ -1044,8 +1052,22 @@ fn list_gift_music_cmd() -> Vec<crate::gift_audio::GiftMusicTrackInfo> {
 }
 
 #[tauri::command]
-fn get_gift_music_preview_cmd(music_id: String) -> Result<String, String> {
-    crate::gift_audio::builtin_track_data_url(music_id.trim())
+async fn get_gift_music_preview_cmd(
+    ctrl: State<'_, Arc<AppController>>,
+    music_id: String,
+) -> Result<String, String> {
+    let id = music_id.trim();
+    if id == "custom" {
+        let core = ctrl.core.read().await;
+        return core
+            .settings
+            .gift_card
+            .custom_audio_base64
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "还没有导入自定义开箱音乐".to_string());
+    }
+    crate::gift_audio::builtin_track_data_url(id)
         .ok_or_else(|| format!("未找到内置开箱音乐：{music_id}"))
 }
 
@@ -1069,8 +1091,12 @@ async fn import_custom_gift_audio_cmd(
 async fn seal_gift_card_to_lx04(
     app: AppHandle,
     ctrl: State<'_, Arc<AppController>>,
-    gift_card: GiftCardConfig,
+    mut gift_card: GiftCardConfig,
 ) -> Result<AppSnapshot, String> {
+    {
+        let core = ctrl.core.read().await;
+        gift_card.restore_custom_audio_from(&core.settings.gift_card);
+    }
     let title = gift_card.title.clone();
     let signature = gift_card.signature.clone();
     let resolved_audio = crate::gift_audio::resolve_gift_audio_payload(&gift_card);
@@ -1120,8 +1146,12 @@ async fn seal_gift_card_to_lx04(
 async fn rehearse_gift_on_lx04(
     app: AppHandle,
     ctrl: State<'_, Arc<AppController>>,
-    gift_card: GiftCardConfig,
+    mut gift_card: GiftCardConfig,
 ) -> Result<AppSnapshot, String> {
+    {
+        let core = ctrl.core.read().await;
+        gift_card.restore_custom_audio_from(&core.settings.gift_card);
+    }
     let title = gift_card.title.clone();
     let signature = gift_card.signature.clone();
     let resolved_audio = crate::gift_audio::resolve_gift_audio_payload(&gift_card);
@@ -1738,8 +1768,7 @@ pub fn run() {
 
             let ctrl_tray = controller.clone();
             let _tray = TrayIconBuilder::with_id("lx04-tray")
-                .icon(tray_image)
-                .icon_as_template(true)
+                .icon_templated(tray_image)
                 .tooltip("小爱 LX04 AI 桌搭伴侣")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(true)

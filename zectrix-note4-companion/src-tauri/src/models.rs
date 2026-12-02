@@ -625,6 +625,29 @@ impl Default for GiftCardConfig {
     }
 }
 
+impl GiftCardConfig {
+    /// Copy without the (up to ~7 MB) custom audio data URL, for payloads that go to the
+    /// webview on every state update. `custom_audio_name` stays so the UI still knows it exists.
+    pub fn without_custom_audio_payload(&self) -> Self {
+        Self {
+            custom_audio_base64: None,
+            ..self.clone()
+        }
+    }
+
+    /// The webview never receives the stored custom audio bytes, so configs it sends back carry
+    /// only the name. Re-attach the stored audio when the name still matches; a cleared name
+    /// (or a freshly imported file that carries its own bytes) wins.
+    pub fn restore_custom_audio_from(&mut self, existing: &GiftCardConfig) {
+        if self.custom_audio_base64.is_none()
+            && self.custom_audio_name.is_some()
+            && self.custom_audio_name == existing.custom_audio_name
+        {
+            self.custom_audio_base64 = existing.custom_audio_base64.clone();
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -1022,4 +1045,49 @@ pub fn format_date_cn(ts: i64) -> String {
             format!("{} {}", local.format("%m月%d日"), wk)
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod gift_custom_audio_tests {
+    use super::GiftCardConfig;
+
+    fn stored() -> GiftCardConfig {
+        GiftCardConfig {
+            music_id: "custom".into(),
+            custom_audio_name: Some("song.mp3".into()),
+            custom_audio_base64: Some("data:audio/mpeg;base64,AAAA".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn snapshot_copy_drops_audio_bytes_but_keeps_name() {
+        let slim = stored().without_custom_audio_payload();
+        assert_eq!(slim.custom_audio_base64, None);
+        assert_eq!(slim.custom_audio_name.as_deref(), Some("song.mp3"));
+    }
+
+    #[test]
+    fn saving_slim_config_keeps_stored_audio() {
+        let mut incoming = stored().without_custom_audio_payload();
+        incoming.restore_custom_audio_from(&stored());
+        assert_eq!(incoming, stored());
+    }
+
+    #[test]
+    fn clearing_or_replacing_audio_is_respected() {
+        let mut cleared = stored().without_custom_audio_payload();
+        cleared.custom_audio_name = None;
+        cleared.restore_custom_audio_from(&stored());
+        assert_eq!(cleared.custom_audio_base64, None);
+
+        let mut replaced = stored();
+        replaced.custom_audio_name = Some("song.mp3".into());
+        replaced.custom_audio_base64 = Some("data:audio/mpeg;base64,BBBB".into());
+        replaced.restore_custom_audio_from(&stored());
+        assert_eq!(
+            replaced.custom_audio_base64.as_deref(),
+            Some("data:audio/mpeg;base64,BBBB")
+        );
+    }
 }

@@ -100,9 +100,7 @@ struct GiftSlot {
     audio_mime: String,
     audio_ext: String,
     audio_volume: u8,
-    #[allow(dead_code)]
     title: String,
-    #[allow(dead_code)]
     signature: String,
 }
 
@@ -112,6 +110,8 @@ pub struct Lx04SyncServer {
     sync_port: AtomicU64,
     frame_seq: AtomicU64,
     conn_gen: AtomicU64,
+    /// Seq of the last real (non-rehearsal) seal; rehearsals also overwrite `latest_gift`.
+    sealed_gift_seq: AtomicU64,
     latest_frame: RwLock<FrameSlot>,
     latest_gift: RwLock<Option<GiftSlot>>,
     config: RwLock<Lx04RuntimeConfig>,
@@ -134,6 +134,7 @@ impl Lx04SyncServer {
             sync_port: AtomicU64::new(DEFAULT_LX04_SYNC_PORT as u64),
             frame_seq: AtomicU64::new(0),
             conn_gen: AtomicU64::new(0),
+            sealed_gift_seq: AtomicU64::new(0),
             latest_frame: RwLock::new(FrameSlot {
                 seq: 0,
                 png: Vec::new(),
@@ -248,6 +249,7 @@ impl Lx04SyncServer {
                 signature: signature.clone(),
             });
         }
+        self.sealed_gift_seq.store(seq, Ordering::SeqCst);
         {
             self.config.write().await.gift_sealed = true;
         }
@@ -300,6 +302,52 @@ impl Lx04SyncServer {
         });
         let _ = self.event_tx.send(format!("{msg}\n"));
         seq
+    }
+
+    /// Lines that bring a client that lagged behind the broadcast channel back to current state.
+    async fn resync_lines(&self, gift_seq_seen: u64) -> Vec<String> {
+        let mut lines = Vec::new();
+        let cfg = self.config.read().await.clone();
+        lines.push(format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "config",
+                "brightness": cfg.brightness.clamp(5, 100),
+                "night_dim": cfg.night_dim,
+                "standby_mode": cfg.standby_mode,
+                "keep_awake": cfg.keep_awake,
+            })
+        ));
+        if cfg.gift_sealed {
+            if let Some(g) = self.latest_gift.read().await.as_ref() {
+                let sealed_seq = self.sealed_gift_seq.load(Ordering::SeqCst);
+                if g.seq == sealed_seq && sealed_seq > gift_seq_seen {
+                    lines.push(format!(
+                        "{}\n",
+                        serde_json::json!({
+                            "type": "gift_seal",
+                            "title": g.title,
+                            "signature": g.signature,
+                            "frame_seq": g.seq,
+                            "has_audio": g.audio.is_some(),
+                            "audio_ext": g.audio_ext,
+                            "audio_volume": g.audio_volume,
+                        })
+                    ));
+                }
+            }
+        }
+        let frame = self.latest_frame.read().await;
+        lines.push(format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "frame",
+                "seq": frame.seq,
+                "page": frame.page,
+                "theme": frame.theme,
+            })
+        ));
+        lines
     }
 
     pub async fn clear_gift_card(&self) {
@@ -417,10 +465,17 @@ async fn handle_hello(
     let cfg = srv.config.read().await.clone();
     let frame = srv.latest_frame.read().await;
     let gift = srv.latest_gift.read().await;
-    let (gift_has_audio, gift_audio_ext, gift_audio_volume) = match gift.as_ref() {
-        Some(g) => (g.audio.is_some(), g.audio_ext.clone(), g.audio_volume),
-        None => (false, "mp3".to_string(), 0),
-    };
+    let (gift_has_audio, gift_audio_ext, gift_audio_volume, gift_title, gift_signature) =
+        match gift.as_ref() {
+            Some(g) => (
+                g.audio.is_some(),
+                g.audio_ext.clone(),
+                g.audio_volume,
+                g.title.clone(),
+                g.signature.clone(),
+            ),
+            None => (false, "mp3".to_string(), 0, String::new(), String::new()),
+        };
     Json(serde_json::json!({
         "protocol": 2,
         "host_id": srv.host_id,
@@ -434,6 +489,8 @@ async fn handle_hello(
         "gift_has_audio": gift_has_audio,
         "gift_audio_ext": gift_audio_ext,
         "gift_audio_volume": gift_audio_volume,
+        "gift_title": gift_title,
+        "gift_signature": gift_signature,
         "page": frame.page,
         "theme": frame.theme,
     }))
@@ -446,6 +503,8 @@ struct StreamState {
     rx: broadcast::Receiver<String>,
     ping_interval: tokio::time::Interval,
     initial_lines: Vec<String>,
+    /// Seq of the last sealed gift this client is known to have received (hello / stream).
+    gift_seq_seen: u64,
 }
 
 impl Drop for StreamState {
@@ -554,6 +613,7 @@ async fn handle_events(
         rx: srv.event_tx.subscribe(),
         ping_interval,
         initial_lines,
+        gift_seq_seen: srv.sealed_gift_seq.load(Ordering::SeqCst),
     };
 
     let body_stream = stream::unfold(stream_state, |mut st| async move {
@@ -565,15 +625,22 @@ async fn handle_events(
                 res = st.rx.recv() => {
                     match res {
                         Ok(line) => {
+                            if line.contains("\"type\":\"gift_seal\"") {
+                                st.gift_seq_seen = st.srv.sealed_gift_seq.load(Ordering::SeqCst);
+                            }
                             return Some((Ok::<Bytes, std::io::Error>(Bytes::from(line)), st));
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
-                            let seq = st.srv.frame_seq.load(Ordering::SeqCst);
-                            let catchup = serde_json::json!({
-                                "type": "frame",
-                                "seq": seq,
-                            });
-                            return Some((Ok::<Bytes, std::io::Error>(Bytes::from(format!("{catchup}\n"))), st));
+                            // Events were dropped: resend current state (config, a missed gift seal,
+                            // latest frame) instead of only the frame, so nothing important is lost.
+                            let mut lines = st.srv.resync_lines(st.gift_seq_seen).await;
+                            st.gift_seq_seen = st.srv.sealed_gift_seq.load(Ordering::SeqCst);
+                            lines.reverse();
+                            st.initial_lines = lines;
+                            if let Some(line) = st.initial_lines.pop() {
+                                return Some((Ok::<Bytes, std::io::Error>(Bytes::from(line)), st));
+                            }
+                            continue;
                         }
                         Err(broadcast::error::RecvError::Closed) => return None,
                     }
@@ -740,8 +807,31 @@ fn resolve_client_ip(reported: Option<&str>, peer: SocketAddr, transport: &str) 
     peer.ip().to_string()
 }
 
-/// Discovers this Mac's non-loopback LAN IPv4 addresses (fast, zero external crate dependencies).
+/// This Mac's non-loopback LAN IPv4 addresses, cached for a few seconds.
+/// Called from every state snapshot (~1/s while an agent works) and every UDP beacon,
+/// so avoid spawning `/sbin/ifconfig` each time.
 pub fn list_local_lan_ips() -> Vec<String> {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static CACHE: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+    const TTL: Duration = Duration::from_secs(10);
+
+    if let Ok(guard) = CACHE.lock() {
+        if let Some((at, ips)) = guard.as_ref() {
+            if at.elapsed() < TTL {
+                return ips.clone();
+            }
+        }
+    }
+    let ips = probe_local_lan_ips();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((Instant::now(), ips.clone()));
+    }
+    ips
+}
+
+/// Discovers this Mac's non-loopback LAN IPv4 addresses (fast, zero external crate dependencies).
+fn probe_local_lan_ips() -> Vec<String> {
     let mut ips: Vec<String> = Vec::new();
 
     // Fast primary route probe (doesn't transmit any packets on macOS)

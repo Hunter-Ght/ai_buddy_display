@@ -441,6 +441,7 @@ fn main() -> anyhow::Result<()> {
                     signature: "送给最好的拍档 · 2026".into(),
                     frame: GiftCardFrame::BotanicalInk,
                     photo_base64: None,
+                    ..Default::default()
                 },
                 demo_mode: false,
             },
@@ -565,6 +566,7 @@ fn main() -> anyhow::Result<()> {
                             signature: sig.to_string(),
                             frame,
                             photo_base64: with_photo.then(|| photo.clone()),
+                            ..Default::default()
                         },
                         demo_mode: false,
                     },

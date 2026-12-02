@@ -953,7 +953,11 @@ export default function App() {
     try {
       let dataUrl: string | undefined;
       if (musicId === "custom") {
+        // Saved custom audio is kept on the Mac side and only fetched when previewing.
         dataUrl = giftDraft.custom_audio_base64 ?? undefined;
+        if (!dataUrl && giftDraft.custom_audio_name) {
+          dataUrl = await invoke<string>("get_gift_music_preview_cmd", { musicId: "custom" });
+        }
         if (!dataUrl) {
           showToast("请先导入一首本地音频文件");
           return;
@@ -2677,7 +2681,7 @@ export default function App() {
                           </label>
                         </div>
                         <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
-                          {giftDraft.custom_audio_base64 && (
+                          {(giftDraft.custom_audio_base64 || giftDraft.custom_audio_name) && (
                             <button
                               type="button"
                               className={`btn ${playingMusicId === "custom" ? "btn-accent" : ""}`}
@@ -2702,7 +2706,7 @@ export default function App() {
                               onChange={handleCustomAudioUpload}
                             />
                           </label>
-                          {giftDraft.custom_audio_base64 && (
+                          {(giftDraft.custom_audio_base64 || giftDraft.custom_audio_name) && (
                             <button
                               type="button"
                               className="btn btn-ghost"

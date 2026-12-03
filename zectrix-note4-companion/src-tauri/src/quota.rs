@@ -28,6 +28,7 @@ impl QuotaRegistry {
                 }),
                 Box::new(AntigravityQuotaProvider {
                     gemini_home: home.join(".gemini"),
+                    find_agy: find_agy_binary,
                 }),
                 Box::new(CindyQuotaProvider { home: home.clone() }),
                 Box::new(ClaudeCodeQuotaProvider {
@@ -255,6 +256,9 @@ fn parse_codex_window(v: &Value, default_label: &str) -> Option<QuotaWindow> {
 
 pub struct AntigravityQuotaProvider {
     pub gemini_home: PathBuf,
+    /// Locates the `agy` CLI on each probe (so a CLI installed after launch is picked up).
+    /// Injectable so tests never reach the real signed-in account.
+    pub find_agy: fn() -> Option<PathBuf>,
 }
 
 impl QuotaProvider for AntigravityQuotaProvider {
@@ -265,7 +269,7 @@ impl QuotaProvider for AntigravityQuotaProvider {
     fn probe(&self) -> ProviderQuota {
         let now = Utc::now().timestamp();
         let agy_dir = self.gemini_home.join("antigravity");
-        let agy_bin = find_agy_binary();
+        let agy_bin = (self.find_agy)();
         let installed = agy_dir.is_dir() || agy_bin.is_some();
 
         if !installed {
@@ -356,7 +360,10 @@ fn probe_agy_cli_usage(agy_bin: &Path, now: i64) -> Option<ProviderQuota> {
 
     if let Ok(guard) = LAST.lock() {
         if let Some((at, cached)) = guard.as_ref() {
-            if now - at < MIN_INTERVAL_SECS {
+            // A failed probe (offline, not signed in yet) is retried after a minute instead of
+            // hiding the quota for the full 10 minutes.
+            let ttl = if cached.is_some() { MIN_INTERVAL_SECS } else { 60 };
+            if now - at < ttl {
                 return cached.clone();
             }
         }
@@ -427,9 +434,7 @@ fn parse_agy_usage_json(v: &Value, now: i64) -> Option<ProviderQuota> {
                 .or_else(|| g["label"].as_str())
                 .or_else(|| g["id"].as_str())
                 .unwrap_or("");
-            let pct = extract_agy_remaining_pct(g);
-            let Some(rem) = pct else { continue };
-            let resets_at = extract_agy_reset_ts(g, now);
+            let Some((rem, resets_at)) = agy_group_remaining(g, now) else { continue };
 
             let lower = raw_name.to_ascii_lowercase();
             if lower.contains("gemini") && gemini_win.is_none() {
@@ -510,6 +515,25 @@ fn parse_agy_usage_json(v: &Value, now: i64) -> Option<ProviderQuota> {
         updated_at: now,
         status_reason: "来自 agy CLI 查询".into(),
     })
+}
+
+/// Real `agy /usage` output nests the numbers one level down:
+/// `groups[].buckets[] = { window, remaining_fraction, reset_time, disabled? }`.
+/// A group can carry several windows (e.g. 5h + weekly); the tightest one is what the user
+/// actually runs into, so report the bucket with the lowest remaining share. Older/flat shapes
+/// that put the fields directly on the group are still accepted.
+fn agy_group_remaining(g: &Value, now: i64) -> Option<(f32, Option<i64>)> {
+    if let Some(buckets) = g["buckets"].as_array() {
+        let best = buckets
+            .iter()
+            .filter(|b| !b["disabled"].as_bool().unwrap_or(false))
+            .filter_map(|b| extract_agy_remaining_pct(b).map(|r| (r, extract_agy_reset_ts(b, now))))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if best.is_some() {
+            return best;
+        }
+    }
+    extract_agy_remaining_pct(g).map(|r| (r, extract_agy_reset_ts(g, now)))
 }
 
 fn extract_agy_remaining_pct(g: &Value) -> Option<f32> {
@@ -913,6 +937,7 @@ mod tests {
         };
         let agy = AntigravityQuotaProvider {
             gemini_home: home.join(".gemini_missing"),
+            find_agy: || None,
         };
         let claude = ClaudeCodeQuotaProvider {
             claude_home: home.join(".claude_missing"),
@@ -1051,6 +1076,33 @@ mod tests {
         assert_eq!(q.primary.as_ref().unwrap().remaining_rounded(), 74);
         assert_eq!(q.secondary.as_ref().unwrap().label, "Claude/GPT");
         assert_eq!(q.secondary.as_ref().unwrap().remaining_rounded(), 51);
+    }
+
+    #[test]
+    fn antigravity_parses_real_agy_usage_buckets() {
+        // Verbatim shape of `agy -p /usage --output-format json` (2026-12).
+        let now = 1_795_880_000;
+        let payload: Value = serde_json::json!({
+            "status": "SUCCESS", "num_turns": 0,
+            "command": { "name": "usage", "data": { "groups": [
+                { "name": "Gemini Models", "buckets": [
+                    { "id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.8, "reset_time": "2026-12-10T14:10:42Z" },
+                    { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.35, "reset_time": "2026-12-03T10:00:00Z" }
+                ]},
+                { "name": "Claude and GPT Models", "buckets": [
+                    { "id": "x", "window": "weekly", "remaining_fraction": 1, "reset_time": "2026-12-10T14:10:42Z" }
+                ]}
+            ]}}
+        });
+        let q = parse_agy_usage_json(&payload, now).unwrap();
+        assert!(q.active);
+        let p = q.primary.as_ref().unwrap();
+        assert_eq!(p.label, "Gemini");
+        assert_eq!(p.remaining_rounded(), 35);
+        assert!(p.resets_at.is_some());
+        let s = q.secondary.as_ref().unwrap();
+        assert_eq!(s.label, "Claude/GPT");
+        assert_eq!(s.remaining_rounded(), 100);
     }
 
     #[test]

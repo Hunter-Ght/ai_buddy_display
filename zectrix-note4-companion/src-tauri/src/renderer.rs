@@ -475,13 +475,22 @@ fn select_primary_and_active_tasks(tasks: &[AgentTask]) -> (Vec<&AgentTask>, Opt
         .filter(|t| matches!(t.status, AgentStatus::Working | AgentStatus::Waiting))
         .collect();
 
-    // Priority: Waiting -> Working -> Unacknowledged Done -> Latest Error -> Latest Done
+    // Priority: Waiting -> Working -> unacknowledged Done/Error (newest first) -> newest task.
+    // An error the user already confirmed must not outrank newer finished work.
     let hero = tasks
         .iter()
         .find(|t| t.status == AgentStatus::Waiting)
         .or_else(|| tasks.iter().find(|t| t.status == AgentStatus::Working))
-        .or_else(|| tasks.iter().find(|t| t.status == AgentStatus::Done && !t.acknowledged))
-        .or_else(|| tasks.iter().find(|t| t.status == AgentStatus::Error))
+        .or_else(|| {
+            tasks.iter().find(|t| {
+                matches!(t.status, AgentStatus::Done | AgentStatus::Error) && !t.acknowledged
+            })
+        })
+        .or_else(|| {
+            tasks
+                .iter()
+                .find(|t| !(t.status == AgentStatus::Error && t.acknowledged))
+        })
         .or_else(|| tasks.first());
 
     (active, hero)

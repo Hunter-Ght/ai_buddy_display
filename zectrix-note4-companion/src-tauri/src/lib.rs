@@ -355,13 +355,13 @@ impl AppController {
         {
             let mut core = self.core.write().await;
             for task in &mut core.tasks {
-                if task.status == AgentStatus::Done {
+                if matches!(task.status, AgentStatus::Done | AgentStatus::Error) {
                     task.acknowledged = true;
                 }
             }
             if let Some(demo) = &mut core.demo_tasks {
                 for task in demo {
-                    if task.status == AgentStatus::Done {
+                    if matches!(task.status, AgentStatus::Done | AgentStatus::Error) {
                         task.acknowledged = true;
                     }
                 }

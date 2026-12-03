@@ -376,7 +376,13 @@ LIMIT 6;
             if prev == Some(&state_sig) {
                 continue;
             }
+            // An expired error only matters to clear a task we already put on screen as Error;
+            // a session never shown before should not appear just to say "idle".
+            let first_sight = prev.is_none();
             self.seen.insert(session_id.to_string(), state_sig);
+            if status == AgentStatus::Idle && first_sight {
+                continue;
+            }
 
             // On initial seed, only surface sessions active in the last 24 hours
             if !self.seeded && age_secs > 86_400 {
@@ -418,6 +424,9 @@ LIMIT 6;
         events
     }
 }
+
+/// How long a Cindy turn that ended in an error is still shown as an error.
+pub const ERROR_STALE_SECS: i64 = 30 * 60;
 
 pub fn map_cindy_state(
     last_role: &str,
@@ -488,6 +497,11 @@ pub fn map_cindy_state(
             Some((AgentStatus::Done, "done", detail))
         }
         "error" => {
+            // A failed turn that nobody followed up on is history, not a live fault. Without this
+            // an error from last night kept the screen on "卡住了" long after Cindy went idle.
+            if age_secs > ERROR_STALE_SECS {
+                return Some((AgentStatus::Idle, "idle", "上次执行异常，已过期".into()));
+            }
             let err = extract_message_snippet(last_content, 48);
             let detail = if err.is_empty() {
                 "本轮执行遇到异常".into()
@@ -611,6 +625,16 @@ mod tests {
         let (st4, _, detail4) = map_cindy_state("assistant", "ok", "", 2, 10).unwrap();
         assert_eq!(st4, AgentStatus::Working);
         assert!(detail4.contains("2 个子任务"));
+    }
+
+    #[test]
+    fn cindy_errors_expire_instead_of_sticking_forever() {
+        let raw = r#"{"message":"ACP session/prompt failed (-32603): NOT_FOUND"}"#;
+        let (fresh, _, _) = map_cindy_state("error", raw, "", 0, 60).unwrap();
+        assert_eq!(fresh, AgentStatus::Error);
+        let (old, ev, _) = map_cindy_state("error", raw, "", 0, ERROR_STALE_SECS + 1).unwrap();
+        assert_eq!(old, AgentStatus::Idle);
+        assert_eq!(ev, "idle");
     }
 
     #[test]

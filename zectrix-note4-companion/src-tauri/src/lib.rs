@@ -191,14 +191,8 @@ impl AppController {
         color_mode: crate::models::DisplayColorMode,
         hero_hint: Option<Vec<u8>>,
     ) {
-        let gallery_png = self.scene_gallery_png(color_mode).await;
-        let renderer = self.renderer.clone();
-        let built = tokio::task::spawn_blocking(move || {
-            crate::scene::build(&ctx, &renderer, color_mode, gallery_png, hero_hint)
-        })
-        .await;
-        match built {
-            Ok(Ok(out)) => {
+        match self.build_scene(ctx, color_mode, hero_hint).await {
+            Ok(out) => {
                 self.device
                     .send(DeviceCommand::PushScene {
                         json: out.json,
@@ -207,9 +201,36 @@ impl AppController {
                     })
                     .await;
             }
-            Ok(Err(e)) => tracing::warn!("scene build failed: {e}"),
-            Err(e) => tracing::warn!("scene task failed: {e}"),
+            Err(e) => tracing::warn!("scene build failed: {e}"),
         }
+    }
+
+    async fn build_scene(
+        &self,
+        ctx: RenderContext,
+        color_mode: crate::models::DisplayColorMode,
+        hero_hint: Option<Vec<u8>>,
+    ) -> anyhow::Result<crate::scene::SceneOutput> {
+        let gallery_png = self.scene_gallery_png(color_mode).await;
+        let renderer = self.renderer.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::scene::build(&ctx, &renderer, color_mode, gallery_png, hero_hint)
+        })
+        .await?
+    }
+
+    /// The same scene the speaker gets, for the Mac app's live preview.
+    pub async fn scene_preview(&self) -> anyhow::Result<serde_json::Value> {
+        let ctx = self.build_render_context().await;
+        let color_mode = self.core.read().await.settings.display_color_mode;
+        let out = self.build_scene(ctx, color_mode, None).await?;
+        let scene: serde_json::Value = serde_json::from_slice(&out.json)?;
+        let layers: serde_json::Map<String, serde_json::Value> = out
+            .layers
+            .into_iter()
+            .map(|(k, png)| (k, serde_json::Value::String(png_to_base64(&png))))
+            .collect();
+        Ok(serde_json::json!({ "scene": scene, "layers": layers }))
     }
 
     /// Active gallery picture for the scene's photo page, re-rendered only when it changes.
@@ -727,6 +748,21 @@ async fn refresh_now(
     let snap = ctrl.snapshot().await;
     let _ = app.emit("state-updated", &snap);
     Ok(snap)
+}
+
+#[tauri::command]
+async fn get_scene_preview(
+    ctrl: State<'_, Arc<AppController>>,
+) -> Result<serde_json::Value, String> {
+    ctrl.scene_preview().await.map_err(|e| e.to_string())
+}
+
+/// Character art (stickers / blink patches) for the preview, as base64 PNG.
+#[tauri::command]
+fn get_scene_asset(name: String) -> Result<String, String> {
+    crate::renderer::mascot::asset_bytes(&name)
+        .map(png_to_base64)
+        .ok_or_else(|| format!("unknown asset {name}"))
 }
 
 #[tauri::command]
@@ -2204,6 +2240,8 @@ pub fn run() {
         uninstall_lx04_usb,
         refresh_now,
         set_page,
+        get_scene_preview,
+        get_scene_asset,
         cycle_page,
         press_confirm,
         inspect_hooks_cmd,

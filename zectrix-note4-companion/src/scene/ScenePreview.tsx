@@ -1,0 +1,385 @@
+// Live preview of what the LX04 shows with the v2.2 speaker app: the same scene, pages, swipe
+// physics and character animation, drawn on a canvas inside the Mac app's device mockup.
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { parseScene, Scene } from "./model";
+import { clamp, isLight, rgba, Spring } from "./motion";
+import { CompanionPage, H, HeroPage, ImagePage, Page, QuotaPage, TodayPage, W } from "./pages";
+
+export const PAGE_LABELS: Record<string, string> = {
+  hero: "总览",
+  today: "今天",
+  quota: "额度",
+  companion: "陪伴",
+  gallery: "画廊",
+};
+
+export interface ScenePreviewHandle {
+  goTo(key: string, animate?: boolean): void;
+  step(direction: number): void;
+}
+
+interface Props {
+  /** Changes whenever the Mac state changes, so the scene is re-fetched. */
+  refreshKey: string;
+  onDoubleTap?: () => void;
+  onVerticalSwipe?: (direction: number) => void;
+  onPageChange?: (key: string, keys: string[]) => void;
+}
+
+const DOUBLE_TAP_MS = 280;
+const LONG_PRESS_MS = 520;
+const DOTS_HOLD_MS = 1600;
+
+export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function ScenePreview(
+  { refreshKey, onDoubleTap, onVerticalSwipe, onPageChange },
+  ref,
+) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+
+  // Everything the animation loop touches lives in a mutable ref (no React re-renders per frame).
+  const st = useRef({
+    pages: {
+      hero: new HeroPage(),
+      today: new TodayPage(),
+      quota: new QuotaPage(),
+      companion: new CompanionPage(),
+      gallery: new ImagePage(),
+    } as Record<string, Page>,
+    keys: [] as string[],
+    scene: null as Scene | null,
+    position: 0,
+    settled: 0,
+    spring: new Spring(0, 230, 28),
+    mode: "idle" as "idle" | "pending" | "drag_h" | "drag_v",
+    downX: 0,
+    downY: 0,
+    dragStart: 0,
+    samples: [] as { x: number; t: number }[],
+    longPressTimer: 0 as number | ReturnType<typeof setTimeout>,
+    longPressFired: false,
+    singleTapAt: -1,
+    dotsShownAt: -1,
+    lastStep: 0,
+  });
+  const cbs = useRef({ onDoubleTap, onVerticalSwipe, onPageChange });
+  cbs.current = { onDoubleTap, onVerticalSwipe, onPageChange };
+
+  const n = () => st.current.keys.length;
+  const delta = (i: number) => {
+    const count = n();
+    let d = i - st.current.position;
+    if (count <= 1) return d;
+    d = d % count;
+    if (d > count / 2) d -= count;
+    else if (d <= -count / 2) d += count;
+    return d;
+  };
+
+  const settle = useCallback(() => {
+    const s = st.current;
+    const count = n();
+    if (!count) return;
+    const idx = ((Math.round(s.position) % count) + count) % count;
+    s.position = idx;
+    s.spring.snap(idx);
+    const changed = idx !== s.settled;
+    s.settled = idx;
+    s.dotsShownAt = performance.now();
+    if (changed) {
+      s.pages[s.keys[idx]].onEnter();
+      cbs.current.onPageChange?.(s.keys[idx], s.keys);
+    }
+  }, []);
+
+  const animateTo = useCallback((target: number, velocity = 0) => {
+    const s = st.current;
+    s.spring.target = target;
+    s.spring.velocity = velocity;
+    s.lastStep = 0;
+    s.dotsShownAt = performance.now();
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    goTo(key: string, animate = true) {
+      const s = st.current;
+      const idx = s.keys.indexOf(key);
+      if (idx < 0) return;
+      if (!animate) {
+        s.position = idx;
+        s.spring.snap(idx);
+        settle();
+        return;
+      }
+      const count = n();
+      animateTo(idx + Math.round((s.position - idx) / count) * count);
+    },
+    step(direction: number) {
+      const s = st.current;
+      if (n() > 1) animateTo(Math.round(s.position) + (direction >= 0 ? 1 : -1));
+    },
+  }));
+
+  // Fetch the scene whenever the Mac state changes (at most every 1.5 s: while an agent works
+  // the Mac re-renders every second, but the scene only really changes on events).
+  const lastFetch = useRef(0);
+  useEffect(() => {
+    let cancelled = false;
+    const wait = Math.max(0, lastFetch.current + 1500 - performance.now());
+    const timer = setTimeout(() => {
+    lastFetch.current = performance.now();
+    invoke<unknown>("get_scene_preview")
+      .then((payload) => {
+        if (cancelled) return;
+        const scene = parseScene(payload);
+        const s = st.current;
+        const first = !s.scene;
+        const keys = scene.pages.filter((k) => s.pages[k]);
+        const currentKey = s.keys[s.settled];
+        if (keys.join() !== s.keys.join()) {
+          s.keys = keys;
+          const idx = Math.max(0, currentKey ? keys.indexOf(currentKey) : 0);
+          s.settled = idx;
+          s.position = idx;
+          s.spring.snap(idx);
+          cbs.current.onPageChange?.(keys[idx], keys);
+        }
+        keys.forEach((k) => s.pages[k].bind(scene, !first));
+        if (first) s.pages[keys[s.settled]]?.onEnter();
+        s.scene = scene;
+        setError(null);
+        setReady(true);
+      })
+      .catch((e) => !cancelled && setError(String(e)));
+    }, wait);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [refreshKey]);
+
+  // Animation loop.
+  useEffect(() => {
+    let raf = 0;
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const canvas = canvasRef.current;
+      const s = st.current;
+      if (!canvas || !s.scene || !s.keys.length) return;
+      const dpr = window.devicePixelRatio || 1;
+      const cw = canvas.clientWidth;
+      const ch = canvas.clientHeight;
+      if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+        canvas.width = Math.round(cw * dpr);
+        canvas.height = Math.round(ch * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const now = performance.now();
+
+      if (s.mode !== "drag_h" && !s.spring.atRest()) {
+        const dt = s.lastStep === 0 ? 0.016 : (now - s.lastStep) / 1000;
+        s.lastStep = now;
+        const moving = s.spring.step(dt);
+        s.position = s.spring.value;
+        if (!moving) {
+          s.lastStep = 0;
+          settle();
+        }
+      }
+
+      const scale = Math.min(canvas.width / W, canvas.height / H);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(scale, 0, 0, scale, (canvas.width - W * scale) / 2, (canvas.height - H * scale) / 2);
+
+      // Back page first (sliding away), then the front one on top.
+      const order = s.keys
+        .map((k, i) => ({ k, d: n() === 1 ? 0 : delta(i) }))
+        .filter((e) => Math.abs(e.d) < 0.999)
+        .sort((a, b) => a.d - b.d);
+      const hero = s.pages.hero as HeroPage;
+      const comp = s.pages.companion as CompanionPage;
+      hero.setActive(order.some((e) => e.k === "hero"));
+      comp.setActive(order.some((e) => e.k === "companion"));
+      for (const { k, d } of order) {
+        const page = s.pages[k];
+        ctx.save();
+        if (d >= 0) {
+          ctx.translate(d * W, 0);
+        } else {
+          const a = -d;
+          const sc = 1 - 0.06 * a;
+          ctx.translate(-a * W * 0.3 + (W * (1 - sc)) / 2, (H * (1 - sc)) / 2);
+          ctx.scale(sc, sc);
+        }
+        ctx.beginPath();
+        ctx.rect(0, 0, W, H);
+        ctx.clip();
+        ctx.fillStyle = rgba(page.background());
+        ctx.fillRect(0, 0, W, H);
+        page.draw(ctx, now);
+        if (d < 0) {
+          ctx.fillStyle = `rgba(0,0,0,${0.3 * -d})`;
+          ctx.fillRect(0, 0, W, H);
+        }
+        ctx.restore();
+      }
+
+      // Page dots
+      const count = n();
+      if (count > 1 && s.dotsShownAt >= 0) {
+        const dragging = s.mode === "drag_h" || !s.spring.atRest();
+        const alpha = dragging ? 1 : 1 - clamp((now - s.dotsShownAt - DOTS_HOLD_MS) / 420, 0, 1);
+        if (alpha > 0) {
+          const cur = s.pages[s.keys[s.settled]];
+          const base = isLight(cur.background()) ? "26,26,24" : "255,255,255";
+          const r = 4.5;
+          const gap = 12;
+          const pill = 20;
+          const widths = s.keys.map((_, i) => r * 2 + (pill - r * 2) * Math.max(0, 1 - Math.abs(delta(i))));
+          let x = (W - widths.reduce((a, b) => a + b, 0) - gap * (count - 1)) / 2;
+          widths.forEach((w, i) => {
+            const close = Math.max(0, 1 - Math.abs(delta(i)));
+            ctx.fillStyle = `rgba(${base},${(alpha * (0.28 + 0.6 * close)).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(x + r, H - 16 - r);
+            ctx.arcTo(x + w, H - 16 - r, x + w, H - 16 + r, r);
+            ctx.arcTo(x + w, H - 16 + r, x, H - 16 + r, r);
+            ctx.arcTo(x, H - 16 + r, x, H - 16 - r, r);
+            ctx.arcTo(x, H - 16 - r, x + w, H - 16 - r, r);
+            ctx.fill();
+            x += w + gap;
+          });
+        }
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [settle]);
+
+  // ---- pointer input (same gesture rules as the speaker) ----
+  const toVirtual = (e: React.PointerEvent) => {
+    const rect = canvasRef.current!.getBoundingClientRect();
+    const scale = Math.min(rect.width / W, rect.height / H);
+    const ox = (rect.width - W * scale) / 2;
+    const oy = (rect.height - H * scale) / 2;
+    return { x: (e.clientX - rect.left - ox) / scale, y: (e.clientY - rect.top - oy) / scale, width: W * scale };
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const s = st.current;
+    if (!s.keys.length) return;
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    s.downX = e.clientX;
+    s.downY = e.clientY;
+    s.samples = [{ x: e.clientX, t: performance.now() }];
+    s.longPressFired = false;
+    const inFlight = !s.spring.atRest();
+    s.dragStart = s.position;
+    s.spring.snap(s.position);
+    if (inFlight) {
+      s.mode = "drag_h";
+    } else {
+      s.mode = "pending";
+      const v = toVirtual(e);
+      clearTimeout(s.longPressTimer as number);
+      s.longPressTimer = setTimeout(() => {
+        if (s.mode !== "pending") return;
+        if (s.pages[s.keys[s.settled]].onLongPress(v.x, v.y)) s.longPressFired = true;
+      }, LONG_PRESS_MS);
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const s = st.current;
+    if (s.mode === "idle") return;
+    const dx = e.clientX - s.downX;
+    const dy = e.clientY - s.downY;
+    const width = toVirtual(e).width;
+    s.samples.push({ x: e.clientX, t: performance.now() });
+    if (s.samples.length > 6) s.samples.shift();
+    if (s.mode === "pending") {
+      if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) && n() > 1) {
+        s.mode = "drag_h";
+        clearTimeout(s.longPressTimer as number);
+        s.downX = e.clientX;
+      } else if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+        s.mode = "drag_v";
+        clearTimeout(s.longPressTimer as number);
+      }
+    }
+    if (s.mode === "drag_h") {
+      const raw = s.dragStart - (e.clientX - s.downX) / width;
+      s.position = clamp(raw, s.dragStart - 1, s.dragStart + 1);
+      s.spring.snap(s.position);
+      s.dotsShownAt = performance.now();
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const s = st.current;
+    clearTimeout(s.longPressTimer as number);
+    const width = toVirtual(e).width;
+    if (s.mode === "drag_h") {
+      const first = s.samples[0];
+      const last = s.samples[s.samples.length - 1];
+      const vx = last && first && last.t > first.t ? ((last.x - first.x) / (last.t - first.t)) * 1000 : 0;
+      const minFling = width * 0.9;
+      const base = Math.round(s.dragStart);
+      let target = Math.round(s.position);
+      if (vx < -minFling) target = Math.floor(s.position) + 1;
+      else if (vx > minFling) target = Math.ceil(s.position) - 1;
+      target = clamp(target, base - 1, base + 1);
+      s.mode = "idle";
+      animateTo(target, -vx / width);
+      return;
+    }
+    if (s.mode === "drag_v") {
+      const dy = e.clientY - s.downY;
+      if (Math.abs(dy) > 40) cbs.current.onVerticalSwipe?.(dy < 0 ? 1 : -1);
+    } else if (s.mode === "pending" && !s.longPressFired) {
+      const v = toVirtual(e);
+      const now = performance.now();
+      if (s.pages[s.keys[s.settled]].onTap(v.x, v.y)) {
+        s.singleTapAt = -1;
+      } else if (s.singleTapAt >= 0 && now - s.singleTapAt < DOUBLE_TAP_MS) {
+        s.singleTapAt = -1;
+        cbs.current.onDoubleTap?.();
+      } else {
+        s.singleTapAt = now;
+      }
+    }
+    s.mode = "idle";
+  };
+
+  // Trackpad two-finger horizontal swipe flips pages too.
+  const wheelLock = useRef(0);
+  const onWheel = (e: React.WheelEvent) => {
+    if (Math.abs(e.deltaX) < 18 || Math.abs(e.deltaX) < Math.abs(e.deltaY)) return;
+    const now = performance.now();
+    if (now - wheelLock.current < 450) return;
+    wheelLock.current = now;
+    if (n() > 1) animateTo(Math.round(st.current.position) + (e.deltaX > 0 ? 1 : -1));
+  };
+
+  return (
+    <>
+      <canvas
+        ref={canvasRef}
+        className="scene-canvas"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onWheel={onWheel}
+        aria-label="小爱 LX04 实时动效预览（可拖动翻页、点角色互动）"
+      />
+      {!ready && !error && <span role="status">正在生成预览…</span>}
+      {error && <span role="status">无法生成预览：{error}</span>}
+    </>
+  );
+});

@@ -1,0 +1,182 @@
+// Scene data (same JSON the speaker receives from /lx04/scene) and a character-art cache.
+import { invoke } from "@tauri-apps/api/core";
+import { parseColor, RGBA } from "./motion";
+
+export interface Palette {
+  bg: RGBA;
+  surface: RGBA;
+  halo: RGBA;
+  ink: RGBA;
+  muted: RGBA;
+  line: RGBA;
+  accent: RGBA;
+  ok: RGBA;
+  alert: RGBA;
+  error: RGBA;
+  track: RGBA;
+}
+
+const DEFAULT_PALETTE: Palette = {
+  bg: [247, 245, 240, 1],
+  surface: [255, 255, 255, 1],
+  halo: [241, 230, 214, 1],
+  ink: [26, 26, 24, 1],
+  muted: [119, 115, 108, 1],
+  line: [222, 218, 210, 1],
+  accent: [227, 110, 30, 1],
+  ok: [46, 132, 88, 1],
+  alert: [217, 72, 15, 1],
+  error: [201, 59, 59, 1],
+  track: [236, 232, 224, 1],
+};
+
+export function parsePalette(raw: Record<string, string> | undefined, fallback = DEFAULT_PALETTE): Palette {
+  if (!raw) return fallback;
+  const out = { ...DEFAULT_PALETTE };
+  (Object.keys(DEFAULT_PALETTE) as (keyof Palette)[]).forEach((k) => {
+    out[k] = parseColor(raw[k], DEFAULT_PALETTE[k]);
+  });
+  return out;
+}
+
+export function stateColor(p: Palette, state: string): RGBA {
+  switch (state) {
+    case "done":
+      return p.ok;
+    case "waiting":
+      return p.alert;
+    case "error":
+      return p.error;
+    case "working":
+      return p.accent;
+    default:
+      return p.muted;
+  }
+}
+
+export interface BlinkPatch {
+  file: string;
+  x: number;
+  y: number;
+}
+
+export interface CharacterDef {
+  id: string;
+  name: string;
+  sprites: Record<string, string>;
+  blink: Record<string, BlinkPatch[]>;
+  lines: Record<string, string[]>;
+  rect: [number, number, number, number]; // x, y, w, h in 800×480
+  palette: Palette;
+}
+
+export const spriteFor = (d: CharacterDef, state: string) => d.sprites[state] ?? d.sprites.idle;
+export const linesFor = (d: CharacterDef, state: string) =>
+  d.lines[state]?.length ? d.lines[state] : [""];
+
+export interface Window {
+  label: string;
+  pct: number;
+  reset: number | null;
+}
+
+export interface Quota {
+  id: string;
+  name: string;
+  short: string;
+  plan: string | null;
+  primary: Window | null;
+  secondary: Window | null;
+}
+
+export interface Scene {
+  now: number;
+  receivedAt: number; // performance.now() when parsed
+  theme: string;
+  palette: Palette;
+  pages: string[];
+  status: { state: string; agent?: string; title?: string; detail?: string; since?: number; active: number };
+  character: { id: string; state: string; sprite: string; line: string } | null;
+  companion: string;
+  characters: Record<string, CharacterDef>;
+  today: {
+    day_start: number;
+    done: number;
+    count: number;
+    work_secs: number;
+    longest_secs: number;
+    segments: { agent: string; state: string; start: number; end: number }[];
+    recent: { agent: string; title: string; state: string; ts: number }[];
+  };
+  quotas: Quota[];
+  heroB64: string | null;
+  galleryB64: string | null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseScene(payload: any): Scene {
+  const s = payload.scene;
+  const palette = parsePalette(s.palette);
+  const characters: Record<string, CharacterDef> = {};
+  for (const [id, c] of Object.entries<any>(s.characters ?? {})) {
+    characters[id] = {
+      id,
+      name: c.name ?? id,
+      sprites: c.sprites ?? {},
+      blink: c.blink ?? {},
+      lines: c.lines ?? {},
+      rect: c.rect ?? [16, 70, 342, 410],
+      palette: parsePalette(c.palette, palette),
+    };
+  }
+  return {
+    now: s.now,
+    receivedAt: performance.now(),
+    theme: s.theme,
+    palette,
+    pages: s.pages?.length ? s.pages : ["hero"],
+    status: { active: 0, ...s.status },
+    character: s.character ?? null,
+    companion: s.companion ?? "lulu",
+    characters,
+    today: s.today,
+    quotas: s.quotas ?? [],
+    heroB64: payload.layers?.hero ?? null,
+    galleryB64: payload.layers?.gallery ?? null,
+  };
+}
+
+export const sceneNowSec = (s: Scene) => s.now + Math.floor((performance.now() - s.receivedAt) / 1000);
+
+/** Character art loaded on demand from the Mac app (same files the speaker downloads). */
+class AssetCache {
+  private images = new Map<string, HTMLImageElement>();
+  private pending = new Set<string>();
+
+  get(name: string | undefined): HTMLImageElement | null {
+    if (!name) return null;
+    const img = this.images.get(name);
+    if (img && img.complete && img.naturalWidth > 0) return img;
+    if (!img && !this.pending.has(name)) {
+      this.pending.add(name);
+      invoke<string>("get_scene_asset", { name })
+        .then((b64) => {
+          const el = new Image();
+          el.src = `data:image/png;base64,${b64}`;
+          this.images.set(name, el);
+        })
+        .catch(() => undefined)
+        .finally(() => this.pending.delete(name));
+    }
+    return null;
+  }
+}
+
+export const assets = new AssetCache();
+
+export function imageFromB64(b64: string | null): HTMLImageElement | null {
+  if (!b64) return null;
+  const el = new Image();
+  el.src = `data:image/png;base64,${b64}`;
+  return el;
+}

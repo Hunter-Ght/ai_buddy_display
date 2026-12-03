@@ -31,6 +31,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Lx04Toolbox } from "./Lx04Toolbox";
+import { PAGE_LABELS, ScenePreview, ScenePreviewHandle } from "./scene/ScenePreview";
 import type {
   AppSnapshot,
   ConnectionMode,
@@ -358,6 +359,11 @@ const GIFT_PRESETS: { label: string; title: string; message: string; signature: 
 
 export default function App() {
   const [snap, setSnap] = useState<AppSnapshot | null>(null);
+  const scenePreviewRef = useRef<ScenePreviewHandle>(null);
+  const [scenePages, setScenePages] = useState<{ keys: string[]; current: string }>({
+    keys: [],
+    current: "hero",
+  });
   const [hooks, setHooks] = useState<HookStatusReport | null>(null);
   const [usbProbe, setUsbProbe] = useState<Lx04UsbProbeReport | null>(null);
   const [themeThumbs, setThemeThumbs] = useState<Record<string, string>>({});
@@ -761,6 +767,23 @@ export default function App() {
   const handleSetPage = async (page: PageKind) => {
     const updated = await invoke<AppSnapshot>("set_page", { page });
     setSnap(updated);
+  };
+
+  /** Keeps the Mac's page (used by older speaker apps and the tray) in step with the preview. */
+  const handleScenePageChange = (key: string, keys: string[]) => {
+    setScenePages({ keys, current: key });
+    const legacy: Record<string, PageKind> = {
+      hero: "overview",
+      today: "timeline",
+      quota: "quota_detail",
+      gallery: "gallery",
+    };
+    const page = legacy[key];
+    if (page && snap && page !== snap.current_page) {
+      invoke<AppSnapshot>("set_page", { page })
+        .then(setSnap)
+        .catch(() => undefined);
+    }
   };
 
   const handleCyclePage = async (direction: number) => {
@@ -1378,6 +1401,18 @@ export default function App() {
                       if (!activePreview && (editingGift || editingGallery)) {
                         return <span role="status">正在渲染 800×480 预览…</span>;
                       }
+                      if (!editingGift && !editingGallery) {
+                        // Same scene, pages and animation the speaker app draws.
+                        return (
+                          <ScenePreview
+                            ref={scenePreviewRef}
+                            refreshKey={`${snap.last_updated}|${snap.settings.theme}|${snap.gallery_count}|${snap.demo_active}`}
+                            onDoubleTap={handleConfirmKey}
+                            onVerticalSwipe={(dir) => handleCycleTheme(dir)}
+                            onPageChange={handleScenePageChange}
+                          />
+                        );
+                      }
                       return activePreview ? (
                         <img
                           src={`data:image/png;base64,${activePreview}`}
@@ -1400,20 +1435,13 @@ export default function App() {
           {/* Quick Page & Refresh Toolbar */}
           <div className="stage-toolbar">
             <div className="page-pills">
-              {(
-                [
-                  ["overview", "总览"],
-                  ["timeline", "记录"],
-                  ["quota_detail", "额度"],
-                  ...(snap.gallery_count > 0 ? ([["gallery", "画廊"]] as [PageKind, string][]) : []),
-                ] as [PageKind, string][]
-              ).map(([p, label]) => (
+              {scenePages.keys.map((k) => (
                 <button
-                  key={p}
-                  className={`pill-btn ${snap.current_page === p ? "active" : ""}`}
-                  onClick={() => handleSetPage(p)}
+                  key={k}
+                  className={`pill-btn ${scenePages.current === k ? "active" : ""}`}
+                  onClick={() => scenePreviewRef.current?.goTo(k)}
                 >
-                  {label}
+                  {PAGE_LABELS[k] ?? k}
                 </button>
               ))}
             </div>
@@ -1454,12 +1482,12 @@ export default function App() {
           <div className="key-guide-strip">
             <button
               className="key-guide-cell"
-              onClick={() => handleCyclePage(1)}
-              title="点击模拟：在 LX04 屏幕上左右滑动"
+              onClick={() => scenePreviewRef.current?.step(1)}
+              title="点击模拟：在 LX04 屏幕上左右滑动（也可以直接在预览上拖动）"
             >
               <span className="key-guide-k">左右滑动</span>
               <span className="key-guide-v">
-                {snap.gallery_count > 0 ? "切换 4 个页面" : "切换 3 个页面"}
+                切换 {scenePages.keys.length || 4} 个页面
               </span>
             </button>
             <button

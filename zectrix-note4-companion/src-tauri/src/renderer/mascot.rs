@@ -259,6 +259,248 @@ fn sticker_uri(id: CharacterId, status: AgentStatus) -> &'static str {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Layered scene support (LX04 animates the character on-device)
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static LAYERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with character stickers left out of the overview, so the device can draw them.
+pub fn with_layered_character<T>(f: impl FnOnce() -> T) -> T {
+    LAYERED.with(|l| l.set(true));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            LAYERED.with(|l| l.set(false));
+        }
+    }
+    let _reset = Reset;
+    f()
+}
+
+const ALL_SPECS: [&CharacterSpec; 4] = [&SPEC_LULU, &SPEC_DOUJIE, &SPEC_MOCHI, &SPEC_CAPY];
+
+fn char_key(id: CharacterId) -> &'static str {
+    match id {
+        CharacterId::Lulu => "lulu",
+        CharacterId::Doujie => "doujie",
+        CharacterId::MochiCat => "mochi",
+        CharacterId::Capybara => "capy",
+    }
+}
+
+fn char_name(id: CharacterId) -> &'static str {
+    match id {
+        CharacterId::Lulu => "噜噜",
+        CharacterId::Doujie => "豆姐",
+        CharacterId::MochiCat => "团子",
+        CharacterId::Capybara => "水豚",
+    }
+}
+
+pub fn status_key(status: AgentStatus) -> &'static str {
+    match status {
+        AgentStatus::Working => "working",
+        AgentStatus::Waiting => "waiting",
+        AgentStatus::Done => "done",
+        AgentStatus::Error => "error",
+        AgentStatus::Idle => "idle",
+    }
+}
+
+const STATES: [AgentStatus; 5] = [
+    AgentStatus::Working,
+    AgentStatus::Waiting,
+    AgentStatus::Done,
+    AgentStatus::Error,
+    AgentStatus::Idle,
+];
+
+/// Bundled sticker file name for a character state (matches `assets/characters/`).
+fn sprite_file(id: CharacterId, status: AgentStatus) -> &'static str {
+    match (id, status) {
+        (CharacterId::Lulu, AgentStatus::Working) => "lulu_working.png",
+        (CharacterId::Lulu, AgentStatus::Waiting) => "lulu.png",
+        (CharacterId::Lulu, AgentStatus::Done) => "lulu_done.png",
+        (CharacterId::Lulu, AgentStatus::Error) => "lulu_error.png",
+        (CharacterId::Lulu, AgentStatus::Idle) => "lulu_idle.png",
+        (CharacterId::Doujie, AgentStatus::Working) => "doujie_working.png",
+        (CharacterId::Doujie, AgentStatus::Waiting) => "doujie_waiting.png",
+        (CharacterId::Doujie, AgentStatus::Done) => "doujie_done.png",
+        (CharacterId::Doujie, AgentStatus::Error) => "doujie_error.png",
+        (CharacterId::Doujie, AgentStatus::Idle) => "doujie.png",
+        (CharacterId::MochiCat, AgentStatus::Working) => "mochi_working.png",
+        (CharacterId::MochiCat, AgentStatus::Waiting) => "mochi_waiting.png",
+        (CharacterId::MochiCat, AgentStatus::Done) => "mochi_done.png",
+        (CharacterId::MochiCat, AgentStatus::Error) => "mochi_error.png",
+        (CharacterId::MochiCat, AgentStatus::Idle) => "mochi_idle.png",
+        (CharacterId::Capybara, AgentStatus::Working) => "capy_working.png",
+        (CharacterId::Capybara, AgentStatus::Waiting) => "capy_waiting.png",
+        (CharacterId::Capybara, AgentStatus::Done) => "capy_done.png",
+        (CharacterId::Capybara, AgentStatus::Error) => "capy_error.png",
+        (CharacterId::Capybara, AgentStatus::Idle) => "capy_idle.png",
+    }
+}
+
+fn sprite_bytes(id: CharacterId, status: AgentStatus) -> &'static [u8] {
+    match (id, status) {
+        (CharacterId::Lulu, AgentStatus::Working) => LULU_WORKING,
+        (CharacterId::Lulu, AgentStatus::Waiting) => LULU_WAITING,
+        (CharacterId::Lulu, AgentStatus::Done) => LULU_DONE,
+        (CharacterId::Lulu, AgentStatus::Error) => LULU_ERROR,
+        (CharacterId::Lulu, AgentStatus::Idle) => LULU_IDLE,
+        (CharacterId::Doujie, AgentStatus::Working) => DOU_WORKING,
+        (CharacterId::Doujie, AgentStatus::Waiting) => DOU_WAITING,
+        (CharacterId::Doujie, AgentStatus::Done) => DOU_DONE,
+        (CharacterId::Doujie, AgentStatus::Error) => DOU_ERROR,
+        (CharacterId::Doujie, AgentStatus::Idle) => DOU_IDLE,
+        (CharacterId::MochiCat, AgentStatus::Working) => MOCHI_WORKING,
+        (CharacterId::MochiCat, AgentStatus::Waiting) => MOCHI_WAITING,
+        (CharacterId::MochiCat, AgentStatus::Done) => MOCHI_DONE,
+        (CharacterId::MochiCat, AgentStatus::Error) => MOCHI_ERROR,
+        (CharacterId::MochiCat, AgentStatus::Idle) => MOCHI_IDLE,
+        (CharacterId::Capybara, AgentStatus::Working) => CAPY_WORKING,
+        (CharacterId::Capybara, AgentStatus::Waiting) => CAPY_WAITING,
+        (CharacterId::Capybara, AgentStatus::Done) => CAPY_DONE,
+        (CharacterId::Capybara, AgentStatus::Error) => CAPY_ERROR,
+        (CharacterId::Capybara, AgentStatus::Idle) => CAPY_IDLE,
+    }
+}
+
+static RIG_JSON: &str = include_str!("../../assets/characters/rig.json");
+
+macro_rules! blink_assets {
+    ($($name:literal),* $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../../assets/characters/blink/", $name)) as &[u8])),*]
+    };
+}
+
+static BLINK_PATCHES: &[(&str, &[u8])] = blink_assets!(
+    "lulu_0.png", "lulu_1.png", "lulu_working_0.png", "lulu_working_1.png",
+    "doujie_0.png", "doujie_1.png", "doujie_waiting_0.png", "doujie_waiting_1.png",
+    "doujie_working_0.png", "doujie_working_1.png", "capy_waiting_0.png",
+);
+
+/// Character asset bytes served to the LX04 (`lulu_working.png`, `blink/lulu_0.png`, …).
+pub fn asset_bytes(name: &str) -> Option<&'static [u8]> {
+    if let Some(patch) = name.strip_prefix("blink/") {
+        return BLINK_PATCHES.iter().find(|(n, _)| *n == patch).map(|(_, b)| *b);
+    }
+    for spec in ALL_SPECS {
+        for st in STATES {
+            if sprite_file(spec.id, st) == name {
+                return Some(sprite_bytes(spec.id, st));
+            }
+        }
+    }
+    None
+}
+
+/// Fingerprint of all bundled character art; the device keys its disk cache on it.
+pub fn asset_rev() -> &'static str {
+    static REV: OnceLock<String> = OnceLock::new();
+    REV.get_or_init(|| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        RIG_JSON.hash(&mut h);
+        for (n, b) in BLINK_PATCHES {
+            n.hash(&mut h);
+            b.hash(&mut h);
+        }
+        for spec in ALL_SPECS {
+            for st in STATES {
+                sprite_bytes(spec.id, st).hash(&mut h);
+            }
+        }
+        format!("{:012x}", h.finish() & 0xFFFF_FFFF_FFFF)
+    })
+}
+
+fn blink_for(sprite: &str, rig: &serde_json::Value) -> serde_json::Value {
+    let key = sprite.trim_end_matches(".png");
+    rig["blink"][key].clone()
+}
+
+/// Everything the device needs to draw and animate every character, keyed by id.
+pub fn character_catalog() -> serde_json::Value {
+    let rig: serde_json::Value = serde_json::from_str(RIG_JSON).unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for spec in ALL_SPECS {
+        let mut sprites = serde_json::Map::new();
+        let mut lines = serde_json::Map::new();
+        let mut blinks = serde_json::Map::new();
+        for st in STATES {
+            let file = sprite_file(spec.id, st);
+            sprites.insert(status_key(st).into(), file.into());
+            let b = blink_for(file, &rig);
+            if b.is_array() {
+                blinks.insert(file.into(), b);
+            }
+            let pool = match st {
+                AgentStatus::Working => spec.working,
+                AgentStatus::Waiting => spec.waiting,
+                AgentStatus::Done => spec.done,
+                AgentStatus::Error => spec.error,
+                AgentStatus::Idle => spec.idle,
+            };
+            lines.insert(status_key(st).into(), serde_json::json!(pool));
+        }
+        let (rx, ry, rw, rh) = spec.rect;
+        out.insert(
+            char_key(spec.id).into(),
+            serde_json::json!({
+                "name": char_name(spec.id),
+                "sprites": sprites,
+                "blink": blinks,
+                "lines": lines,
+                // Overview placement in 800×480 device pixels (500×300 SVG × 1.6).
+                "rect": [rx * 1.6, ry * 1.6, rw * 1.6, rh * 1.6],
+                "palette": palette_value(&spec.palette),
+            }),
+        );
+    }
+    serde_json::Value::Object(out)
+}
+
+fn palette_value(p: &CharacterPalette) -> serde_json::Value {
+    serde_json::json!({
+        "bg": p.paper,
+        "surface": "#FFFFFF",
+        "halo": p.halo,
+        "ink": p.ink,
+        "muted": p.muted,
+        "line": p.hairline,
+        "accent": p.accent,
+        "ok": p.done_color,
+        "alert": p.waiting_bg,
+        "error": p.error_color,
+        "track": p.bar_track,
+    })
+}
+
+/// Character key for a character theme (`lulu`, `doujie`, …).
+pub fn theme_character(theme: EInkTheme) -> Option<&'static str> {
+    spec_for(theme).map(|s| char_key(s.id))
+}
+
+pub fn theme_palette_value(theme: EInkTheme) -> Option<serde_json::Value> {
+    spec_for(theme).map(|s| palette_value(&s.palette))
+}
+
+/// The character currently shown on the overview of a character theme, for the device to animate.
+pub fn hero_character(ctx: &RenderContext) -> Option<serde_json::Value> {
+    let spec = spec_for(ctx.theme)?;
+    let h = hero(ctx);
+    Some(serde_json::json!({
+        "id": char_key(spec.id),
+        "state": status_key(h.status),
+        "sprite": sprite_file(spec.id, h.status),
+        "line": line(spec, &h, ctx.now_ts),
+    }))
+}
+
 pub fn render(ctx: &RenderContext) -> Option<String> {
     let spec = spec_for(ctx.theme)?;
     Some(match ctx.page {
@@ -333,12 +575,15 @@ fn overview(ctx: &RenderContext, spec: &CharacterSpec) -> String {
     } else {
         0.0
     };
-    let uri = sticker_uri(spec.id, h.status);
-    let _ = write!(
-        s,
-        r##"<image x="{x}" y="{:.1}" width="{w}" height="{hh:.1}" preserveAspectRatio="xMidYMid meet" href="{uri}" xlink:href="{uri}"/>"##,
-        y + dy
-    );
+    // In layered mode the LX04 draws (and animates) the character itself on top of this page.
+    if !LAYERED.with(|l| l.get()) {
+        let uri = sticker_uri(spec.id, h.status);
+        let _ = write!(
+            s,
+            r##"<image x="{x}" y="{:.1}" width="{w}" height="{hh:.1}" preserveAspectRatio="xMidYMid meet" href="{uri}" xlink:href="{uri}"/>"##,
+            y + dy
+        );
+    }
 
     // Little state props around the head
     let (hx, hy) = spec.prop_anchor;

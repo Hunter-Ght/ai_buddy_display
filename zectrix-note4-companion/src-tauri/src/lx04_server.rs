@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::{
     body::Body,
-    extract::{ConnectInfo, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -104,8 +104,24 @@ struct GiftSlot {
     signature: String,
 }
 
+/// Latest layered scene (see `scene.rs`): JSON plus named background pictures.
+struct SceneSlot {
+    seq: u64,
+    fingerprint: u64,
+    json: Vec<u8>,
+    layers: HashMap<String, (String, Vec<u8>)>,
+}
+
+fn short_hash(bytes: &[u8]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
 pub struct Lx04SyncServer {
     host_id: String,
+    scene: RwLock<Option<SceneSlot>>,
     host_name: RwLock<String>,
     sync_port: AtomicU64,
     frame_seq: AtomicU64,
@@ -130,6 +146,7 @@ impl Lx04SyncServer {
         let (event_tx, _) = broadcast::channel(64);
         Arc::new(Self {
             host_id,
+            scene: RwLock::new(None),
             host_name: RwLock::new(host_name),
             sync_port: AtomicU64::new(DEFAULT_LX04_SYNC_PORT as u64),
             frame_seq: AtomicU64::new(0),
@@ -199,6 +216,44 @@ impl Lx04SyncServer {
         });
         let _ = self.event_tx.send(format!("{msg}\n"));
         seq
+    }
+
+    /// Publishes a layered scene. Returns false when nothing changed (no event is sent).
+    pub async fn publish_scene(
+        &self,
+        json: Vec<u8>,
+        layers: Vec<(String, Vec<u8>)>,
+        fingerprint: u64,
+    ) -> bool {
+        let layers: HashMap<String, (String, Vec<u8>)> = layers
+            .into_iter()
+            .map(|(name, png)| (name, (short_hash(&png), png)))
+            .collect();
+        let seq = {
+            let mut slot = self.scene.write().await;
+            if let Some(old) = slot.as_ref() {
+                let same_layers = old.layers.len() == layers.len()
+                    && layers
+                        .iter()
+                        .all(|(k, (h, _))| old.layers.get(k).map(|(oh, _)| oh) == Some(h));
+                if old.fingerprint == fingerprint && same_layers {
+                    return false;
+                }
+            }
+            let seq = self.frame_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            *slot = Some(SceneSlot { seq, fingerprint, json, layers });
+            seq
+        };
+        let msg = serde_json::json!({ "type": "scene", "seq": seq });
+        let _ = self.event_tx.send(format!("{msg}\n"));
+        true
+    }
+
+    async fn scene_line(&self) -> Option<String> {
+        let slot = self.scene.read().await;
+        slot.as_ref().map(|s| {
+            format!("{}\n", serde_json::json!({ "type": "scene", "seq": s.seq }))
+        })
     }
 
     pub async fn broadcast_chime(&self, kind: &str, volume: u8) {
@@ -347,6 +402,10 @@ impl Lx04SyncServer {
                 "theme": frame.theme,
             })
         ));
+        drop(frame);
+        if let Some(line) = self.scene_line().await {
+            lines.push(line);
+        }
         lines
     }
 
@@ -406,6 +465,9 @@ pub fn build_router(state: Arc<Lx04SyncServer>) -> Router {
         .route("/lx04/hello", get(handle_hello))
         .route("/lx04/events", get(handle_events))
         .route("/lx04/frame", get(handle_frame))
+        .route("/lx04/scene", get(handle_scene))
+        .route("/lx04/layer/:name", get(handle_layer))
+        .route("/lx04/asset/*path", get(handle_asset))
         .route("/lx04/gift", get(handle_gift))
         .route("/lx04/gift_audio", get(handle_gift_audio))
         .route("/lx04/action", post(handle_action))
@@ -600,6 +662,9 @@ async fn handle_events(
             initial_lines.push(format!("{frame_line}\n"));
         }
     }
+    if let Some(line) = srv.scene_line().await {
+        initial_lines.push(line);
+    }
     // Reverse so pop() yields in order
     initial_lines.reverse();
 
@@ -681,6 +746,70 @@ async fn handle_frame(State(srv): State<Arc<Lx04SyncServer>>) -> Response {
         resp.headers_mut().insert("X-Frame-Seq", val);
     }
     resp
+}
+
+/// `{"seq":N,"layers":{"hero":"<hash>"},"scene":{…}}` — the device fetches layers whose hash it
+/// has not cached yet.
+async fn handle_scene(State(srv): State<Arc<Lx04SyncServer>>) -> Response {
+    let slot = srv.scene.read().await;
+    let Some(scene) = slot.as_ref() else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    let layers: serde_json::Map<String, serde_json::Value> = scene
+        .layers
+        .iter()
+        .map(|(k, (h, _))| (k.clone(), serde_json::Value::String(h.clone())))
+        .collect();
+    let mut body = Vec::with_capacity(scene.json.len() + 160);
+    body.extend_from_slice(
+        format!(
+            "{{\"seq\":{},\"layers\":{},\"scene\":",
+            scene.seq,
+            serde_json::Value::Object(layers)
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(&scene.json);
+    body.push(b'}');
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn handle_layer(
+    State(srv): State<Arc<Lx04SyncServer>>,
+    Path(name): Path<String>,
+) -> Response {
+    let slot = srv.scene.read().await;
+    let Some((hash, png)) = slot.as_ref().and_then(|s| s.layers.get(&name)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut resp = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/png")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(png.clone()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    if let Ok(val) = HeaderValue::from_str(hash) {
+        resp.headers_mut().insert("X-Layer-Hash", val);
+    }
+    resp
+}
+
+/// Bundled character art (stickers and blink patches); immutable for a given app build.
+async fn handle_asset(Path(path): Path<String>) -> Response {
+    let Some(bytes) = crate::renderer::mascot::asset_bytes(path.trim_start_matches('/')) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/png")
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn handle_gift(State(srv): State<Arc<Lx04SyncServer>>) -> Response {
@@ -1125,5 +1254,49 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(ev3, Lx04InboundEvent::ClientDisconnected { .. }));
+    }
+
+    #[tokio::test]
+    async fn scene_endpoints_serve_json_layers_and_character_assets() {
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let srv = Lx04SyncServer::new("h".into(), "Mac".into(), tx);
+        let json = br#"{"v":1,"pages":["hero"]}"#.to_vec();
+        assert!(srv.publish_scene(json.clone(), vec![("hero".into(), vec![1, 2, 3])], 7).await);
+        // Identical content is not re-announced.
+        assert!(!srv.publish_scene(json.clone(), vec![("hero".into(), vec![1, 2, 3])], 7).await);
+        // A changed picture is.
+        assert!(srv.publish_scene(json, vec![("hero".into(), vec![1, 2, 4])], 7).await);
+
+        let get = |uri: &str| {
+            axum::http::Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let resp = build_router(srv.clone()).oneshot(get("/lx04/scene")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["scene"]["pages"][0], "hero");
+        assert!(v["layers"]["hero"].as_str().unwrap().len() == 16);
+
+        let resp = build_router(srv.clone()).oneshot(get("/lx04/layer/hero")).await.unwrap();
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], &[1, 2, 4]);
+
+        let resp = build_router(srv.clone())
+            .oneshot(get("/lx04/asset/blink/lulu_0.png"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = build_router(srv.clone())
+            .oneshot(get("/lx04/asset/lulu_working.png"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = build_router(srv).oneshot(get("/lx04/asset/../secret")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 }

@@ -98,6 +98,16 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private boolean hasLiveFrame = false;
     private AnimatorSet currentCrossfade;
 
+    // Layer 2b: Layered animated scene (new Mac versions); replaces the flat frame when present
+    private ScenePager scenePager;
+    private HeroPage heroPage;
+    private TodayPage todayPage;
+    private QuotaPage quotaPage;
+    private CompanionPage companionPage;
+    private ImagePage imagePage;
+    private Scene currentScene;
+    private boolean sceneActive = false;
+
     // Layer 3: Gift Unboxing View
     private FrameLayout giftContainer;
     private ImageView giftImageView;
@@ -144,6 +154,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private float touchDownX;
     private float touchDownY;
     private boolean swipeConsumed;
+
+    private boolean isPaused = false;
 
     private final Runnable clockTicker = new Runnable() {
         @Override
@@ -215,6 +227,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     @Override
     protected void onResume() {
         super.onResume();
+        isPaused = false;
+        if (scenePager != null) {
+            updatePrimaryLayerVisibility();
+        }
         applyImmersiveFullscreen();
         applyKeepAwakeFlag(prefs.isKeepAwake());
         applyScreenBrightness(prefs.getBrightness(), prefs.isNightDim());
@@ -230,6 +246,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     @Override
     protected void onPause() {
         super.onPause();
+        isPaused = true;
+        if (scenePager != null) {
+            scenePager.setRunning(false);
+        }
         uiHandler.removeCallbacks(clockTicker);
         if (giftAudioPlayer != null) {
             giftAudioPlayer.stopImmediately();
@@ -310,6 +330,40 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         root.addView(frameContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 2b: Animated scene pager
+        scenePager = new ScenePager(this);
+        scenePager.setVisibility(View.GONE);
+        scenePager.setCallbacks(new ScenePager.Callbacks() {
+            @Override
+            public void onBackgroundTap() {
+                if (!isDrawerOpen()) {
+                    toggleControlDock();
+                }
+            }
+
+            @Override
+            public void onDoubleTap() {
+                if (!isDrawerOpen()) {
+                    triggerAction("confirm", null, "已确认 · 刷新画面");
+                }
+            }
+
+            @Override
+            public void onVerticalSwipe(int direction) {
+                if (direction > 0) {
+                    triggerAction("next_theme", null, "切换风格");
+                } else {
+                    triggerAction("prev_theme", null, "上一风格");
+                }
+            }
+
+            @Override
+            public void onPageSettled(String key) {
+            }
+        });
+        root.addView(scenePager, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Layer 3: Gift Unboxing View
@@ -935,6 +989,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 } else {
                     hasLiveFrame = false;
                     clearFrameBitmaps();
+                    clearScene();
                 }
 
                 updatePrimaryLayerVisibility();
@@ -1041,6 +1096,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 connectionState = SyncClient.ConnectionState.SLEEPING;
                 hasLiveFrame = false;
                 clearFrameBitmaps();
+                clearScene();
                 updatePrimaryLayerVisibility();
                 updateStandbyStatusPill();
                 refreshDrawerUi();
@@ -1181,6 +1237,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
     private void recycleAllBitmaps() {
         clearFrameBitmaps();
+        clearScene();
         if (giftImageView != null) {
             giftImageView.setImageDrawable(null);
         }
@@ -1351,6 +1408,11 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             giftContainer.setVisibility(View.VISIBLE);
             frameContainer.setVisibility(View.GONE);
             standbyContainer.setVisibility(View.GONE);
+        } else if (connectionState == SyncClient.ConnectionState.CONNECTED && sceneActive) {
+            giftContainer.setVisibility(View.GONE);
+            frameContainer.setVisibility(View.GONE);
+            standbyContainer.setVisibility(View.GONE);
+            scenePager.setVisibility(View.VISIBLE);
         } else if (connectionState == SyncClient.ConnectionState.CONNECTED && hasLiveFrame) {
             giftContainer.setVisibility(View.GONE);
             frameContainer.setVisibility(View.VISIBLE);
@@ -1359,6 +1421,124 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             giftContainer.setVisibility(View.GONE);
             frameContainer.setVisibility(View.GONE);
             standbyContainer.setVisibility(View.VISIBLE);
+        }
+        boolean pagerOn = sceneActive && !giftVisible
+                && connectionState == SyncClient.ConnectionState.CONNECTED;
+        if (!pagerOn) {
+            scenePager.setVisibility(View.GONE);
+        }
+        scenePager.setRunning(pagerOn && !isPaused);
+    }
+
+    // ==================== Layered Scene ====================
+
+    @Override
+    public void onScene(final Scene scene, final Bitmap hero, final Bitmap gallery) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()
+                        || (giftVisible && !giftReplayMode && prefs.isGiftSealed())) {
+                    safeRecycle(hero);
+                    safeRecycle(gallery);
+                    return;
+                }
+                applyScene(scene, hero, gallery);
+            }
+        });
+    }
+
+    private void applyScene(Scene scene, Bitmap hero, Bitmap gallery) {
+        if (heroPage == null) {
+            AssetStore store = syncClient.assets();
+            heroPage = new HeroPage(this, store);
+            todayPage = new TodayPage(this, store);
+            quotaPage = new QuotaPage(this, store);
+            companionPage = new CompanionPage(this, store);
+            imagePage = new ImagePage(this, store);
+            store.setOnLoaded(new Runnable() {
+                @Override
+                public void run() {
+                    ScenePage cur = scenePager.current();
+                    if (cur != null) {
+                        cur.invalidate();
+                    }
+                }
+            });
+        }
+        boolean first = currentScene == null;
+        if (hero != null) {
+            heroPage.setHeroBitmap(hero);
+        }
+        if (gallery != null) {
+            imagePage.setImage(gallery);
+        }
+        if (!heroPage.hasHero()) {
+            // UI lost the picture (e.g. after sleep): ask for it again with the next scene.
+            syncClient.resetSceneCache();
+        }
+
+        List<String> keys = new ArrayList<>();
+        List<ScenePage> pages = new ArrayList<>();
+        for (String k : scene.pages) {
+            ScenePage p = pageFor(k);
+            if (p != null && !keys.contains(k)) {
+                keys.add(k);
+                pages.add(p);
+            }
+        }
+        if (keys.isEmpty()) {
+            keys.add("hero");
+            pages.add(heroPage);
+        }
+        for (ScenePage p : pages) {
+            p.bind(scene, !first);
+        }
+        scenePager.setPages(keys, pages);
+        currentScene = scene;
+
+        if (!sceneActive) {
+            sceneActive = true;
+            // The flat frame is no longer shown; free it.
+            clearFrameBitmaps();
+            ScenePage cur = scenePager.current();
+            if (cur != null) {
+                cur.onEnter();
+            }
+        }
+        hasLiveFrame = true;
+        if (!giftVisible) {
+            updatePrimaryLayerVisibility();
+        }
+    }
+
+    private ScenePage pageFor(String key) {
+        if ("hero".equals(key)) {
+            return heroPage;
+        } else if ("today".equals(key)) {
+            return todayPage;
+        } else if ("quota".equals(key)) {
+            return quotaPage;
+        } else if ("companion".equals(key)) {
+            return companionPage;
+        } else if ("gallery".equals(key)) {
+            return imagePage;
+        }
+        return null;
+    }
+
+    private void clearScene() {
+        sceneActive = false;
+        currentScene = null;
+        if (heroPage != null) {
+            heroPage.release();
+        }
+        if (imagePage != null) {
+            imagePage.release();
+        }
+        if (scenePager != null) {
+            scenePager.setVisibility(View.GONE);
+            scenePager.setRunning(false);
         }
     }
 
@@ -1644,8 +1824,23 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         prefs.setGiftSealed(false);
         exitGiftScreen();
         hidePairingDrawer();
-        showFeedback("正在连接 " + ip + "...");
-        syncClient.connectToHost(ip, SyncClient.DEFAULT_PORT, "", "Mac (" + ip + ")", true);
+        // Accept "ip:port" too: the Mac falls back to another port when 47891 is busy.
+        int port = SyncClient.DEFAULT_PORT;
+        int colon = ip.lastIndexOf(':');
+        if (colon > 0 && ip.indexOf(':') == colon) {
+            try {
+                port = Integer.parseInt(ip.substring(colon + 1));
+                ip = ip.substring(0, colon);
+            } catch (NumberFormatException ignored) {
+                port = SyncClient.DEFAULT_PORT;
+            }
+            if (port <= 0 || port > 65535) {
+                showFeedback("端口无效");
+                return;
+            }
+        }
+        showFeedback("正在连接 " + ip + (port == SyncClient.DEFAULT_PORT ? "" : ":" + port) + "...");
+        syncClient.connectToHost(ip, port, "", "Mac (" + ip + ")", true);
     }
 
     private void openWifiSettings() {

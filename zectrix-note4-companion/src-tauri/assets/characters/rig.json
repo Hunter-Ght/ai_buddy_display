@@ -1,0 +1,71 @@
+{
+ "blink": {
+  "capy_waiting": [
+   {
+    "file": "blink/capy_waiting_0.png",
+    "x": 154,
+    "y": 112
+   }
+  ],
+  "doujie": [
+   {
+    "file": "blink/doujie_0.png",
+    "x": 60,
+    "y": 189
+   },
+   {
+    "file": "blink/doujie_1.png",
+    "x": 165,
+    "y": 185
+   }
+  ],
+  "doujie_waiting": [
+   {
+    "file": "blink/doujie_waiting_0.png",
+    "x": 60,
+    "y": 188
+   },
+   {
+    "file": "blink/doujie_waiting_1.png",
+    "x": 165,
+    "y": 184
+   }
+  ],
+  "doujie_working": [
+   {
+    "file": "blink/doujie_working_0.png",
+    "x": 54,
+    "y": 189
+   },
+   {
+    "file": "blink/doujie_working_1.png",
+    "x": 162,
+    "y": 184
+   }
+  ],
+  "lulu": [
+   {
+    "file": "blink/lulu_0.png",
+    "x": 156,
+    "y": 93
+   },
+   {
+    "file": "blink/lulu_1.png",
+    "x": 288,
+    "y": 93
+   }
+  ],
+  "lulu_working": [
+   {
+    "file": "blink/lulu_working_0.png",
+    "x": 155,
+    "y": 113
+   },
+   {
+    "file": "blink/lulu_working_1.png",
+    "x": 294,
+    "y": 113
+   }
+  ]
+ }
+}

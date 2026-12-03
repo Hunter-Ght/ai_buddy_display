@@ -1,0 +1,349 @@
+package com.lx04.aicompanion;
+
+import android.graphics.RectF;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+
+/** Parsed layered scene from {@code GET /lx04/scene} (see the Mac's scene.rs). */
+final class Scene {
+    long seq;
+    long now;
+    String theme = "";
+    String themeLabel = "";
+    String assetRev = "";
+    Palette palette = new Palette();
+    final List<String> pages = new ArrayList<>();
+    final Map<String, String> layerHashes = new HashMap<>();
+    Status status = new Status();
+    /** Character drawn over the hero picture (character themes only). */
+    HeroCharacter heroCharacter;
+    String companion = "lulu";
+    final Map<String, CharacterDef> characters = new HashMap<>();
+    Today today = new Today();
+    final List<Quota> quotas = new ArrayList<>();
+    /** Device uptime (ms) when the scene was parsed; maps scene time to the local clock. */
+    long receivedAtElapsed;
+
+    static final class Palette {
+        int bg = 0xFFF7F5F0;
+        int surface = 0xFFFFFFFF;
+        int halo = 0xFFF1E6D6;
+        int ink = 0xFF1A1A18;
+        int muted = 0xFF77736C;
+        int line = 0xFFDEDAD2;
+        int accent = 0xFFE36E1E;
+        int ok = 0xFF2E8458;
+        int alert = 0xFFD9480F;
+        int error = 0xFFC93B3B;
+        int track = 0xFFECE8E0;
+
+        static Palette parse(JSONObject o, Palette fallback) {
+            Palette p = new Palette();
+            if (o == null) {
+                return fallback != null ? fallback : p;
+            }
+            p.bg = Motion.parseColor(o.optString("bg"), p.bg);
+            p.surface = Motion.parseColor(o.optString("surface"), p.surface);
+            p.halo = Motion.parseColor(o.optString("halo"), p.halo);
+            p.ink = Motion.parseColor(o.optString("ink"), p.ink);
+            p.muted = Motion.parseColor(o.optString("muted"), p.muted);
+            p.line = Motion.parseColor(o.optString("line"), p.line);
+            p.accent = Motion.parseColor(o.optString("accent"), p.accent);
+            p.ok = Motion.parseColor(o.optString("ok"), p.ok);
+            p.alert = Motion.parseColor(o.optString("alert"), p.alert);
+            p.error = Motion.parseColor(o.optString("error"), p.error);
+            p.track = Motion.parseColor(o.optString("track"), p.track);
+            return p;
+        }
+
+        int forState(String state) {
+            if ("done".equals(state)) {
+                return ok;
+            } else if ("waiting".equals(state)) {
+                return alert;
+            } else if ("error".equals(state)) {
+                return error;
+            } else if ("working".equals(state)) {
+                return accent;
+            }
+            return muted;
+        }
+    }
+
+    static final class Status {
+        String state = "idle";
+        String agent = "";
+        String title = "";
+        String detail = "";
+        long since;
+        int active;
+    }
+
+    static final class HeroCharacter {
+        String id;
+        String state;
+        String sprite;
+        String line;
+    }
+
+    static final class BlinkPatch {
+        String file;
+        int x;
+        int y;
+    }
+
+    static final class CharacterDef {
+        String id;
+        String name;
+        final Map<String, String> sprites = new HashMap<>();
+        final Map<String, List<BlinkPatch>> blink = new HashMap<>();
+        final Map<String, String[]> lines = new HashMap<>();
+        RectF rect = new RectF(16, 70, 358, 480);
+        Palette palette;
+
+        String spriteFor(String state) {
+            String s = sprites.get(state);
+            return s != null ? s : sprites.get("idle");
+        }
+
+        String[] linesFor(String state) {
+            String[] l = lines.get(state);
+            return l != null && l.length > 0 ? l : new String[]{""};
+        }
+    }
+
+    static final class Segment {
+        String agent;
+        String state;
+        long start;
+        long end;
+    }
+
+    static final class Recent {
+        String agent;
+        String title;
+        String state;
+        long ts;
+    }
+
+    static final class Today {
+        long dayStart;
+        int done;
+        int count;
+        long workSecs;
+        long longestSecs;
+        final List<Segment> segments = new ArrayList<>();
+        final List<Recent> recent = new ArrayList<>();
+    }
+
+    static final class Window {
+        String label = "";
+        float pct;
+        long reset = -1;
+    }
+
+    static final class Quota {
+        String id = "";
+        String name = "";
+        String shortName = "";
+        String plan = "";
+        Window primary;
+        Window secondary;
+    }
+
+    static Scene parse(String body, long elapsedNow) throws Exception {
+        JSONObject root = new JSONObject(body);
+        Scene s = new Scene();
+        s.receivedAtElapsed = elapsedNow;
+        s.seq = root.optLong("seq", 0L);
+        JSONObject layers = root.optJSONObject("layers");
+        if (layers != null) {
+            Iterator<String> it = layers.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                s.layerHashes.put(k, layers.optString(k, ""));
+            }
+        }
+        JSONObject o = root.getJSONObject("scene");
+        s.now = o.optLong("now", System.currentTimeMillis() / 1000L);
+        s.theme = o.optString("theme", "");
+        s.themeLabel = o.optString("theme_label", "");
+        s.assetRev = o.optString("asset_rev", "");
+        s.palette = Palette.parse(o.optJSONObject("palette"), null);
+        JSONArray pages = o.optJSONArray("pages");
+        if (pages != null) {
+            for (int i = 0; i < pages.length(); i++) {
+                s.pages.add(pages.optString(i));
+            }
+        }
+        if (s.pages.isEmpty()) {
+            s.pages.add("hero");
+        }
+
+        JSONObject st = o.optJSONObject("status");
+        if (st != null) {
+            s.status.state = st.optString("state", "idle");
+            s.status.agent = st.optString("agent", "");
+            s.status.title = st.optString("title", "");
+            s.status.detail = st.optString("detail", "");
+            s.status.since = st.optLong("since", 0L);
+            s.status.active = st.optInt("active", 0);
+        }
+
+        JSONObject hc = o.optJSONObject("character");
+        if (hc != null) {
+            HeroCharacter h = new HeroCharacter();
+            h.id = hc.optString("id", "");
+            h.state = hc.optString("state", "idle");
+            h.sprite = hc.optString("sprite", "");
+            h.line = hc.optString("line", "");
+            s.heroCharacter = h;
+        }
+        s.companion = o.optString("companion", "lulu");
+
+        JSONObject chars = o.optJSONObject("characters");
+        if (chars != null) {
+            Iterator<String> it = chars.keys();
+            while (it.hasNext()) {
+                String id = it.next();
+                JSONObject c = chars.getJSONObject(id);
+                CharacterDef d = new CharacterDef();
+                d.id = id;
+                d.name = c.optString("name", id);
+                JSONObject sp = c.optJSONObject("sprites");
+                if (sp != null) {
+                    Iterator<String> si = sp.keys();
+                    while (si.hasNext()) {
+                        String k = si.next();
+                        d.sprites.put(k, sp.optString(k));
+                    }
+                }
+                JSONObject bl = c.optJSONObject("blink");
+                if (bl != null) {
+                    Iterator<String> bi = bl.keys();
+                    while (bi.hasNext()) {
+                        String file = bi.next();
+                        JSONArray arr = bl.optJSONArray(file);
+                        List<BlinkPatch> list = new ArrayList<>();
+                        for (int i = 0; arr != null && i < arr.length(); i++) {
+                            JSONObject p = arr.getJSONObject(i);
+                            BlinkPatch bp = new BlinkPatch();
+                            bp.file = p.optString("file");
+                            bp.x = p.optInt("x");
+                            bp.y = p.optInt("y");
+                            list.add(bp);
+                        }
+                        d.blink.put(file, list);
+                    }
+                }
+                JSONObject ln = c.optJSONObject("lines");
+                if (ln != null) {
+                    Iterator<String> li = ln.keys();
+                    while (li.hasNext()) {
+                        String k = li.next();
+                        JSONArray arr = ln.optJSONArray(k);
+                        String[] lines = new String[arr == null ? 0 : arr.length()];
+                        for (int i = 0; i < lines.length; i++) {
+                            lines[i] = arr.optString(i);
+                        }
+                        d.lines.put(k, lines);
+                    }
+                }
+                JSONArray r = c.optJSONArray("rect");
+                if (r != null && r.length() == 4) {
+                    float x = (float) r.optDouble(0), y = (float) r.optDouble(1);
+                    d.rect = new RectF(x, y, x + (float) r.optDouble(2), y + (float) r.optDouble(3));
+                }
+                d.palette = Palette.parse(c.optJSONObject("palette"), s.palette);
+                s.characters.put(id, d);
+            }
+        }
+
+        JSONObject td = o.optJSONObject("today");
+        if (td != null) {
+            s.today.dayStart = td.optLong("day_start");
+            s.today.done = td.optInt("done");
+            s.today.count = td.optInt("count");
+            s.today.workSecs = td.optLong("work_secs");
+            s.today.longestSecs = td.optLong("longest_secs");
+            JSONArray segs = td.optJSONArray("segments");
+            for (int i = 0; segs != null && i < segs.length(); i++) {
+                JSONObject g = segs.getJSONObject(i);
+                Segment seg = new Segment();
+                seg.agent = g.optString("agent");
+                seg.state = g.optString("state");
+                seg.start = g.optLong("start");
+                seg.end = g.optLong("end");
+                s.today.segments.add(seg);
+            }
+            JSONArray rec = td.optJSONArray("recent");
+            for (int i = 0; rec != null && i < rec.length(); i++) {
+                JSONObject g = rec.getJSONObject(i);
+                Recent r = new Recent();
+                r.agent = g.optString("agent");
+                r.title = g.optString("title");
+                r.state = g.optString("state");
+                r.ts = g.optLong("ts");
+                s.today.recent.add(r);
+            }
+        }
+
+        JSONArray qs = o.optJSONArray("quotas");
+        for (int i = 0; qs != null && i < qs.length(); i++) {
+            JSONObject q = qs.getJSONObject(i);
+            Quota quota = new Quota();
+            quota.id = q.optString("id");
+            quota.name = q.optString("name");
+            quota.shortName = q.optString("short");
+            quota.plan = q.isNull("plan") ? "" : q.optString("plan", "");
+            quota.primary = parseWindow(q.optJSONObject("primary"));
+            quota.secondary = parseWindow(q.optJSONObject("secondary"));
+            s.quotas.add(quota);
+        }
+        return s;
+    }
+
+    private static Window parseWindow(JSONObject w) {
+        if (w == null) {
+            return null;
+        }
+        Window win = new Window();
+        win.label = w.optString("label", "");
+        win.pct = (float) w.optDouble("pct", 0.0);
+        win.reset = w.isNull("reset") ? -1L : w.optLong("reset", -1L);
+        return win;
+    }
+
+    /** Scene time (unix seconds) right now, advanced by the local clock since it arrived. */
+    long nowSec(long elapsedNow) {
+        return now + Math.max(0L, (elapsedNow - receivedAtElapsed) / 1000L);
+    }
+
+    /** All asset files (stickers and blink patches) a character needs. */
+    static List<String> assetsFor(CharacterDef d) {
+        List<String> out = new ArrayList<>();
+        if (d == null) {
+            return out;
+        }
+        for (String f : d.sprites.values()) {
+            if (!out.contains(f)) {
+                out.add(f);
+            }
+        }
+        for (List<BlinkPatch> l : d.blink.values()) {
+            for (BlinkPatch p : l) {
+                if (!out.contains(p.file)) {
+                    out.add(p.file);
+                }
+            }
+        }
+        return out;
+    }
+}

@@ -10,6 +10,7 @@ pub mod lx04_server;
 pub mod models;
 pub mod quota;
 pub mod renderer;
+pub mod scene;
 pub mod sleep_monitor;
 pub mod sound;
 
@@ -130,6 +131,7 @@ impl AppController {
         let theme_key = ctx.theme.key().to_string();
         let renderer = self.renderer.clone();
         let gallery = self.gallery.clone();
+        let scene_ctx = ctx.clone();
 
         let png = tokio::task::spawn_blocking(move || {
             let raw_png = if ctx.page == PageKind::Gallery {
@@ -164,6 +166,7 @@ impl AppController {
             core.last_updated = Utc::now().timestamp();
         }
 
+        let frame_is_hero = scene_ctx.page == PageKind::Overview;
         self.device
             .send(DeviceCommand::PushFrame {
                 png: png.clone(),
@@ -173,7 +176,86 @@ impl AppController {
             })
             .await;
 
+        if self.device.current_state().status == DeviceLinkStatus::Connected {
+            let hero_hint = frame_is_hero.then(|| png.clone());
+            self.push_scene(scene_ctx, color_mode, hero_hint).await;
+        }
+
         Ok(png)
+    }
+
+    /// Publishes the layered scene the new LX04 app animates locally (old apps ignore it).
+    async fn push_scene(
+        &self,
+        ctx: RenderContext,
+        color_mode: crate::models::DisplayColorMode,
+        hero_hint: Option<Vec<u8>>,
+    ) {
+        let gallery_png = self.scene_gallery_png(color_mode).await;
+        let renderer = self.renderer.clone();
+        let built = tokio::task::spawn_blocking(move || {
+            crate::scene::build(&ctx, &renderer, color_mode, gallery_png, hero_hint)
+        })
+        .await;
+        match built {
+            Ok(Ok(out)) => {
+                self.device
+                    .send(DeviceCommand::PushScene {
+                        json: out.json,
+                        layers: out.layers,
+                        fingerprint: out.fingerprint,
+                    })
+                    .await;
+            }
+            Ok(Err(e)) => tracing::warn!("scene build failed: {e}"),
+            Err(e) => tracing::warn!("scene task failed: {e}"),
+        }
+    }
+
+    /// Active gallery picture for the scene's photo page, re-rendered only when it changes.
+    async fn scene_gallery_png(
+        &self,
+        color_mode: crate::models::DisplayColorMode,
+    ) -> Option<Vec<u8>> {
+        static CACHE: std::sync::Mutex<Option<(String, Vec<u8>)>> = std::sync::Mutex::new(None);
+        let active = self.core.read().await.settings.gallery.active_item_id.clone();
+        let items = self.gallery.load_items();
+        let item = active
+            .and_then(|id| items.iter().find(|it| it.id == id).cloned())
+            .or_else(|| items.first().cloned())?;
+        let key = format!(
+            "{}|{:?}",
+            serde_json::to_string(&item).unwrap_or_default(),
+            color_mode
+        );
+        if let Ok(guard) = CACHE.lock() {
+            if let Some((k, png)) = guard.as_ref() {
+                if *k == key {
+                    return Some(png.clone());
+                }
+            }
+        }
+        let renderer = self.renderer.clone();
+        let gallery = self.gallery.clone();
+        let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+            let (item, bytes) = gallery.load_image_bytes(&item.id)?;
+            let raw = crate::renderer::gallery::render_gallery_png(
+                &renderer,
+                &bytes,
+                item.fit,
+                item.tone,
+                item.frame,
+                &item.caption,
+            )?;
+            apply_display_color_mode(&raw, color_mode)
+        })
+        .await
+        .ok()?
+        .ok()?;
+        if let Ok(mut guard) = CACHE.lock() {
+            *guard = Some((key, png.clone()));
+        }
+        Some(png)
     }
 
     pub async fn snapshot(&self) -> AppSnapshot {

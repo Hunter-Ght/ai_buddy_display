@@ -11,7 +11,7 @@ use crate::models::{
 };
 
 mod apple;
-mod mascot;
+pub mod mascot;
 mod tamagotchi;
 mod artsy;
 pub mod gallery;

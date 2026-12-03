@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class SyncClient {
     private static final String TAG = "LX04SyncClient";
-    public static final String APP_VERSION = "2.1.0";
+    public static final String APP_VERSION = "2.2.0";
     public static final int DEFAULT_PORT = 47891;
 
     private static final int USB_HELLO_CONNECT_TIMEOUT_MS = 800;
@@ -67,6 +67,12 @@ public final class SyncClient {
         void onGiftCleared();
         void onSleep(String reason);
         void onChime(String kind, int volume);
+
+        /**
+         * A new layered scene. {@code hero}/{@code gallery} are freshly downloaded pictures, or
+         * null when unchanged since the previous scene (keep showing the current one).
+         */
+        void onScene(Scene scene, Bitmap hero, Bitmap gallery);
     }
 
     private static final class HostTarget {
@@ -108,6 +114,12 @@ public final class SyncClient {
     private volatile long lastRenderedSeq = 0L;
 
     private volatile HostTarget explicitTarget = null;
+    /** Set once the host sends layered scenes; flat frames are then ignored. */
+    private volatile boolean sceneMode = false;
+    private volatile String heroHash = "";
+    private volatile String galleryHash = "";
+    private volatile String assetBase = "";
+    private final AssetStore assets;
     private volatile HttpURLConnection activeEventsConn = null;
     private volatile boolean sleepRequested = false;
 
@@ -119,6 +131,17 @@ public final class SyncClient {
         this.prefs = prefs;
         this.lanDiscovery = lanDiscovery;
         this.listener = listener;
+        this.assets = new AssetStore(appContext);
+        this.assets.setFetcher(new AssetStore.Fetcher() {
+            @Override
+            public byte[] fetch(String name) {
+                String base = assetBase;
+                if (base.isEmpty()) {
+                    return null;
+                }
+                return downloadBytes(base + "/lx04/asset/" + name, MAX_IMAGE_BYTES);
+            }
+        });
 
         this.actionExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
             @Override
@@ -225,6 +248,16 @@ public final class SyncClient {
             });
         } catch (Exception ignored) {
         }
+    }
+
+    /** Forget which scene pictures the UI holds, so the next scene re-sends them. */
+    public void resetSceneCache() {
+        heroHash = "";
+        galleryHash = "";
+    }
+
+    public AssetStore assets() {
+        return assets;
     }
 
     public boolean isConnected() {
@@ -508,8 +541,12 @@ public final class SyncClient {
                 long seq = ev.optLong("seq", 0L);
                 String page = ev.optString("page", "");
                 String theme = ev.optString("theme", "");
-                if (!prefs.isGiftSealed()) {
+                if (!prefs.isGiftSealed() && !sceneMode) {
                     fetchAndDeliverFrame(target.ip, target.port, seq, page, theme);
+                }
+            } else if ("scene".equals(type)) {
+                if (!prefs.isGiftSealed()) {
+                    fetchAndDeliverScene(target);
                 }
             } else if ("chime".equals(type)) {
                 String kind = ev.optString("kind", "done");
@@ -549,7 +586,7 @@ public final class SyncClient {
                 listener.onSleep(reason);
             } else if ("ping".equals(type)) {
                 long pingSeq = ev.optLong("frame_seq", 0L);
-                if (!prefs.isGiftSealed() && pingSeq > lastRenderedSeq) {
+                if (!prefs.isGiftSealed() && !sceneMode && pingSeq > lastRenderedSeq) {
                     fetchAndDeliverFrame(target.ip, target.port, pingSeq, "", "");
                 }
             }
@@ -639,6 +676,72 @@ public final class SyncClient {
             lastRenderedSeq = seq;
         }
         listener.onFrameBitmap(seq, bmp, page, theme);
+    }
+
+    /**
+     * Fetches the layered scene, downloads only pictures whose hash changed, makes sure the
+     * art for the characters on screen is cached and decoded, then hands it to the UI.
+     */
+    private void fetchAndDeliverScene(HostTarget target) {
+        String base = "http://" + target.ip + ":" + target.port;
+        assetBase = base;
+        byte[] body = downloadBytes(base + "/lx04/scene", 512 * 1024);
+        if (body == null || body.length == 0) {
+            return;
+        }
+        Scene scene;
+        try {
+            scene = Scene.parse(new String(body, StandardCharsets.UTF_8), SystemClock.elapsedRealtime());
+        } catch (Exception e) {
+            Log.w(TAG, "Bad scene: " + e.getMessage());
+            return;
+        }
+        sceneMode = true;
+        assets.setRevision(scene.assetRev);
+
+        Bitmap hero = null;
+        String hh = scene.layerHashes.get("hero");
+        if (hh != null && !hh.equals(heroHash)) {
+            hero = decodeRgb565(downloadBytes(base + "/lx04/layer/hero", MAX_IMAGE_BYTES));
+            if (hero != null) {
+                heroHash = hh;
+            }
+        }
+        Bitmap gallery = null;
+        String gh = scene.layerHashes.get("gallery");
+        if (gh != null && !gh.equals(galleryHash)) {
+            gallery = decodeRgb565(downloadBytes(base + "/lx04/layer/gallery", MAX_IMAGE_BYTES));
+            if (gallery != null) {
+                galleryHash = gh;
+            }
+        }
+
+        // Make the sprites (and blink patches) for what is on screen ready before showing it,
+        // so a character never pops in late. Other states load lazily in the background.
+        if (scene.heroCharacter != null) {
+            warm(scene.characters.get(scene.heroCharacter.id), scene.heroCharacter.state);
+        }
+        warm(scene.characters.get(scene.companion), scene.status.state);
+        listener.onScene(scene, hero, gallery);
+    }
+
+    private void warm(Scene.CharacterDef def, String state) {
+        if (def == null) {
+            return;
+        }
+        String sprite = def.spriteFor(state);
+        if (sprite != null) {
+            assets.loadBlocking(sprite);
+            java.util.List<Scene.BlinkPatch> patches = def.blink.get(sprite);
+            if (patches != null) {
+                for (Scene.BlinkPatch p : patches) {
+                    assets.loadBlocking(p.file);
+                }
+            }
+        }
+        for (String f : Scene.assetsFor(def)) {
+            assets.request(f);
+        }
     }
 
     private byte[] downloadBytes(String urlStr, int maxBytes) {
@@ -761,6 +864,9 @@ public final class SyncClient {
 
     private void markDisconnected(ConnectionState newState) {
         connected = false;
+        sceneMode = false;
+        heroHash = "";
+        galleryHash = "";
         activeHostIp = "";
         activeTransport = "";
         activeHostName = "";

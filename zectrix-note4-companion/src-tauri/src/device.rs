@@ -31,6 +31,11 @@ pub enum DeviceCommand {
         theme: String,
         force: bool,
     },
+    PushScene {
+        json: Vec<u8>,
+        layers: Vec<(String, Vec<u8>)>,
+        fingerprint: u64,
+    },
     PlayChime {
         kind: ChimeKind,
         volume: u8,
@@ -220,6 +225,10 @@ async fn run_device_loop(
                             update_state(st, &state_tx, &event_tx);
                             let _ = event_tx.send(DeviceCallbackEvent::FramePushed { timestamp: now });
                         }
+                    }
+
+                    DeviceCommand::PushScene { json, layers, fingerprint } => {
+                        server.publish_scene(json, layers, fingerprint).await;
                     }
 
                     DeviceCommand::PlayChime { kind, volume } => {

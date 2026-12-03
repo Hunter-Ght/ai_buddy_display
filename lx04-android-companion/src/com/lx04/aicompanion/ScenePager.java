@@ -1,0 +1,449 @@
+package com.lx04.aicompanion;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.ViewConfiguration;
+import android.widget.FrameLayout;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Finger-following page carousel, entirely on-device (no Mac round-trip).
+ * <ul>
+ *   <li>The page tracks the finger 1:1; the page underneath slides at 30% (parallax), shrinks a
+ *       little and dims, so pages read as a stack with depth.</li>
+ *   <li>Release uses velocity: a flick changes page even if short; a slow drag snaps to the
+ *       nearest page. Settling is a damped spring, so a mid-flight touch catches the page.</li>
+ *   <li>Pages wrap around. Page dots morph (active dot stretches into a pill) and fade out
+ *       shortly after the page settles.</li>
+ * </ul>
+ */
+final class ScenePager extends FrameLayout {
+    interface Callbacks {
+        /** Tap not used by the page (e.g. toggles the control dock). */
+        void onBackgroundTap();
+
+        void onDoubleTap();
+
+        /** +1 = swipe up, -1 = swipe down. */
+        void onVerticalSwipe(int direction);
+
+        void onPageSettled(String key);
+    }
+
+    private static final int MODE_IDLE = 0;
+    private static final int MODE_PENDING = 1;
+    private static final int MODE_DRAG_H = 2;
+    private static final int MODE_DRAG_V = 3;
+    private static final long DOUBLE_TAP_MS = 280L;
+    private static final long LONG_PRESS_MS = 520L;
+    private static final long DOTS_HOLD_MS = 1600L;
+
+    private final List<ScenePage> pages = new ArrayList<>();
+    private final List<String> keys = new ArrayList<>();
+    private final Motion.Spring spring = new Motion.Spring(0f, 230f, 28f);
+    private final int touchSlop;
+    private final float minFling;
+    private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF dotRect = new RectF();
+    private Callbacks callbacks;
+
+    private float position;
+    private int settledIndex;
+    private int mode = MODE_IDLE;
+    private float downX;
+    private float downY;
+    private float dragStartPos;
+    private VelocityTracker velocity;
+    private boolean longPressFired;
+    private long lastStep;
+    private long dotsShownAt = -1L;
+    private boolean running = true;
+
+    private final Runnable stepper = new Runnable() {
+        @Override
+        public void run() {
+            long now = SystemClock.uptimeMillis();
+            float dt = lastStep == 0L ? 0.016f : (now - lastStep) / 1000f;
+            lastStep = now;
+            boolean moving = spring.step(dt);
+            position = spring.value;
+            applyTransforms();
+            if (moving) {
+                postOnAnimation(this);
+            } else {
+                lastStep = 0L;
+                settle();
+            }
+        }
+    };
+
+    private long singleTapPendingAt = -1L;
+    private final Runnable singleTap = new Runnable() {
+        @Override
+        public void run() {
+            singleTapPendingAt = -1L;
+            if (callbacks != null) {
+                callbacks.onBackgroundTap();
+            }
+        }
+    };
+
+    private float pressX;
+    private float pressY;
+    private final Runnable longPress = new Runnable() {
+        @Override
+        public void run() {
+            if (mode != MODE_PENDING) {
+                return;
+            }
+            ScenePage p = current();
+            if (p != null && p.onLongPress(p.toVirtualX(pressX), p.toVirtualY(pressY))) {
+                longPressFired = true;
+            }
+        }
+    };
+
+    ScenePager(Context context) {
+        super(context);
+        ViewConfiguration vc = ViewConfiguration.get(context);
+        touchSlop = vc.getScaledTouchSlop();
+        minFling = 600f * context.getResources().getDisplayMetrics().density / 1.5f;
+        setWillNotDraw(false);
+        setClipChildren(true);
+    }
+
+    void setCallbacks(Callbacks cb) {
+        callbacks = cb;
+    }
+
+    /** Installs the page list, keeping the current page if it still exists. */
+    void setPages(List<String> newKeys, List<ScenePage> newPages) {
+        String currentKey = keys.isEmpty() ? null : keys.get(settledIndex);
+        boolean same = newKeys.equals(keys);
+        if (!same) {
+            removeAllViews();
+            pages.clear();
+            keys.clear();
+            keys.addAll(newKeys);
+            pages.addAll(newPages);
+            for (ScenePage p : pages) {
+                p.setOutlineProvider(null);
+                addView(p, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            }
+            int idx = currentKey == null ? 0 : Math.max(0, keys.indexOf(currentKey));
+            settledIndex = idx;
+            position = idx;
+            spring.snap(idx);
+        }
+        applyTransforms();
+    }
+
+    ScenePage current() {
+        return pages.isEmpty() ? null : pages.get(settledIndex);
+    }
+
+    String currentKey() {
+        return keys.isEmpty() ? "" : keys.get(settledIndex);
+    }
+
+    /** Pauses all page animation loops (screen hidden / app paused). */
+    void setRunning(boolean on) {
+        running = on;
+        applyTransforms();
+    }
+
+    void goTo(String key, boolean animate) {
+        int idx = keys.indexOf(key);
+        if (idx < 0) {
+            return;
+        }
+        if (!animate) {
+            spring.snap(idx);
+            position = idx;
+            settle();
+            return;
+        }
+        spring.target = nearestEquivalent(idx, position);
+        startStepping();
+    }
+
+    /** The copy of page {@code idx} (idx + k·n) closest to {@code from}, for wrap-around. */
+    private float nearestEquivalent(int idx, float from) {
+        int n = pages.size();
+        return idx + Math.round((from - idx) / n) * (float) n;
+    }
+
+    private int wrap(int i) {
+        int n = pages.size();
+        return ((i % n) + n) % n;
+    }
+
+    /** Signed distance of page i from the current position, wrapped into (-n/2, n/2]. */
+    private float delta(int i) {
+        int n = pages.size();
+        float d = i - position;
+        if (n <= 1) {
+            return d;
+        }
+        d = d % n;
+        if (d > n / 2f) {
+            d -= n;
+        } else if (d <= -n / 2f) {
+            d += n;
+        }
+        return d;
+    }
+
+    private void applyTransforms() {
+        int w = getWidth();
+        int n = pages.size();
+        for (int i = 0; i < n; i++) {
+            ScenePage p = pages.get(i);
+            float d = n == 1 ? 0f : delta(i);
+            if (Math.abs(d) >= 0.999f) {
+                p.setVisibility(INVISIBLE);
+                p.setActive(false);
+                continue;
+            }
+            p.setVisibility(VISIBLE);
+            p.setActive(running);
+            if (d >= 0f) {
+                p.setTranslationX(d * w);
+                p.setScaleX(1f);
+                p.setScaleY(1f);
+                p.setTranslationZ(2f);
+                p.setDim(0f);
+            } else {
+                float a = -d;
+                p.setTranslationX(-a * w * 0.30f);
+                float s = 1f - 0.06f * a;
+                p.setScaleX(s);
+                p.setScaleY(s);
+                p.setTranslationZ(0f);
+                p.setDim(0.30f * a);
+            }
+        }
+        invalidate();
+    }
+
+    private void startStepping() {
+        removeCallbacks(stepper);
+        lastStep = 0L;
+        dotsShownAt = SystemClock.uptimeMillis();
+        postOnAnimation(stepper);
+    }
+
+    private void settle() {
+        int n = pages.size();
+        if (n == 0) {
+            return;
+        }
+        int idx = wrap(Math.round(position));
+        position = idx;
+        spring.snap(idx);
+        boolean changed = idx != settledIndex;
+        settledIndex = idx;
+        applyTransforms();
+        dotsShownAt = SystemClock.uptimeMillis();
+        if (changed) {
+            pages.get(idx).onEnter();
+            if (callbacks != null) {
+                callbacks.onPageSettled(keys.get(idx));
+            }
+        }
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        applyTransforms();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (pages.isEmpty()) {
+            return false;
+        }
+        if (velocity == null) {
+            velocity = VelocityTracker.obtain();
+        }
+        velocity.addMovement(ev);
+        int w = Math.max(1, getWidth());
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                downX = ev.getX();
+                downY = ev.getY();
+                pressX = downX;
+                pressY = downY;
+                longPressFired = false;
+                boolean inFlight = !spring.atRest();
+                removeCallbacks(stepper);
+                lastStep = 0L;
+                dragStartPos = position;
+                spring.snap(position);
+                if (inFlight) {
+                    // Caught mid-flight: continue as a drag from here.
+                    mode = MODE_DRAG_H;
+                } else {
+                    mode = MODE_PENDING;
+                    postDelayed(longPress, LONG_PRESS_MS);
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                float dx = ev.getX() - downX;
+                float dy = ev.getY() - downY;
+                if (mode == MODE_PENDING) {
+                    if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) && pages.size() > 1) {
+                        mode = MODE_DRAG_H;
+                        removeCallbacks(longPress);
+                        downX = ev.getX();
+                        dx = 0f;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    } else if (Math.abs(dy) > touchSlop * 2 && Math.abs(dy) > Math.abs(dx)) {
+                        mode = MODE_DRAG_V;
+                        removeCallbacks(longPress);
+                    }
+                }
+                if (mode == MODE_DRAG_H) {
+                    float raw = dragStartPos - dx / w;
+                    // Never travel more than one page per gesture.
+                    position = Motion.clamp(raw, dragStartPos - 1f, dragStartPos + 1f);
+                    spring.snap(position);
+                    dotsShownAt = SystemClock.uptimeMillis();
+                    applyTransforms();
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP: {
+                removeCallbacks(longPress);
+                velocity.computeCurrentVelocity(1000);
+                float vx = velocity.getXVelocity();
+                float dy = ev.getY() - downY;
+                if (mode == MODE_DRAG_H) {
+                    float base = Math.round(dragStartPos);
+                    float target;
+                    if (vx < -minFling) {
+                        target = (float) Math.floor(position) + 1f;
+                    } else if (vx > minFling) {
+                        target = (float) Math.ceil(position) - 1f;
+                    } else {
+                        target = Math.round(position);
+                    }
+                    target = Motion.clamp(target, base - 1f, base + 1f);
+                    spring.target = target;
+                    spring.velocity = -vx / w;
+                    startStepping();
+                } else if (mode == MODE_DRAG_V) {
+                    if (Math.abs(dy) > 80f && callbacks != null) {
+                        callbacks.onVerticalSwipe(dy < 0 ? 1 : -1);
+                    }
+                } else if (mode == MODE_PENDING && !longPressFired) {
+                    handleTap(ev.getX(), ev.getY());
+                }
+                mode = MODE_IDLE;
+                recycleVelocity();
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL: {
+                removeCallbacks(longPress);
+                if (mode == MODE_DRAG_H) {
+                    spring.target = Math.round(position);
+                    startStepping();
+                }
+                mode = MODE_IDLE;
+                recycleVelocity();
+                return true;
+            }
+            default:
+                return true;
+        }
+    }
+
+    private void handleTap(float x, float y) {
+        ScenePage p = current();
+        long now = SystemClock.uptimeMillis();
+        if (p != null && p.onTap(p.toVirtualX(x), p.toVirtualY(y))) {
+            removeCallbacks(singleTap);
+            singleTapPendingAt = -1L;
+            return;
+        }
+        if (singleTapPendingAt >= 0L && now - singleTapPendingAt < DOUBLE_TAP_MS) {
+            removeCallbacks(singleTap);
+            singleTapPendingAt = -1L;
+            if (callbacks != null) {
+                callbacks.onDoubleTap();
+            }
+            return;
+        }
+        singleTapPendingAt = now;
+        postDelayed(singleTap, DOUBLE_TAP_MS);
+    }
+
+    private void recycleVelocity() {
+        if (velocity != null) {
+            velocity.recycle();
+            velocity = null;
+        }
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        int n = pages.size();
+        if (n <= 1 || dotsShownAt < 0L) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        long since = now - dotsShownAt;
+        boolean dragging = mode == MODE_DRAG_H || !spring.atRest();
+        float alpha = dragging ? 1f : 1f - Motion.clamp((since - DOTS_HOLD_MS) / 420f, 0f, 1f);
+        if (alpha <= 0f) {
+            return;
+        }
+        float unit = getHeight() / 480f;
+        float r = 4.5f * unit;
+        float gap = 12f * unit;
+        float pill = 20f * unit;
+        float total = 0f;
+        float[] widths = new float[n];
+        for (int i = 0; i < n; i++) {
+            float closeness = Math.max(0f, 1f - Math.abs(delta(i)));
+            widths[i] = r * 2f + (pill - r * 2f) * closeness;
+            total += widths[i];
+        }
+        total += gap * (n - 1);
+        float x = (getWidth() - total) / 2f;
+        float y = getHeight() - 16f * unit;
+        ScenePage cur = current();
+        int ink = cur != null ? cur.pal.ink : 0xFF1A1A18;
+        int bg = cur != null ? cur.backgroundColor() : 0xFFFFFFFF;
+        int base = Motion.isLight(bg) ? 0xFF1A1A18 : 0xFFFFFFFF;
+        for (int i = 0; i < n; i++) {
+            float closeness = Math.max(0f, 1f - Math.abs(delta(i)));
+            dotPaint.setColor(Motion.withAlpha(closeness > 0.5f ? ink : base, alpha * (0.28f + 0.6f * closeness)));
+            dotRect.set(x, y - r, x + widths[i], y + r);
+            canvas.drawRoundRect(dotRect, r, r, dotPaint);
+            x += widths[i] + gap;
+        }
+        if (!dragging) {
+            postInvalidateOnAnimation();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        removeCallbacks(stepper);
+        removeCallbacks(longPress);
+        removeCallbacks(singleTap);
+        recycleVelocity();
+    }
+}

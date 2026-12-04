@@ -50,6 +50,12 @@ static CAPY_DONE: &[u8] = include_bytes!("../../assets/characters/capy_done.png"
 static CAPY_ERROR: &[u8] = include_bytes!("../../assets/characters/capy_error.png");
 static CAPY_IDLE: &[u8] = include_bytes!("../../assets/characters/capy_idle.png");
 
+static CLAWD_WORKING: &[u8] = include_bytes!("../../assets/characters/clawd_working.png");
+static CLAWD_WAITING: &[u8] = include_bytes!("../../assets/characters/clawd_waiting.png");
+static CLAWD_DONE: &[u8] = include_bytes!("../../assets/characters/clawd_done.png");
+static CLAWD_ERROR: &[u8] = include_bytes!("../../assets/characters/clawd_error.png");
+static CLAWD_IDLE: &[u8] = include_bytes!("../../assets/characters/clawd_idle.png");
+
 fn data_uri(cell: &'static OnceLock<String>, bytes: &[u8]) -> &'static str {
     cell.get_or_init(|| {
         format!(
@@ -76,6 +82,7 @@ enum CharacterId {
     Doujie,
     MochiCat,
     Capybara,
+    Clawd,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -224,13 +231,40 @@ const SPEC_CAPY: CharacterSpec = CharacterSpec {
     idle: &["佛系发呆中…", "顶着橘子放空", "一切都会好的", "泡汤休息中…"],
 };
 
+const SPEC_CLAWD: CharacterSpec = CharacterSpec {
+    id: CharacterId::Clawd,
+    rect: (10.0, 103.0, 218.0, 179.0),
+    prop_anchor: (196.0, 105.0),
+    bubble: BubbleStyle::Pill,
+    palette: CharacterPalette {
+        paper: "#FFF8F1",
+        halo: "#F5DFD1",
+        ink: "#2A1C17",
+        muted: "#7F675D",
+        hairline: "#E9D8CD",
+        accent: "#BE5E40",
+        waiting_bg: "#AC4B34",
+        done_color: "#347955",
+        error_color: "#B9433A",
+        bar_fill: "#BE5E40",
+        bar_track: "#F1E3D8",
+    },
+    quota_suffix: "剩余",
+    multi_suffix: "个任务在忙",
+    working: &["敲两下，想一想…", "小电脑开工啦", "正在处理…"],
+    waiting: &["举手！等你确认", "这里需要你看看", "等你点头哦"],
+    done: &["搞定啦！", "收工，蹦一下", "这件做完啦"],
+    error: &["卡住了，看看？", "这里出了点状况", "等你来看看"],
+    idle: &["在这儿陪你", "歇一小会儿", "随时叫我"],
+};
+
 // ---------------------------------------------------------------------------
 // Buddy: which character every layout uses (independent of the layout)
 // ---------------------------------------------------------------------------
 
 static BUDDY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Sets the buddy from settings (`lulu`, `doujie`, `mochi`, `capy`); unknown keys fall back to lulu.
+/// Sets the buddy from settings (`lulu`, `doujie`, `mochi`, `capy`, `clawd`); unknown keys fall back to lulu.
 pub fn set_buddy(key: &str) {
     let i = ALL_SPECS.iter().position(|s| char_key(s.id) == key).unwrap_or(0);
     BUDDY.store(i as u8, std::sync::atomic::Ordering::Relaxed);
@@ -291,6 +325,11 @@ fn sticker_uri(id: CharacterId, status: AgentStatus) -> &'static str {
         (CharacterId::Capybara, AgentStatus::Done) => cached_uri!(CAPY_DONE),
         (CharacterId::Capybara, AgentStatus::Error) => cached_uri!(CAPY_ERROR),
         (CharacterId::Capybara, AgentStatus::Idle) => cached_uri!(CAPY_IDLE),
+        (CharacterId::Clawd, AgentStatus::Working) => cached_uri!(CLAWD_WORKING),
+        (CharacterId::Clawd, AgentStatus::Waiting) => cached_uri!(CLAWD_WAITING),
+        (CharacterId::Clawd, AgentStatus::Done) => cached_uri!(CLAWD_DONE),
+        (CharacterId::Clawd, AgentStatus::Error) => cached_uri!(CLAWD_ERROR),
+        (CharacterId::Clawd, AgentStatus::Idle) => cached_uri!(CLAWD_IDLE),
     }
 }
 
@@ -315,7 +354,9 @@ pub fn with_layered_character<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-const ALL_SPECS: [&CharacterSpec; 4] = [&SPEC_LULU, &SPEC_DOUJIE, &SPEC_MOCHI, &SPEC_CAPY];
+const ALL_SPECS: [&CharacterSpec; 5] = [
+    &SPEC_LULU, &SPEC_DOUJIE, &SPEC_MOCHI, &SPEC_CAPY, &SPEC_CLAWD,
+];
 
 fn char_key(id: CharacterId) -> &'static str {
     match id {
@@ -323,6 +364,7 @@ fn char_key(id: CharacterId) -> &'static str {
         CharacterId::Doujie => "doujie",
         CharacterId::MochiCat => "mochi",
         CharacterId::Capybara => "capy",
+        CharacterId::Clawd => "clawd",
     }
 }
 
@@ -332,6 +374,7 @@ fn char_name(id: CharacterId) -> &'static str {
         CharacterId::Doujie => "豆姐",
         CharacterId::MochiCat => "团子",
         CharacterId::Capybara => "水豚",
+        CharacterId::Clawd => "Clawd",
     }
 }
 
@@ -376,6 +419,11 @@ fn sprite_file(id: CharacterId, status: AgentStatus) -> &'static str {
         (CharacterId::Capybara, AgentStatus::Done) => "capy_done.png",
         (CharacterId::Capybara, AgentStatus::Error) => "capy_error.png",
         (CharacterId::Capybara, AgentStatus::Idle) => "capy_idle.png",
+        (CharacterId::Clawd, AgentStatus::Working) => "clawd_working.png",
+        (CharacterId::Clawd, AgentStatus::Waiting) => "clawd_waiting.png",
+        (CharacterId::Clawd, AgentStatus::Done) => "clawd_done.png",
+        (CharacterId::Clawd, AgentStatus::Error) => "clawd_error.png",
+        (CharacterId::Clawd, AgentStatus::Idle) => "clawd_idle.png",
     }
 }
 
@@ -401,6 +449,11 @@ fn sprite_bytes(id: CharacterId, status: AgentStatus) -> &'static [u8] {
         (CharacterId::Capybara, AgentStatus::Done) => CAPY_DONE,
         (CharacterId::Capybara, AgentStatus::Error) => CAPY_ERROR,
         (CharacterId::Capybara, AgentStatus::Idle) => CAPY_IDLE,
+        (CharacterId::Clawd, AgentStatus::Working) => CLAWD_WORKING,
+        (CharacterId::Clawd, AgentStatus::Waiting) => CLAWD_WAITING,
+        (CharacterId::Clawd, AgentStatus::Done) => CLAWD_DONE,
+        (CharacterId::Clawd, AgentStatus::Error) => CLAWD_ERROR,
+        (CharacterId::Clawd, AgentStatus::Idle) => CLAWD_IDLE,
     }
 }
 
@@ -416,6 +469,8 @@ static BLINK_PATCHES: &[(&str, &[u8])] = blink_assets!(
     "lulu_0.png", "lulu_1.png", "lulu_working_0.png", "lulu_working_1.png",
     "doujie_0.png", "doujie_1.png", "doujie_waiting_0.png", "doujie_waiting_1.png",
     "doujie_working_0.png", "doujie_working_1.png", "capy_waiting_0.png",
+    "clawd_idle_0.png", "clawd_idle_1.png", "clawd_working_0.png", "clawd_working_1.png",
+    "clawd_waiting_0.png", "clawd_waiting_1.png",
 );
 
 /// Character asset bytes served to the LX04 (`lulu_working.png`, `blink/lulu_0.png`, …).

@@ -8,6 +8,7 @@ export const BUDDY_OPTIONS: { id: Buddy; name: string; sub: string; sprite: stri
   { id: "doujie", name: "豆姐", sub: "盯屏确认样样稳", sprite: "doujie_waiting.png" },
   { id: "mochi", name: "团子", sub: "奶牛猫 · 手帐线稿", sprite: "mochi_waiting.png" },
   { id: "capy", name: "水豚", sub: "佛系 · 情绪稳定", sprite: "capy_waiting.png" },
+  { id: "clawd", name: "Clawd", sub: "Claude Code · 陶橘小伙伴", sprite: "clawd_idle.png" },
 ];
 
 const SCHEMES: [ColorScheme, string, string][] = [
@@ -43,7 +44,13 @@ export function BuddyPicker({ buddy, scheme, onBuddy, onScheme }: Props) {
             title={b.sub}
           >
             <span className="buddy-avatar">
-              {art[b.id] && <img src={`data:image/png;base64,${art[b.id]}`} alt={b.name} />}
+              {art[b.id] && (
+                <img
+                  className={b.id === "clawd" ? "buddy-avatar-fit" : undefined}
+                  src={`data:image/png;base64,${art[b.id]}`}
+                  alt={b.name}
+                />
+              )}
             </span>
             <span className="buddy-name">{b.name}</span>
             <span className="buddy-sub">{b.sub}</span>

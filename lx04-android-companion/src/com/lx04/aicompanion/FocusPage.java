@@ -32,7 +32,7 @@ import java.util.Set;
  * goes back to the Mac so every layout follows.
  */
 final class FocusPage extends ScenePage implements CharacterActor.Listener {
-    static final String[] BUDDIES = {"lulu", "doujie", "mochi", "capy"};
+    static final String[] BUDDIES = {"lulu", "doujie", "mochi", "capy", "clawd"};
 
     private static final float LOW_QUOTA = 10f;
     private static final long DONE_SHOW_MS = 45000L;

@@ -75,6 +75,7 @@ final class CharacterActor {
     private static final long CROSSFADE_MS = 170L;
     private static final long BLINK_MS = 120L;
     private static final long SHAKE_MS = 620L;
+    private static final long CLAWD_ERROR_FACE_MS = 850L;
     private static final long SPIN_MS = 760L;
     private static final long DIZZY_MS = 2600L;
     private static final long COMBO_GAP_MS = 650L;
@@ -99,6 +100,7 @@ final class CharacterActor {
     private String sprite;
     private String prevSprite;
     private long changedAt;
+    private long stateSince;
     private boolean groundShadow = true;
     private int accent = 0xFFE36E1E;
     private int shadowColor = 0xFF1A1A18;
@@ -334,7 +336,16 @@ final class CharacterActor {
             return;
         }
         boolean charChanged = def == null || !def.id.equals(d.id);
-        String nextSprite = d.spriteFor(spriteState);
+        boolean clawd = "clawd".equals(d.id);
+        String nextSprite = d.spriteFor(clawd && "idle".equals(newState) ? "idle" : spriteState);
+        long now = SystemClock.uptimeMillis();
+        String oldSprite = settledErrorFace(now) ? d.spriteFor("idle") : sprite;
+        if (charChanged || !newState.equals(state)) {
+            stateSince = now;
+        }
+        if (clawd && "error".equals(newState)) {
+            store.get(d.spriteFor("idle"));
+        }
         groundShadow = !"doujie".equals(d.id);
         def = d;
         if (nextSprite != null) {
@@ -356,9 +367,9 @@ final class CharacterActor {
             return;
         }
         if (nextSprite != null && !nextSprite.equals(sprite)) {
-            prevSprite = sprite;
+            prevSprite = nextSprite.equals(oldSprite) ? null : oldSprite;
             sprite = nextSprite;
-            changedAt = SystemClock.uptimeMillis();
+            changedAt = now;
             if (animateChange) {
                 squash.velocity += 1.4f;
             }
@@ -655,6 +666,11 @@ final class CharacterActor {
         return ScenePage.lowFx;
     }
 
+    private boolean settledErrorFace(long now) {
+        return def != null && "clawd".equals(def.id) && "error".equals(state)
+                && now - stateSince >= CLAWD_ERROR_FACE_MS;
+    }
+
     // ---- drawing ----------------------------------------------------------------------------
 
     /**
@@ -669,7 +685,11 @@ final class CharacterActor {
         float dt = lastFrame == 0L ? 0.016f : Math.min(0.064f, (now - lastFrame) / 1000f);
         lastFrame = now;
 
-        Bitmap bmp = store.get(sprite);
+        boolean clawd = "clawd".equals(def.id);
+        String idleSprite = settledErrorFace(now) ? def.spriteFor("idle") : null;
+        Bitmap idle = idleSprite != null ? store.get(idleSprite) : null;
+        String displayedSprite = idle != null ? idleSprite : sprite;
+        Bitmap bmp = idle != null ? idle : store.get(sprite);
         Bitmap prev = prevSprite != null ? store.get(prevSprite) : null;
         float fade = prevSprite == null ? 1f : Motion.progress(now, changedAt, 0L, CROSSFADE_MS);
         if (fade >= 1f) {
@@ -730,7 +750,15 @@ final class CharacterActor {
             breathAmp = 0.014f;
             swayDeg = 0.9f;
             swayPeriod = 2.5f;
-            bob = (float) Math.abs(Math.sin(t * Math.PI / 0.62f)) * 5f;
+            if (clawd) {
+                // Tap twice, then pause. Keep the laptop nearly level.
+                float beat = ((now - stateSince) % 2000L) / 220f;
+                bob = beat < 2f ? 2.5f * (float) Math.sin(Math.PI * (beat % 1f)) : 0f;
+                swayDeg = 0.35f;
+                fast |= beat < 2f;
+            } else {
+                bob = (float) Math.abs(Math.sin(t * Math.PI / 0.62f)) * 5f;
+            }
         } else if ("waiting".equals(state)) {
             breathPeriod = 2.3f;
             breathAmp = 0.014f;
@@ -826,7 +854,7 @@ final class CharacterActor {
             spritePaint.setAlpha(Math.round(255 * fade));
             c.drawBitmap(bmp, null, dst, spritePaint);
             boolean eyesShut = sleeping || petting || now < squintUntil || dizzy;
-            fast |= drawEyes(c, now, bmp, eyesShut);
+            fast |= drawEyes(c, now, bmp, displayedSprite, eyesShut);
         }
         spritePaint.setAlpha(255);
         c.restoreToCount(save);
@@ -879,7 +907,7 @@ final class CharacterActor {
         }
     }
 
-    private boolean drawEyes(Canvas c, long now, Bitmap bmp, boolean shut) {
+    private boolean drawEyes(Canvas c, long now, Bitmap bmp, String displayedSprite, boolean shut) {
         boolean fast = false;
         boolean closed = shut;
         if (!shut) {
@@ -906,7 +934,7 @@ final class CharacterActor {
         if (!closed) {
             return fast;
         }
-        List<Scene.BlinkPatch> patches = def.blink.get(sprite);
+        List<Scene.BlinkPatch> patches = def.blink.get(displayedSprite);
         if (patches == null || patches.isEmpty()) {
             return fast;
         }

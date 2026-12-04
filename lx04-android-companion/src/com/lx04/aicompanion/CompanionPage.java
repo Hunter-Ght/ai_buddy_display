@@ -15,7 +15,7 @@ import java.util.Random;
  * character with a little swap animation. The choice is remembered on the speaker.
  */
 final class CompanionPage extends ScenePage implements CharacterActor.Listener {
-    private static final String[] ORDER = {"lulu", "doujie", "mochi", "capy"};
+    private static final String[] ORDER = FocusPage.BUDDIES;
     private static final long LINE_EVERY_MS = 14000L;
     private static final String PREF = "scene_prefs";
 

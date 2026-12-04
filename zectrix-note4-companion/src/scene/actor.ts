@@ -6,6 +6,7 @@ import { clamp, easeInOutSine, easeOutBack, lerp, progress, RGBA, rgba, Spring }
 const CROSSFADE_MS = 170;
 const BLINK_MS = 120;
 const SHAKE_MS = 620;
+const CLAWD_ERROR_FACE_MS = 850;
 const SPIN_MS = 760;
 const DIZZY_MS = 2600;
 const COMBO_GAP_MS = 650;
@@ -91,6 +92,7 @@ export class CharacterActor {
   private sprite: string | null = null;
   private prevSprite: string | null = null;
   private changedAt = 0;
+  private stateSince = 0;
   private groundShadow = true;
   private accent: RGBA = [227, 110, 30, 1];
   private shadow: RGBA = [26, 26, 24, 1];
@@ -180,7 +182,11 @@ export class CharacterActor {
       return;
     }
     const charChanged = !this.def || this.def.id !== d.id;
-    const next = spriteFor(d, spriteState);
+    const next = spriteFor(d, d.id === "clawd" && newState === "idle" ? "idle" : spriteState);
+    const now = performance.now();
+    const oldSprite = this.settledErrorFace(now) ? d.sprites.idle : this.sprite;
+    if (charChanged || newState !== this.state) this.stateSince = now;
+    if (d.id === "clawd" && newState === "error") assets.get(d.sprites.idle);
     this.groundShadow = d.id !== "doujie";
     this.def = d;
     if (next) {
@@ -195,9 +201,9 @@ export class CharacterActor {
       return;
     }
     if (next && next !== this.sprite) {
-      this.prevSprite = this.sprite;
+      this.prevSprite = oldSprite === next ? null : oldSprite;
       this.sprite = next;
-      this.changedAt = performance.now();
+      this.changedAt = now;
       if (animate) this.squash.velocity += 1.4;
     }
     if (newState !== this.state) {
@@ -507,11 +513,18 @@ export class CharacterActor {
     } else this.hop.velocity = 220;
   }
 
+  private settledErrorFace(now: number) {
+    return this.def?.id === "clawd" && this.state === "error" && now - this.stateSince >= CLAWD_ERROR_FACE_MS;
+  }
+
   draw(ctx: CanvasRenderingContext2D, now: number) {
     if (!this.def || !this.sprite) return;
     const dt = this.lastFrame === 0 ? 0.016 : Math.min(0.064, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
-    const bmp = assets.get(this.sprite);
+    const clawd = this.def.id === "clawd";
+    const idle = this.settledErrorFace(now) ? assets.get(this.def.sprites.idle) : null;
+    const displayedSprite = idle ? this.def.sprites.idle : this.sprite;
+    const bmp = idle ?? assets.get(this.sprite);
     const prev = this.prevSprite ? assets.get(this.prevSprite) : null;
     const fade = this.prevSprite ? progress(now, this.changedAt, 0, CROSSFADE_MS) : 1;
     if (fade >= 1) this.prevSprite = null;
@@ -566,7 +579,14 @@ export class CharacterActor {
       breathAmp = 0.014;
       swayDeg = 0.9;
       swayPeriod = 2.5;
-      bob = Math.abs(Math.sin((t * Math.PI) / 0.62)) * 5;
+      if (clawd) {
+        // Tap twice, then pause. Keep the laptop nearly level.
+        const beat = ((now - this.stateSince) % 2000) / 220;
+        bob = beat < 2 ? 2.5 * Math.sin(Math.PI * (beat % 1)) : 0;
+        swayDeg = 0.35;
+      } else {
+        bob = Math.abs(Math.sin((t * Math.PI) / 0.62)) * 5;
+      }
     } else if (this.state === "waiting") {
       breathPeriod = 2.3;
       breathAmp = 0.014;
@@ -647,7 +667,7 @@ export class CharacterActor {
       ctx.drawImage(bmp, d.x, d.y, d.w, d.h);
       ctx.globalAlpha = 1;
       const shut = this.sleeping || this.petting || now < this.squintUntil || dizzy;
-      this.drawEyes(ctx, now, bmp, shut);
+      this.drawEyes(ctx, now, bmp, displayedSprite, shut);
     }
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -660,7 +680,7 @@ export class CharacterActor {
     this.drawParticles(ctx, dt);
   }
 
-  private drawEyes(ctx: CanvasRenderingContext2D, now: number, bmp: HTMLImageElement, shut: boolean) {
+  private drawEyes(ctx: CanvasRenderingContext2D, now: number, bmp: HTMLImageElement, sprite: string, shut: boolean) {
     let closed = shut;
     if (!shut) {
       if (now >= this.nextBlinkAt && this.blinkAt === 0) {
@@ -680,8 +700,8 @@ export class CharacterActor {
         } else if (p >= 0) closed = true;
       }
     }
-    if (!closed || !this.def || !this.sprite) return;
-    const patches = this.def.blink[this.sprite];
+    if (!closed || !this.def) return;
+    const patches = this.def.blink[sprite];
     if (!patches?.length) return;
     const scale = this.dst.w / bmp.naturalWidth;
     for (const patch of patches) {

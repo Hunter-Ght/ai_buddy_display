@@ -27,6 +27,9 @@ EYES = {
     "doujie_waiting": dict(eyes=[(110, 228, 34, 24), (221, 226, 40, 26)], lid=(25, 30, 52), w=4, sag=0.28, lashes=True),
     "doujie_working": dict(eyes=[(105, 225, 35, 20), (216, 222, 38, 22)], lid=(25, 30, 52), w=4, sag=0.24, lashes=True),
     "capy_waiting": dict(eyes=[(197, 155, 27, 27)], lid=(30, 40, 60), w=5, sag=0.25),
+    "clawd_idle": dict(eyes=[(147, 109, 17, 18), (302, 109, 17, 18)], lid=(21, 33, 51), w=5, sag=0.24),
+    "clawd_working": dict(eyes=[(134, 168, 17, 18), (248, 155, 17, 19)], lid=(21, 33, 51), w=5, sag=0.22),
+    "clawd_waiting": dict(eyes=[(146, 111, 20, 21), (302, 106, 20, 22)], lid=(21, 33, 51), w=5, sag=0.24),
 }
 
 

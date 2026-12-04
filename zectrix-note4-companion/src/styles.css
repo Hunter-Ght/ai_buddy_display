@@ -1978,7 +1978,7 @@ body,
 
 .buddy-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
   gap: 8px;
 }
 
@@ -2020,6 +2020,13 @@ body,
   height: 128%;
   object-fit: cover;
   object-position: 50% 0;
+}
+
+.buddy-avatar img.buddy-avatar-fit {
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  padding: 4px;
 }
 
 .buddy-name {

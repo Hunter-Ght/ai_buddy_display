@@ -6,7 +6,7 @@ import { assets, CharacterDef, Job, jobWho, Scene, sceneIsNight, sceneNowSec, sp
 import { clamp, easeInOutSine, easeOutBack, easeOutCubic, lerp, progress, RGBA, rgba, Spring } from "./motion";
 import { Ctx, fit, font, H, hhmm, odometer, Page, roundRect, text, W } from "./pages";
 
-export const BUDDIES = ["lulu", "doujie", "mochi", "capy"];
+export const BUDDIES = ["lulu", "doujie", "mochi", "capy", "clawd"];
 
 const LOW_QUOTA = 10;
 const DONE_SHOW_MS = 45000;

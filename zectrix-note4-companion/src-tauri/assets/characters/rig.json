@@ -7,6 +7,42 @@
     "y": 112
    }
   ],
+  "clawd_idle": [
+   {
+    "file": "blink/clawd_idle_0.png",
+    "x": 114,
+    "y": 75
+   },
+   {
+    "file": "blink/clawd_idle_1.png",
+    "x": 269,
+    "y": 75
+   }
+  ],
+  "clawd_waiting": [
+   {
+    "file": "blink/clawd_waiting_0.png",
+    "x": 110,
+    "y": 74
+   },
+   {
+    "file": "blink/clawd_waiting_1.png",
+    "x": 266,
+    "y": 68
+   }
+  ],
+  "clawd_working": [
+   {
+    "file": "blink/clawd_working_0.png",
+    "x": 101,
+    "y": 134
+   },
+   {
+    "file": "blink/clawd_working_1.png",
+    "x": 215,
+    "y": 120
+   }
+  ],
   "doujie": [
    {
     "file": "blink/doujie_0.png",

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>露露 + 任务 + 额度 布局原型</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "PingFang SC", "Noto Sans SC", sans-serif; background: #222; }
+  .frame { width: 800px; height: 480px; position: relative; overflow: hidden; display: none; }
+  body.all .frame { display: block; margin: 24px auto; }
+  .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, monospace; }
+  .lulu { position: absolute; object-fit: contain; }
+  .bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 4px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  /* status colors */
+  .need { --c: #ff9f3a; } .fail { --c: #ff5d6c; } .run { --c: #4fb6ff; } .done { --c: #39d98a; }
+
+  /* ===== A 左舞台 · 右仪表 ===== */
+  #a { background: #0f141c; color: #e8eef6; }
+  #a .stage { position: absolute; left: 0; top: 0; width: 300px; height: 480px;
+    background: radial-gradient(circle at 50% 62%, #2a3a52 0%, #141b26 70%); }
+  #a .stage .lulu { left: 30px; top: 130px; width: 240px; height: 290px; }
+  #a .bubble { position: absolute; left: 24px; top: 28px; right: 24px; background: #fff; color: #1a2330;
+    border-radius: 18px; padding: 14px 16px; font-size: 19px; font-weight: 600; line-height: 1.35; }
+  #a .bubble:after { content: ""; position: absolute; left: 130px; bottom: -12px; border: 12px solid transparent;
+    border-top-color: #fff; border-bottom: 0; }
+  #a .bubble small { display: block; font-size: 14px; color: #ff8a1f; font-weight: 600; margin-bottom: 2px; }
+  #a .right { position: absolute; left: 300px; top: 0; right: 0; bottom: 0; padding: 22px 24px 18px; }
+  #a h3 { font-size: 13px; letter-spacing: 2px; color: #7d8ba0; font-weight: 600; margin-bottom: 10px; display: flex; justify-content: space-between; }
+  #a .task { display: grid; grid-template-columns: 6px 1fr auto; gap: 0 12px; align-items: center;
+    background: #18202c; border-radius: 12px; padding: 10px 14px 10px 0; margin-bottom: 8px; overflow: hidden; }
+  #a .task .rail { background: var(--c); height: 100%; min-height: 50px; }
+  #a .task b { font-size: 18px; font-weight: 600; display: block; }
+  #a .task span { font-size: 13px; color: #8b98ab; }
+  #a .task em { font-style: normal; font-size: 15px; font-weight: 700; color: var(--c); text-align: right; }
+  #a .task .bar { grid-column: 2 / 4; margin-top: 7px; height: 5px; }
+  #a .task .bar i { background: var(--c); }
+  #a .quotas { position: absolute; left: 24px; right: 24px; bottom: 18px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  #a .q { background: #18202c; border-radius: 12px; padding: 10px 12px; }
+  #a .q b { font-size: 13px; color: #8b98ab; font-weight: 600; display: flex; justify-content: space-between; }
+  #a .q strong { font-size: 26px; font-weight: 700; display: block; margin: 2px 0 6px; }
+  #a .q strong small { font-size: 13px; color: #8b98ab; font-weight: 500; margin-left: 4px; }
+
+  /* ===== B 露露坐在额度上 ===== */
+  #b { background: linear-gradient(#eaf3ff, #f8fbff 60%); color: #1b2533; }
+  #b .cards { position: absolute; left: 20px; right: 20px; top: 18px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  #b .card { background: #fff; border-radius: 16px; padding: 12px 12px 10px; box-shadow: 0 4px 14px rgba(40,70,120,.10);
+    border-top: 5px solid var(--c); height: 150px; display: flex; flex-direction: column; }
+  #b .card .who { font-size: 12px; color: #7a8799; font-weight: 600; }
+  #b .card b { font-size: 17px; line-height: 1.3; margin: 4px 0 auto; }
+  #b .card .st { font-size: 15px; font-weight: 700; color: var(--c); display: flex; justify-content: space-between; align-items: baseline; }
+  #b .card .st span { font-size: 12px; color: #9aa5b5; font-weight: 500; }
+  #b .card .bar { background: #e9eef5; margin-top: 6px; height: 6px; }
+  #b .card .bar i { background: var(--c); }
+  #b .lulu { left: 300px; top: 178px; width: 200px; height: 220px; z-index: 2; }
+  #b .shelf { position: absolute; left: 20px; right: 20px; bottom: 16px; height: 92px; background: #fff; border-radius: 18px;
+    box-shadow: 0 -2px 18px rgba(40,70,120,.10); display: grid; grid-template-columns: 1fr 1fr 220px 1fr 1fr; align-items: center; padding: 0 18px; gap: 14px; }
+  #b .shelf .q b { font-size: 13px; color: #7a8799; font-weight: 600; display: flex; justify-content: space-between; }
+  #b .shelf .q strong { font-size: 24px; display: block; margin: 0 0 4px; }
+  #b .shelf .q .bar { background: #e9eef5; }
+  #b .say { position: absolute; left: 520px; top: 200px; background: #1b2533; color: #fff; font-size: 15px; padding: 8px 14px; border-radius: 14px 14px 14px 4px; font-weight: 600; }
+  #b .say2 { position: absolute; left: 90px; top: 214px; color: #7a8799; font-size: 14px; line-height: 1.6; }
+  #b .say2 b { color: #1b2533; font-size: 22px; display: block; }
+
+  /* ===== C 环形表盘 ===== */
+  #c { background: #0b0f16; color: #e8eef6; }
+  #c svg.rings { position: absolute; left: 240px; top: 0; width: 320px; height: 480px; }
+  #c .lulu { left: 315px; top: 150px; width: 170px; height: 190px; }
+  #c .corner { position: absolute; width: 222px; background: #141a24; border-radius: 16px; padding: 14px 16px; border-left: 5px solid var(--c); }
+  #c .corner .who { font-size: 12px; color: #7d8ba0; font-weight: 600; letter-spacing: 1px; }
+  #c .corner b { font-size: 18px; display: block; margin: 4px 0 8px; }
+  #c .corner .st { font-size: 14px; font-weight: 700; color: var(--c); display: flex; justify-content: space-between; }
+  #c .corner .st span { color: #7d8ba0; font-weight: 500; }
+  #c .legend { position: absolute; left: 260px; right: 260px; bottom: 16px; display: flex; justify-content: center; gap: 14px; font-size: 13px; color: #9aa7ba; }
+  #c .legend span { display: flex; align-items: center; gap: 5px; }
+  #c .clock { position: absolute; left: 0; right: 0; top: 16px; text-align: center; font-size: 15px; color: #7d8ba0; letter-spacing: 2px; }
+
+  /* ===== D 露露的话（对话流） ===== */
+  #d { background: #fff7ee; color: #2a2118; }
+  #d .status { position: absolute; left: 0; right: 0; top: 0; height: 44px; display: flex; align-items: center; gap: 18px; padding: 0 20px;
+    background: #2a2118; color: #fff; font-size: 14px; }
+  #d .status .t { font-size: 18px; font-weight: 700; margin-right: auto; }
+  #d .status .qq { display: flex; align-items: center; gap: 6px; }
+  #d .status .bat { width: 46px; height: 14px; border: 2px solid #fff8; border-radius: 4px; padding: 1px; position: relative; }
+  #d .status .bat i { display: block; height: 100%; border-radius: 2px; }
+  #d .lulu { left: 8px; top: 170px; width: 260px; height: 310px; }
+  #d .chat { position: absolute; left: 270px; right: 20px; top: 60px; bottom: 16px; display: flex; flex-direction: column; gap: 10px; justify-content: flex-end; }
+  #d .msg { background: #fff; border-radius: 18px 18px 18px 6px; padding: 12px 16px; box-shadow: 0 3px 10px rgba(120,80,30,.08);
+    display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; opacity: .62; }
+  #d .msg.hot { opacity: 1; border: 3px solid var(--c); }
+  #d .msg .ic { width: 38px; height: 38px; border-radius: 12px; background: var(--c); color: #fff; display: grid; place-items: center; font-size: 20px; font-weight: 800; }
+  #d .msg p { font-size: 17px; font-weight: 600; line-height: 1.3; }
+  #d .msg p span { display: block; font-size: 13px; color: #9b8b78; font-weight: 500; }
+  #d .msg .time { font-size: 12px; color: #b3a491; }
+  #d .msg .act { background: var(--c); color: #fff; padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 700; }
+
+  /* ===== E 露露探头 · 高密度泳道 ===== */
+  #e { background: #0d1117; color: #dfe7f1; }
+  #e .top { position: absolute; left: 18px; right: 18px; top: 14px; display: flex; align-items: center; gap: 10px; }
+  #e .top .t { font-size: 15px; font-weight: 700; letter-spacing: 2px; margin-right: auto; color: #8fa0b8; }
+  #e .chip { background: #161d27; border-radius: 10px; padding: 6px 10px; font-size: 12px; display: flex; align-items: center; gap: 8px; color: #9fb0c6; }
+  #e .chip .mini { width: 56px; height: 6px; background: #ffffff18; border-radius: 3px; overflow: hidden; }
+  #e .chip .mini i { display: block; height: 100%; }
+  #e .chip b { color: #fff; font-size: 14px; }
+  #e .rows { position: absolute; left: 18px; right: 18px; top: 58px; }
+  #e .row { display: grid; grid-template-columns: 110px 1fr 120px 70px; align-items: center; gap: 12px; height: 46px; border-bottom: 1px solid #1c2430; font-size: 16px; }
+  #e .row .who { font-size: 13px; color: #7d8ba0; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  #e .row .who .dot { background: var(--c); }
+  #e .row b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #e .row .bar { height: 6px; } #e .row .bar i { background: var(--c); }
+  #e .row em { font-style: normal; text-align: right; color: var(--c); font-weight: 700; font-size: 14px; }
+  #e .row.hot { background: linear-gradient(90deg, #ff9f3a22, transparent); border-radius: 8px; }
+  #e .peek { position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(transparent, #0d1117 35%); }
+  #e .lulu { left: 560px; bottom: -95px; width: 210px; height: 250px; }
+  #e .peek .say { position: absolute; left: 330px; bottom: 50px; background: #fff; color: #111; padding: 8px 14px; border-radius: 14px 14px 4px 14px; font-weight: 700; font-size: 15px; }
+  #e .peek .sum { position: absolute; left: 18px; bottom: 18px; display: flex; gap: 16px; font-size: 13px; color: #7d8ba0; }
+  #e .peek .sum b { color: #fff; font-size: 22px; margin-right: 4px; }
+
+  /* ===== F 焦点卡 + 侧栏 ===== */
+  #f { background: #f2f4f8; color: #18202c; }
+  #f .focus { position: absolute; left: 18px; top: 18px; width: 470px; height: 330px; border-radius: 22px;
+    background: linear-gradient(135deg, #ffb25c, #ff8a3d); color: #fff; overflow: hidden; }
+  #f .focus .lulu { right: -10px; bottom: -40px; width: 230px; height: 280px; }
+  #f .focus .k { position: absolute; left: 24px; top: 22px; font-size: 13px; font-weight: 700; letter-spacing: 2px; background: #ffffff33; padding: 4px 10px; border-radius: 999px; }
+  #f .focus h2 { position: absolute; left: 24px; top: 64px; width: 250px; font-size: 30px; line-height: 1.25; }
+  #f .focus p { position: absolute; left: 24px; top: 176px; width: 230px; font-size: 15px; opacity: .9; line-height: 1.5; }
+  #f .focus .btn { position: absolute; left: 24px; bottom: 22px; background: #fff; color: #ff7a1f; font-weight: 800; padding: 10px 22px; border-radius: 999px; font-size: 17px; }
+  #f .focus .pg { position: absolute; left: 150px; bottom: 34px; display: flex; gap: 6px; }
+  #f .focus .pg i { width: 8px; height: 8px; border-radius: 50%; background: #ffffff66; } #f .focus .pg i:first-child { background: #fff; width: 20px; border-radius: 4px; }
+  #f .side { position: absolute; left: 504px; right: 18px; top: 18px; height: 330px; display: flex; flex-direction: column; gap: 8px; }
+  #f .mini { background: #fff; border-radius: 16px; padding: 12px 14px; flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+  #f .mini .h { display: flex; justify-content: space-between; font-size: 12px; color: #8a95a6; font-weight: 600; }
+  #f .mini .h em { font-style: normal; color: var(--c); font-weight: 700; }
+  #f .mini b { font-size: 17px; }
+  #f .mini .bar { background: #eef1f6; height: 5px; } #f .mini .bar i { background: var(--c); }
+  #f .foot { position: absolute; left: 18px; right: 18px; bottom: 16px; height: 100px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  #f .ring { background: #fff; border-radius: 16px; display: grid; grid-template-columns: 64px 1fr; align-items: center; padding: 0 12px; gap: 10px; }
+  #f .ring svg { width: 64px; height: 64px; }
+  #f .ring b { font-size: 14px; display: block; } #f .ring span { font-size: 12px; color: #8a95a6; }
+
+  /* ===== G 时间轴 + 露露走路 ===== */
+  #g { background: #101722; color: #e6edf6; }
+  #g .hdr { position: absolute; left: 22px; right: 22px; top: 16px; display: flex; justify-content: space-between; align-items: baseline; }
+  #g .hdr b { font-size: 34px; font-weight: 700; } #g .hdr span { color: #7d8ba0; font-size: 14px; }
+  #g .lane { position: absolute; left: 22px; right: 22px; height: 52px; }
+  #g .lane .lb { position: absolute; left: 0; top: 0; width: 120px; font-size: 13px; color: #7d8ba0; line-height: 1.3; }
+  #g .lane .lb b { color: #e6edf6; font-size: 15px; display: block; }
+  #g .lane .track { position: absolute; left: 130px; right: 0; top: 14px; height: 22px; background: #182231; border-radius: 11px; }
+  #g .lane .seg { position: absolute; top: 0; height: 22px; border-radius: 11px; background: var(--c); opacity: .9; font-size: 12px; color: #08101a; font-weight: 700; padding-left: 10px; line-height: 22px; white-space: nowrap; }
+  #g .now { position: absolute; left: 560px; top: 70px; bottom: 120px; width: 2px; background: #fff6; }
+  #g .now:before { content: "现在"; position: absolute; top: -18px; left: -14px; font-size: 12px; color: #fff; white-space: nowrap; }
+  #g .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: #0b111a; border-top: 1px solid #1d2838; }
+  #g .lulu { left: 500px; bottom: 34px; width: 120px; height: 140px; z-index: 2; }
+  #g .qs { position: absolute; left: 22px; bottom: 18px; display: flex; gap: 22px; }
+  #g .qs div { font-size: 12px; color: #7d8ba0; width: 120px; } #g .qs b { font-size: 22px; color: #fff; display: block; }
+  #g .qs .bar { margin-top: 4px; height: 5px; }
+  #g .say { position: absolute; left: 630px; bottom: 120px; background: #fff; color: #111; font-weight: 700; font-size: 14px; padding: 7px 12px; border-radius: 12px 12px 12px 4px; z-index: 3; }
+</style>
+</head>
+<body>
+
+<!-- A -->
+<div class="frame" id="a">
+  <div class="stage">
+    <div class="bubble"><small>Codex · blog 在等你</small>“登录跳转要改成新路由吗？”</div>
+    <img class="lulu" src="lulu.png">
+  </div>
+  <div class="right">
+    <h3><span>进行中的任务 · 4</span><span class="mono">14:32</span></h3>
+    <div class="task need"><div class="rail"></div><div><b>修复登录跳转</b><span>Codex · blog</span></div><em>等你确认</em></div>
+    <div class="task fail"><div class="rail"></div><div><b>跑 e2e 测试</b><span>Antigravity</span></div><em>失败 2/14</em></div>
+    <div class="task run"><div class="rail"></div><div><b>重构 scene 渲染</b><span>Codex · ai_display · 12 分钟</span></div><em>62%</em><div class="bar"><i style="width:62%"></i></div></div>
+    <div class="task done"><div class="rail"></div><div><b>整理周报</b><span>Cindy · 3 分钟前</span></div><em>完成 ✓</em></div>
+    <div class="quotas">
+      <div class="q"><b><span>Claude</span><span>1h42 重置</span></b><strong>68%<small>周 41%</small></strong><div class="bar"><i style="width:68%;background:#39d98a"></i></div></div>
+      <div class="q"><b><span>Codex</span><span>38m 重置</span></b><strong style="color:#ff9f3a">23%<small>周 77%</small></strong><div class="bar"><i style="width:23%;background:#ff9f3a"></i></div></div>
+      <div class="q"><b><span>Gemini</span><span>今日</span></b><strong>90%<small>剩余</small></strong><div class="bar"><i style="width:90%;background:#4fb6ff"></i></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- B -->
+<div class="frame" id="b">
+  <div class="cards">
+    <div class="card need"><div class="who">CODEX · BLOG</div><b>修复登录跳转</b><div class="st">等你确认<span>2m</span></div></div>
+    <div class="card fail"><div class="who">ANTIGRAVITY</div><b>跑 e2e 测试</b><div class="st">失败 2/14<span>8m</span></div></div>
+    <div class="card run"><div class="who">CODEX · AI_DISPLAY</div><b>重构 scene 渲染</b><div class="st">62%<span>12m</span></div><div class="bar"><i style="width:62%"></i></div></div>
+    <div class="card done"><div class="who">CINDY</div><b>整理周报</b><div class="st">完成 ✓<span>3m 前</span></div></div>
+  </div>
+  <div class="say2"><b>14:32</b>周四 · 12 月 4 日</div>
+  <img class="lulu" src="lulu_working.png">
+  <div class="say">有 1 个在等你哦～</div>
+  <div class="shelf">
+    <div class="q"><b><span>Claude 5h</span><span>1h42</span></b><strong>68%</strong><div class="bar"><i style="width:68%;background:#39d98a"></i></div></div>
+    <div class="q"><b><span>Claude 周</span><span>3天</span></b><strong>41%</strong><div class="bar"><i style="width:41%;background:#4fb6ff"></i></div></div>
+    <div></div>
+    <div class="q"><b><span>Codex 5h</span><span>38m</span></b><strong style="color:#ff8a1f">23%</strong><div class="bar"><i style="width:23%;background:#ff9f3a"></i></div></div>
+    <div class="q"><b><span>Codex 周</span><span>5天</span></b><strong>77%</strong><div class="bar"><i style="width:77%;background:#39d98a"></i></div></div>
+  </div>
+</div>
+
+<!-- C -->
+<div class="frame" id="c">
+  <div class="clock mono">14:32 · 周四</div>
+  <svg class="rings" viewBox="0 0 320 480">
+    <g transform="translate(160 245) rotate(-90)" fill="none" stroke-linecap="round">
+      <circle r="140" stroke="#1a2230" stroke-width="12"/><circle r="140" stroke="#39d98a" stroke-width="12" stroke-dasharray="598 880"/>
+      <circle r="122" stroke="#1a2230" stroke-width="12"/><circle r="122" stroke="#4fb6ff" stroke-width="12" stroke-dasharray="314 767"/>
+      <circle r="104" stroke="#1a2230" stroke-width="12"/><circle r="104" stroke="#ff9f3a" stroke-width="12" stroke-dasharray="150 653"/>
+      <circle r="86" stroke="#1a2230" stroke-width="12"/><circle r="86" stroke="#b18cff" stroke-width="12" stroke-dasharray="416 540"/>
+    </g>
+  </svg>
+  <img class="lulu" src="lulu.png">
+  <div class="corner need" style="left:18px;top:50px"><div class="who">CODEX · BLOG</div><b>修复登录跳转</b><div class="st">等你确认<span>2m</span></div></div>
+  <div class="corner fail" style="left:18px;top:270px"><div class="who">ANTIGRAVITY</div><b>跑 e2e 测试</b><div class="st">失败 2/14<span>8m</span></div></div>
+  <div class="corner run" style="right:18px;top:50px"><div class="who">CODEX · AI_DISPLAY</div><b>重构 scene 渲染</b><div class="st">62%<span>12m</span></div><div class="bar" style="margin-top:8px;height:5px"><i style="width:62%;background:#4fb6ff"></i></div></div>
+  <div class="corner done" style="right:18px;top:270px"><div class="who">CINDY</div><b>整理周报</b><div class="st">完成 ✓<span>3m 前</span></div></div>
+  <div class="legend">
+    <span><i class="dot" style="background:#39d98a"></i>Claude 68</span>
+    <span><i class="dot" style="background:#4fb6ff"></i>周 41</span>
+    <span><i class="dot" style="background:#ff9f3a"></i>Codex 23</span>
+    <span><i class="dot" style="background:#b18cff"></i>周 77</span>
+  </div>
+</div>
+
+<!-- D -->
+<div class="frame" id="d">
+  <div class="status">
+    <span class="t mono">14:32</span>
+    <span class="qq">Claude <span class="bat"><i style="width:68%;background:#39d98a"></i></span> 68%</span>
+    <span class="qq">Codex <span class="bat"><i style="width:23%;background:#ff9f3a"></i></span> 23%</span>
+    <span class="qq">Gemini <span class="bat"><i style="width:90%;background:#4fb6ff"></i></span> 90%</span>
+  </div>
+  <img class="lulu" src="lulu.png">
+  <div class="chat">
+    <div class="msg done"><div class="ic">✓</div><p>周报整理好啦<span>Cindy</span></p><span class="time">3m 前</span></div>
+    <div class="msg run"><div class="ic">…</div><p>scene 渲染重构到 62% 了<span>Codex · ai_display</span></p><span class="time">12m</span></div>
+    <div class="msg fail" style="opacity:.85"><div class="ic">!</div><p>e2e 测试挂了 2 个<span>Antigravity</span></p><span class="time">8m</span></div>
+    <div class="msg need hot"><div class="ic">?</div><p>登录跳转要改成新路由吗？<span>Codex · blog 在等你</span></p><span class="act">去看看</span></div>
+  </div>
+</div>
+
+<!-- E -->
+<div class="frame" id="e">
+  <div class="top">
+    <span class="t">任务 · 7</span>
+    <span class="chip">Claude <span class="mini"><i style="width:68%;background:#39d98a"></i></span><b>68</b></span>
+    <span class="chip">Codex <span class="mini"><i style="width:23%;background:#ff9f3a"></i></span><b>23</b></span>
+    <span class="chip">Gemini <span class="mini"><i style="width:90%;background:#4fb6ff"></i></span><b>90</b></span>
+  </div>
+  <div class="rows">
+    <div class="row need hot"><span class="who"><i class="dot"></i>Codex·blog</span><b>修复登录跳转</b><span></span><em>等你</em></div>
+    <div class="row fail"><span class="who"><i class="dot"></i>Antigravity</span><b>跑 e2e 测试</b><div class="bar"><i style="width:86%"></i></div><em>2 失败</em></div>
+    <div class="row run"><span class="who"><i class="dot"></i>Codex·ai_d</span><b>重构 scene 渲染</b><div class="bar"><i style="width:62%"></i></div><em>62%</em></div>
+    <div class="row run"><span class="who"><i class="dot"></i>Codex·api</span><b>补单元测试</b><div class="bar"><i style="width:30%"></i></div><em>30%</em></div>
+    <div class="row run"><span class="who"><i class="dot"></i>Cindy</span><b>调研竞品定价</b><div class="bar"><i style="width:45%"></i></div><em>45%</em></div>
+    <div class="row done"><span class="who"><i class="dot"></i>Cindy</span><b>整理周报</b><span></span><em>完成</em></div>
+  </div>
+  <div class="peek">
+    <div class="sum"><span><b>1</b>等你</span><span><b>1</b>失败</span><span><b>3</b>进行</span><span><b>2</b>完成</span></div>
+    <div class="say">去看看 blog 那个？</div>
+  </div>
+  <img class="lulu" src="lulu.png" style="z-index:3">
+</div>
+
+<!-- F -->
+<div class="frame" id="f">
+  <div class="focus">
+    <span class="k">CODEX · BLOG 在等你</span>
+    <h2>登录跳转要改成新路由吗？</h2>
+    <p>已改 3 个文件，等你决定后继续。已等 2 分钟。</p>
+    <span class="btn">去看看</span>
+    <div class="pg"><i></i><i></i><i></i></div>
+    <img class="lulu" src="lulu.png">
+  </div>
+  <div class="side">
+    <div class="mini fail"><div class="h">ANTIGRAVITY<em>失败 2/14</em></div><b>跑 e2e 测试</b></div>
+    <div class="mini run"><div class="h">CODEX · AI_DISPLAY<em>62%</em></div><b>重构 scene 渲染</b><div class="bar"><i style="width:62%"></i></div></div>
+    <div class="mini done"><div class="h">CINDY<em>完成 ✓</em></div><b>整理周报</b></div>
+  </div>
+  <div class="foot">
+    <div class="ring"><svg viewBox="0 0 64 64"><g transform="rotate(-90 32 32)" fill="none" stroke-width="7" stroke-linecap="round"><circle cx="32" cy="32" r="25" stroke="#eef1f6"/><circle cx="32" cy="32" r="25" stroke="#39d98a" stroke-dasharray="107 157"/></g><text x="32" y="37" text-anchor="middle" font-size="15" font-weight="700" fill="#18202c">68</text></svg><div><b>Claude 5h</b><span>1h42 后重置</span></div></div>
+    <div class="ring"><svg viewBox="0 0 64 64"><g transform="rotate(-90 32 32)" fill="none" stroke-width="7" stroke-linecap="round"><circle cx="32" cy="32" r="25" stroke="#eef1f6"/><circle cx="32" cy="32" r="25" stroke="#4fb6ff" stroke-dasharray="64 157"/></g><text x="32" y="37" text-anchor="middle" font-size="15" font-weight="700" fill="#18202c">41</text></svg><div><b>Claude 周</b><span>3 天后重置</span></div></div>
+    <div class="ring"><svg viewBox="0 0 64 64"><g transform="rotate(-90 32 32)" fill="none" stroke-width="7" stroke-linecap="round"><circle cx="32" cy="32" r="25" stroke="#eef1f6"/><circle cx="32" cy="32" r="25" stroke="#ff9f3a" stroke-dasharray="36 157"/></g><text x="32" y="37" text-anchor="middle" font-size="15" font-weight="700" fill="#ff7a1f">23</text></svg><div><b>Codex 5h</b><span>38 分后重置</span></div></div>
+    <div class="ring"><svg viewBox="0 0 64 64"><g transform="rotate(-90 32 32)" fill="none" stroke-width="7" stroke-linecap="round"><circle cx="32" cy="32" r="25" stroke="#eef1f6"/><circle cx="32" cy="32" r="25" stroke="#39d98a" stroke-dasharray="121 157"/></g><text x="32" y="37" text-anchor="middle" font-size="15" font-weight="700" fill="#18202c">77</text></svg><div><b>Codex 周</b><span>5 天后重置</span></div></div>
+  </div>
+</div>
+
+<!-- G -->
+<div class="frame" id="g">
+  <div class="hdr"><b class="mono">14:32</b><span>今天 · 4 个任务 · 1 个等你</span></div>
+  <div class="lane" style="top:76px"><div class="lb"><b>修复登录跳转</b>Codex·blog</div><div class="track"><div class="seg need" style="left:44%;width:21%">等你确认</div></div></div>
+  <div class="lane" style="top:136px"><div class="lb"><b>跑 e2e 测试</b>Antigravity</div><div class="track"><div class="seg fail" style="left:20%;width:35%">失败 2/14</div></div></div>
+  <div class="lane" style="top:196px"><div class="lb"><b>重构 scene</b>Codex·ai_display</div><div class="track"><div class="seg run" style="left:38%;width:27%">62%</div></div></div>
+  <div class="lane" style="top:256px"><div class="lb"><b>整理周报</b>Cindy</div><div class="track"><div class="seg done" style="left:4%;width:30%">完成 ✓</div></div></div>
+  <div class="now"></div>
+  <div class="ground">
+    <div class="qs">
+      <div>Claude 5h<b>68%</b><div class="bar"><i style="width:68%;background:#39d98a"></i></div></div>
+      <div>Claude 周<b>41%</b><div class="bar"><i style="width:41%;background:#4fb6ff"></i></div></div>
+      <div>Codex 5h<b style="color:#ff9f3a">23%</b><div class="bar"><i style="width:23%;background:#ff9f3a"></i></div></div>
+    </div>
+  </div>
+  <img class="lulu" src="lulu_working.png">
+  <div class="say">跟着进度走～</div>
+</div>
+
+<script>
+  const p = new URLSearchParams(location.search).get("p");
+  if (p) document.getElementById(p).style.display = "block";
+  else document.body.classList.add("all");
+</script>
+</body>
+</html>

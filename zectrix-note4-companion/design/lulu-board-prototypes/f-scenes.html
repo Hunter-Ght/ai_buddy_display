@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F 焦点卡 · 场景动画原型</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #1b1e24; color: #dfe5ee; font-family: "PingFang SC", "Noto Sans SC", sans-serif; }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 18px 14px 40px; }
+  .stageBox { width: 100%; aspect-ratio: 800 / 480; position: relative; }
+  .frame { width: 800px; height: 480px; position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden;
+    background: #f2f4f8; color: #18202c; border-radius: 6px; transition: background .6s, filter .6s; user-select: none; -webkit-user-select: none; }
+  .frame.night { background: #0c0f16; }
+
+  /* ---------- focus card ---------- */
+  .cardZone { position: absolute; left: 18px; top: 18px; width: 470px; height: 330px; perspective: 1200px; }
+  .ghost { position: absolute; inset: 0; border-radius: 22px; background: var(--accent); opacity: 0; transition: transform .35s, opacity .35s; }
+  .ghost.g1 { transform: translate(8px, 8px) scale(.985); }
+  .ghost.g2 { transform: translate(16px, 16px) scale(.97); }
+  .stack1 .g1, .stack2 .g1 { opacity: .45; } .stack2 .g2 { opacity: .22; }
+  .card { position: absolute; inset: 0; border-radius: 22px; overflow: hidden; color: var(--fg, #fff);
+    background: linear-gradient(135deg, var(--c1), var(--c2)); transition: background .4s, color .4s;
+    transform-style: preserve-3d; will-change: transform; }
+  .card.flipOut { animation: flipOut .18s ease-in forwards; }
+  .card.flipIn { animation: flipIn .26s cubic-bezier(.2,1.4,.4,1) forwards; }
+  @keyframes flipOut { to { transform: rotateY(90deg) scale(.96); } }
+  @keyframes flipIn { from { transform: rotateY(-90deg) scale(.96); } to { transform: none; } }
+  .card.shake { animation: shake .45s; }
+  @keyframes shake { 20%{transform:translateX(-9px)} 40%{transform:translateX(8px)} 60%{transform:translateX(-5px)} 80%{transform:translateX(3px)} }
+  .card.slideL { animation: slideL .3s cubic-bezier(.2,1,.3,1); }
+  @keyframes slideL { from { transform: translateX(60px); opacity: .2; } }
+
+  .card .k { position: absolute; left: 24px; top: 22px; font-size: 13px; font-weight: 700; letter-spacing: 1.5px;
+    background: var(--chip, #ffffff33); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+  .card h2 { position: absolute; left: 24px; top: 62px; width: 262px; font-size: 30px; line-height: 1.25; font-weight: 800; }
+  .card h2.huge { font-size: 64px; letter-spacing: -1px; font-family: "SF Mono", Menlo, monospace; font-weight: 700; }
+  .card p { position: absolute; left: 24px; top: 172px; width: 240px; font-size: 15px; opacity: .88; line-height: 1.5; }
+  .card .btn { position: absolute; left: 24px; bottom: 22px; background: #fff; color: var(--btn, var(--accent)); font-weight: 800;
+    padding: 10px 22px; border-radius: 999px; font-size: 17px; cursor: pointer; transition: transform .12s; }
+  .card .btn:active { transform: scale(.94); }
+  .card .btn.hide { display: none; }
+  .card .pg { position: absolute; left: 150px; bottom: 36px; display: flex; gap: 6px; }
+  .card .pg i { width: 8px; height: 8px; border-radius: 4px; background: #ffffff66; transition: width .25s, background .25s; }
+  .card .pg i.on { background: #fff; width: 20px; }
+  .card .prog { position: absolute; left: 24px; bottom: 30px; width: 240px; height: 10px; border-radius: 5px; background: #ffffff40; overflow: hidden; }
+  .card .prog i { display: block; height: 100%; background: #fff; border-radius: 5px; transition: width .8s cubic-bezier(.2,.8,.2,1); }
+  .card .prog.hide { display: none; }
+  .card .timer { position: absolute; left: 0; bottom: 0; height: 4px; background: #ffffffaa; }
+
+  /* ---------- character ---------- */
+  .char { position: absolute; right: -6px; bottom: -36px; width: 230px; height: 280px; cursor: grab; touch-action: none; }
+  .char .body { position: absolute; inset: 0; transform-origin: 50% 92%; }
+  .char img { width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; pointer-events: none; transition: opacity .15s; }
+  .char.drag { cursor: grabbing; }
+  .char.drag .body, .char.flying .body { animation: none !important; }
+  .pose-wait .body { animation: lean 1.8s ease-in-out infinite; }
+  @keyframes lean { 0%,100% { transform: rotate(-4deg) translateX(-6px); } 50% { transform: rotate(-6deg) translate(-10px, 3px); }
+    62% { transform: rotate(-3deg) translate(-6px, -4px); } 70% { transform: rotate(-6deg) translate(-10px, 3px); } }
+  .pose-fail .body { animation: wobble 1.3s ease-in-out infinite; }
+  @keyframes wobble { 0%,100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+  .pose-quota .body { animation: slump 3.2s ease-in-out infinite; }
+  @keyframes slump { 0%,100% { transform: translateY(16px) scale(1.02,.96); } 50% { transform: translateY(19px) scale(1.03,.94); } }
+  .pose-done .body { animation: hop .7s cubic-bezier(.3,0,.4,1) 3, breathe 3s ease-in-out 2.1s infinite; }
+  @keyframes hop { 0% { transform: none; } 20% { transform: scale(1.06,.9); } 50% { transform: translateY(-38px) scale(.96,1.05); } 80% { transform: scale(1.05,.93); } 100% { transform: none; } }
+  .pose-run .body { animation: sway 1.4s ease-in-out infinite; }
+  @keyframes sway { 0%,100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg) translateY(-3px); } }
+  .pose-idle .body { animation: breathe 3.2s ease-in-out infinite; }
+  @keyframes breathe { 0%,100% { transform: none; } 50% { transform: scale(1.015, 1.03); } }
+  .pose-night .body { animation: sleep 4s ease-in-out infinite; }
+  @keyframes sleep { 0%,100% { transform: rotate(-9deg) translateY(22px); } 50% { transform: rotate(-9deg) translateY(22px) scale(1.02,1.035); } }
+  .char.tap .body { animation: tap .32s cubic-bezier(.3,1.6,.5,1) !important; }
+  @keyframes tap { 30% { transform: scale(1.08,.88); } 65% { transform: scale(.96,1.06) translateY(-8px); } }
+
+  .fx { position: absolute; pointer-events: none; opacity: 0; transition: opacity .3s; }
+  .pose-fail .fx.dizzy, .pose-quota .fx.sweat, .pose-night .fx.zzz { opacity: 1; }
+  .fx.dizzy { left: 70px; top: 14px; width: 100px; height: 30px; }
+  .fx.dizzy span { position: absolute; top: 8px; font-size: 18px; color: #fff; animation: orbit 1.1s linear infinite; }
+  .fx.dizzy span:nth-child(2) { animation-delay: -.37s; } .fx.dizzy span:nth-child(3) { animation-delay: -.73s; }
+  @keyframes orbit { 0% { transform: translate(0,0) scale(1); } 25% { transform: translate(40px,-8px) scale(.7); }
+    50% { transform: translate(80px,0) scale(1); } 75% { transform: translate(40px,8px) scale(1.25); } 100% { transform: translate(0,0) scale(1); } }
+  .fx.sweat { right: 52px; top: 62px; width: 14px; height: 20px; background: #8fd3ff; border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+    animation: drip 2.4s ease-in infinite; }
+  @keyframes drip { 0%,40% { transform: translateY(0); } 90% { transform: translateY(26px); opacity: .9; } 100% { transform: translateY(30px); opacity: 0; } }
+  .fx.zzz { left: 40px; top: 6px; width: 60px; height: 80px; }
+  .fx.zzz span { position: absolute; left: 0; bottom: 0; font-weight: 800; color: #c9d4ff; animation: zfloat 3s ease-out infinite; }
+  .fx.zzz span:nth-child(2) { animation-delay: 1s; font-size: 20px; } .fx.zzz span:nth-child(3) { animation-delay: 2s; font-size: 14px; }
+  @keyframes zfloat { 0% { transform: translate(0,0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(-30px,-70px); opacity: 0; } }
+
+  .bubble { position: absolute; right: 150px; top: 108px; background: #fff; color: #18202c; font-size: 15px; font-weight: 700;
+    padding: 8px 13px; border-radius: 14px 14px 4px 14px; box-shadow: 0 4px 14px #0002; white-space: nowrap;
+    opacity: 0; transform: translateY(6px) scale(.9); transition: opacity .2s, transform .2s; pointer-events: none; z-index: 5; }
+  .bubble.on { opacity: 1; transform: none; }
+
+  .spark { position: absolute; width: 10px; height: 10px; pointer-events: none; z-index: 6; }
+  .spark:before, .spark:after { content: ""; position: absolute; left: 4px; top: 0; width: 2px; height: 10px; background: var(--sc, #fff); border-radius: 1px; }
+  .spark:after { transform: rotate(90deg); }
+
+  /* picker ring */
+  .picker { position: absolute; inset: 0; z-index: 20; pointer-events: none; }
+  .picker .scrim { position: absolute; inset: 0; background: #0006; opacity: 0; transition: opacity .2s; }
+  .picker.on { pointer-events: auto; } .picker.on .scrim { opacity: 1; }
+  .picker .opt { position: absolute; width: 84px; height: 100px; margin: -50px 0 0 -42px; text-align: center; opacity: 0;
+    transform: scale(.3); transition: transform .28s cubic-bezier(.2,1.5,.4,1), opacity .2s; cursor: pointer; }
+  .picker.on .opt { opacity: 1; transform: none; }
+  .picker .opt .av { width: 76px; height: 76px; margin: 0 auto; border-radius: 50%; background: #fff; overflow: hidden; border: 4px solid var(--a); }
+  .picker .opt .av img { width: 100%; height: 130%; object-fit: cover; object-position: 50% 0; }
+  .picker .opt span { display: block; color: #fff; font-size: 13px; font-weight: 700; margin-top: 4px; text-shadow: 0 1px 3px #000a; }
+  .picker .opt.cur .av { box-shadow: 0 0 0 4px #fff; }
+
+  /* ---------- side list ---------- */
+  .side { position: absolute; left: 504px; right: 18px; top: 18px; height: 330px; display: flex; flex-direction: column; gap: 8px; }
+  .mini { background: #fff; border-radius: 16px; padding: 12px 14px; flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px;
+    transition: background .6s, color .6s, transform .3s, opacity .3s; position: relative; overflow: hidden; }
+  .mini.enter { animation: miniIn .35s cubic-bezier(.2,1.2,.4,1); }
+  @keyframes miniIn { from { transform: translateX(40px); opacity: 0; } }
+  .mini .h { display: flex; justify-content: space-between; font-size: 12px; color: #8a95a6; font-weight: 600; letter-spacing: .5px; }
+  .mini .h em { font-style: normal; color: var(--c); font-weight: 700; }
+  .mini b { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .bar { height: 5px; border-radius: 3px; background: #eef1f6; overflow: hidden; } .mini .bar i { display: block; height: 100%; background: var(--c); transition: width .8s; }
+  .mini.empty { background: transparent; border: 2px dashed #d5dbe5; color: #a3adbb; align-items: center; font-size: 14px; }
+  .night .mini { background: #161b26; color: #cfd8e6; } .night .mini .bar { background: #ffffff14; } .night .mini.empty { border-color: #263042; background: transparent; }
+  .w { --c: var(--accent); } .f { --c: #ff5d6c; } .r { --c: #3a9bf0; } .d { --c: #22c07e; }
+
+  /* ---------- quota rings ---------- */
+  .foot { position: absolute; left: 18px; right: 18px; bottom: 16px; height: 100px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .ring { background: #fff; border-radius: 16px; display: grid; grid-template-columns: 64px 1fr; align-items: center; padding: 0 12px; gap: 10px; transition: background .6s, box-shadow .3s; }
+  .ring svg { width: 64px; height: 64px; }
+  .ring .arc { transition: stroke-dasharray 1s cubic-bezier(.2,.8,.2,1), stroke .4s; }
+  .ring b { font-size: 14px; display: block; } .ring span { font-size: 12px; color: #8a95a6; }
+  .ring text { font: 700 15px "SF Mono", Menlo, monospace; fill: #18202c; }
+  .ring.low { animation: lowPulse 1.6s ease-in-out infinite; } .ring.low text { fill: #ff4d5e; }
+  @keyframes lowPulse { 50% { box-shadow: 0 0 0 4px #ff5d6c55; } }
+  .night .ring { background: #161b26; color: #cfd8e6; } .night .ring text { fill: #cfd8e6; } .night .ring .trk { stroke: #ffffff14; }
+
+  /* ---------- controls ---------- */
+  .panel { margin-top: 16px; display: grid; gap: 12px; }
+  .panel .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .panel .lbl { font-size: 13px; color: #8a94a6; width: 64px; }
+  .panel button { background: #2a2f38; color: #e5ebf3; border: 1px solid #3a414d; border-radius: 10px; padding: 8px 12px; font-size: 14px; cursor: pointer; font-family: inherit; }
+  .panel button.on { background: #fff; color: #111; border-color: #fff; }
+  .panel button.go { background: #ff8a3d; border-color: #ff8a3d; color: #fff; font-weight: 700; }
+  .hint { font-size: 13px; color: #7f8a9c; line-height: 1.7; }
+  .hint b { color: #c9d2df; }
+  .now { font-size: 13px; color: #aab4c4; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stageBox" id="box">
+    <div class="frame" id="frame">
+      <div class="cardZone" id="zone">
+        <div class="ghost g2"></div><div class="ghost g1"></div>
+        <div class="card" id="card">
+          <span class="k" id="k"></span>
+          <h2 id="h"></h2>
+          <p id="p"></p>
+          <div class="prog" id="prog"><i></i></div>
+          <span class="btn" id="btn"></span>
+          <div class="pg" id="pg"></div>
+          <div class="timer" id="timer"></div>
+          <div class="bubble" id="bubble"></div>
+          <div class="char" id="char">
+            <div class="body"><img id="img" alt=""></div>
+            <div class="fx dizzy"><span>✦</span><span>✦</span><span>✦</span></div>
+            <div class="fx sweat"></div>
+            <div class="fx zzz"><span style="font-size:26px">Z</span><span>Z</span><span>z</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="side" id="side"></div>
+      <div class="foot" id="foot"></div>
+      <div class="picker" id="picker"><div class="scrim"></div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row"><span class="lbl">场景</span><span id="scenes"></span></div>
+    <div class="row"><span class="lbl">伙伴</span><span id="chars"></span></div>
+    <div class="row"><span class="lbl">演示</span>
+      <button class="go" id="auto">▶ 自动演示一天</button>
+      <button id="snd">声音：开</button>
+      <span class="now" id="nowScene"></span>
+    </div>
+    <div class="hint">
+      <b>点露露</b>：弹一下并说一句话　·　<b>长按露露</b>：弹出伙伴转盘，点一下换人　·　<b>把露露往外甩</b>：换下一位伙伴<br>
+      <b>等你确认时左右拖大卡</b>：在多个等待任务之间翻页　·　<b>点卡片按钮</b>：处理掉这件事，场景自然流转到下一个<br>
+      场景按优先级自动决定：等你 &gt; 出错 &gt; 额度告急 &gt; 刚完成 &gt; 进行中 &gt; 空闲；深夜时整体变暗。
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------- character packs
+// Each pack follows the same contract: 5 state images + accent + voice + lines. Layouts never
+// special-case a character.
+const PACKS = {
+  lulu:   { name: "露露", accent: "#ff8a3d", accent2: "#ffb25c", pitch: 1.0,
+            img: { idle: "lulu", sleep: "lulu_idle", working: "lulu_working", waiting: "lulu", done: "lulu_done", error: "lulu_error" },
+            tap: ["嘿嘿～", "别戳啦", "在呢在呢", "露露在看着哦"] },
+  doujie: { name: "豆姐", accent: "#ff5f8f", accent2: "#ff9bb8", pitch: 1.2,
+            img: { idle: "doujie", sleep: null, working: "doujie_working", waiting: "doujie_waiting", done: "doujie_done", error: "doujie_error" },
+            tap: ["干嘛呀～", "豆姐忙着呢", "哼！", "盯紧了"] },
+  mochi:  { name: "团子", accent: "#5b7cfa", accent2: "#8ea6ff", pitch: 1.35,
+            img: { idle: "mochi_waiting", sleep: "mochi_idle", working: "mochi_working", waiting: "mochi_waiting", done: "mochi_done", error: "mochi_error" },
+            tap: ["喵～", "喵？", "呼噜呼噜", "团子在"] },
+  capy:   { name: "水豚", accent: "#c7843f", accent2: "#e0a868", pitch: 0.8,
+            img: { idle: "capy_waiting", sleep: "capy_idle", working: "capy_working", waiting: "capy_waiting", done: "capy_done", error: "capy_error" },
+            tap: ["随缘～", "不急不急", "……", "慢慢来"] },
+};
+const ORDER = ["lulu", "doujie", "mochi", "capy"];
+
+// ---------------------------------------------------------------- data
+const SCENES = [
+  ["wait", "等你确认"], ["fail", "出错"], ["quota", "额度告急"], ["done", "刚完成"],
+  ["run", "进行中"], ["idle", "空闲"], ["night", "深夜"],
+];
+const T = {
+  blog:   { id: "blog", who: "CODEX · BLOG", title: "修复登录跳转", q: "登录跳转要改成新路由吗？", detail: "已改 3 个文件，等你决定后继续。" },
+  api:    { id: "api", who: "CODEX · API", title: "补单元测试", q: "要顺手把旧测试也删掉吗？", detail: "发现 12 个过时用例，删不删听你的。" },
+  e2e:    { id: "e2e", who: "ANTIGRAVITY", title: "跑 e2e 测试", detail: "checkout.spec 超时，login.spec 断言失败。" },
+  scene:  { id: "scene", who: "CODEX · AI_DISPLAY", title: "重构 scene 渲染" },
+  report: { id: "report", who: "CINDY", title: "整理周报", detail: "用了 6 分钟，汇总了 3 份文档。" },
+};
+let S;
+function preset(name) {
+  const base = {
+    tasks: [
+      { ...T.scene, st: "run", pct: 62 },
+      { ...T.api, st: "run", pct: 30 },
+      { ...T.report, st: "done", pct: 100 },
+    ],
+    quota: { c5: 68, cw: 41, x5: 46, xw: 77 },
+    night: false, justDone: null, waitIdx: 0,
+  };
+  if (name === "wait") { base.tasks.unshift({ ...T.blog, st: "wait", since: 2 }); base.tasks[2] = { ...T.api, st: "wait", since: 5 }; }
+  if (name === "fail") base.tasks.unshift({ ...T.e2e, st: "fail", pct: 86 });
+  if (name === "quota") base.quota.x5 = 8;
+  if (name === "done") base.justDone = "report";
+  if (name === "idle") base.tasks = [{ ...T.report, st: "done", pct: 100 }];
+  if (name === "night") { base.tasks = [{ ...T.report, st: "done", pct: 100 }]; base.night = true; }
+  return base;
+}
+function sceneOf(s) {
+  const has = st => s.tasks.some(t => t.st === st);
+  if (has("wait")) return "wait";
+  if (has("fail")) return "fail";
+  if (Math.min(s.quota.c5, s.quota.x5) <= 10) return "quota";
+  if (s.justDone) return "done";
+  if (s.night) return "night";
+  if (has("run")) return "run";
+  return "idle";
+}
+
+// ---------------------------------------------------------------- sound (mirrors Sfx.java)
+let soundOn = true, ac;
+function tone(ms, f0, f1, gain, decay, delay = 0) {
+  if (!soundOn) return;
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  const t0 = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = "sine"; o.frequency.setValueAtTime(f0, t0); o.frequency.linearRampToValueAtTime(f1, t0 + ms / 1000);
+  g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(gain, t0 + .004);
+  g.gain.exponentialRampToValueAtTime(.0008, t0 + ms / 1000);
+  o.connect(g).connect(ac.destination); o.start(t0); o.stop(t0 + ms / 1000 + .02);
+}
+const P = () => PACKS[cur].pitch;
+const SFX = {
+  pop:     () => tone(80, 880 * P(), 520 * P(), .25, 6),
+  boop:    () => tone(120, 520 * P(), 820 * P(), .25, 4.5),
+  sparkle: () => { tone(110, 1568 * P(), 1568 * P(), .18, 5); tone(180, 2093 * P(), 2093 * P(), .18, 4, .07); },
+  dizzy:   () => tone(460, 700 * P(), 300 * P(), .2, 2.2),
+  wake:    () => tone(160, 420 * P(), 1100 * P(), .22, 3.5),
+  land:    () => tone(110, 160 * P(), 70 * P(), .35, 5),
+  tick:    () => tone(22, 2400, 2400, .15, 9),
+};
+
+// ---------------------------------------------------------------- render
+const $ = id => document.getElementById(id);
+let cur = "lulu", lastScene = null, lastFocusId = null;
+
+function focusTask(scene) {
+  if (scene === "wait") return S.tasks.filter(t => t.st === "wait")[S.waitIdx] || null;
+  if (scene === "fail") return S.tasks.find(t => t.st === "fail");
+  if (scene === "done") return S.tasks.find(t => t.id === S.justDone);
+  if (scene === "run") return S.tasks.filter(t => t.st === "run").sort((a, b) => b.pct - a.pct)[0];
+  return null;
+}
+
+function paintCard(scene) {
+  const pk = PACKS[cur], card = $("card"), f = focusTask(scene);
+  const set = (c1, c2, fg = "#fff", chip = "#ffffff33", btn) => {
+    card.style.setProperty("--c1", c1); card.style.setProperty("--c2", c2);
+    card.style.setProperty("--fg", fg); card.style.setProperty("--chip", chip);
+    card.style.setProperty("--btn", btn || c2);
+  };
+  const h = $("h"); h.className = "";
+  $("prog").classList.add("hide"); $("btn").classList.remove("hide"); $("pg").innerHTML = ""; $("timer").style.width = "0";
+  const now = new Date(), hh = String(now.getHours()).padStart(2, "0"), mm = String(now.getMinutes()).padStart(2, "0");
+  const waits = S.tasks.filter(t => t.st === "wait");
+
+  if (scene === "wait") {
+    set(pk.accent2, pk.accent, "#fff", "#ffffff33", pk.accent);
+    $("k").textContent = `${f.who} 在等你 · ${S.waitIdx + 1}/${waits.length}`;
+    h.textContent = f.q; $("p").textContent = `${f.detail}已等 ${f.since} 分钟。`; $("btn").textContent = "去看看";
+    $("pg").innerHTML = waits.map((_, i) => `<i class="${i === S.waitIdx ? "on" : ""}"></i>`).join("");
+  } else if (scene === "fail") {
+    set("#ff7b88", "#e8435a");
+    $("k").textContent = `${f.who} · 出错了`; h.textContent = "e2e 测试挂了 2 个";
+    $("p").textContent = f.detail; $("btn").textContent = "看日志";
+  } else if (scene === "quota") {
+    set("#2b3550", "#1b2133", "#fff", "#ffffff1c", "#ff5d6c");
+    $("k").textContent = "额度告急"; h.innerHTML = `Codex 5h<br>只剩 <span style="color:#ff6b78">${S.quota.x5}%</span>`;
+    $("p").textContent = `38 分钟后恢复。Claude 还剩 ${S.quota.c5}%，可以先用它。`; $("btn").textContent = "知道了";
+  } else if (scene === "done") {
+    set("#4fe3a4", "#1fb877");
+    $("k").textContent = `${f.who} · 刚完成`; h.textContent = "周报整理好啦"; $("p").textContent = f.detail; $("btn").textContent = "收下";
+  } else if (scene === "run") {
+    set("#6cc2ff", "#3a8bf0");
+    $("k").textContent = `${f.who} · 进行中`; h.className = "huge"; h.textContent = f.pct + "%";
+    $("p").style.top = "150px"; $("p").textContent = `${f.title}\n已跑 12 分钟，预计还要 7 分钟。`;
+    $("btn").classList.add("hide"); $("prog").classList.remove("hide"); $("prog").firstChild.style.width = f.pct + "%";
+  } else if (scene === "idle") {
+    set("#ffffff", "#f7f9fc", "#18202c", "#eef1f6");
+    $("k").textContent = "一切安静"; h.className = "huge"; h.textContent = `${hh}:${mm}`;
+    $("p").textContent = "周四 · 12 月 4 日\n今天完成了 5 件事。"; $("btn").classList.add("hide");
+  } else if (scene === "night") {
+    set("#1d2438", "#121725", "#c9d3ea", "#ffffff14");
+    $("k").textContent = "夜深了"; h.className = "huge"; h.textContent = `23:48`;
+    $("p").textContent = "今天完成了 5 件事，\n露露先睡啦。".replace("露露", pk.name); $("btn").classList.add("hide");
+  }
+  if (scene !== "run") $("p").style.top = h.className === "huge" ? "150px" : "172px";
+  $("p").style.whiteSpace = "pre-line";
+  $("zone").className = "cardZone" + (scene === "wait" && waits.length > 1 ? (waits.length > 2 ? " stack2" : " stack1") : "");
+  $("frame").style.setProperty("--accent", pk.accent);
+}
+
+function paintChar(scene) {
+  const pk = PACKS[cur];
+  const state = { wait: "waiting", fail: "error", quota: "error", done: "done", run: "working", idle: "idle", night: "sleep" }[scene];
+  // Packs may omit a state; fall back to idle and let the pose/effects carry the mood.
+  $("img").src = `chars/${pk.img[state] || pk.img.idle}.png`;
+  $("char").className = "char pose-" + scene;
+}
+
+function paintSide(scene) {
+  const f = focusTask(scene);
+  const rest = S.tasks.filter(t => t !== f)
+    .sort((a, b) => "wfrd".indexOf(a.st[0]) - "wfrd".indexOf(b.st[0])).slice(0, 3);
+  const lbl = { wait: "等你", fail: "失败 2/14", run: null, done: "完成 ✓" };
+  const old = new Set([...$("side").children].map(e => e.dataset.id));
+  let html = rest.map(t => {
+    const cls = { wait: "w", fail: "f", run: "r", done: "d" }[t.st];
+    const em = t.st === "run" ? t.pct + "%" : lbl[t.st];
+    const bar = t.st === "run" ? `<div class="bar"><i style="width:${t.pct}%"></i></div>` : "";
+    return `<div class="mini ${cls}${old.has(t.id) ? "" : " enter"}" data-id="${t.id}"><div class="h">${t.who}<em>${em}</em></div><b>${t.title}</b>${bar}</div>`;
+  }).join("");
+  for (let i = rest.length; i < 3; i++) html += `<div class="mini empty" data-id="e${i}">${i === 0 ? "没有别的任务" : ""}</div>`;
+  $("side").innerHTML = html;
+}
+
+function paintFoot() {
+  const q = S.quota, C = 2 * Math.PI * 25;
+  const items = [["Claude 5h", q.c5, "1h42 后重置"], ["Claude 周", q.cw, "3 天后重置"], ["Codex 5h", q.x5, "38 分后重置"], ["Codex 周", q.xw, "5 天后重置"]];
+  if (!$("foot").children.length) {
+    $("foot").innerHTML = items.map(() => `<div class="ring"><svg viewBox="0 0 64 64"><g transform="rotate(-90 32 32)" fill="none" stroke-width="7" stroke-linecap="round">
+      <circle class="trk" cx="32" cy="32" r="25" stroke="#eef1f6"/><circle class="arc" cx="32" cy="32" r="25" stroke-dasharray="0 ${C}"/></g>
+      <text x="32" y="37" text-anchor="middle"></text></svg><div><b></b><span></span></div></div>`).join("");
+  }
+  [...$("foot").children].forEach((el, i) => {
+    const [name, v, sub] = items[i];
+    const col = v <= 10 ? "#ff5d6c" : v <= 30 ? "#ff9f3a" : i % 2 ? "#3a9bf0" : "#22c07e";
+    const arc = el.querySelector(".arc");
+    requestAnimationFrame(() => { arc.setAttribute("stroke-dasharray", `${C * v / 100} ${C}`); arc.setAttribute("stroke", col); });
+    countTo(el.querySelector("text"), v);
+    el.querySelector("b").textContent = name; el.querySelector("span").textContent = sub;
+    el.classList.toggle("low", v <= 10);
+  });
+}
+function countTo(node, v) {
+  const from = +node.textContent || 0; if (from === v) { node.textContent = v; return; }
+  const t0 = performance.now();
+  const step = t => { const k = Math.min(1, (t - t0) / 900), e = 1 - Math.pow(1 - k, 3);
+    node.textContent = Math.round(from + (v - from) * e); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+let doneTimer;
+function render(force) {
+  const scene = sceneOf(S), card = $("card");
+  const f = focusTask(scene), fid = f ? f.id : scene;
+  $("frame").classList.toggle("night", scene === "night");
+  paintSide(scene); paintFoot();
+  [...$("scenes").children].forEach(b => b.classList.toggle("on", b.dataset.s === scene));
+  $("nowScene").textContent = "当前场景：" + SCENES.find(x => x[0] === scene)[1];
+
+  if (scene !== lastScene || force) {
+    card.className = "card flipOut";
+    setTimeout(() => {
+      paintCard(scene); paintChar(scene);
+      card.className = "card flipIn";
+      setTimeout(() => { card.className = "card"; enterFx(scene); }, 270);
+    }, 180);
+  } else if (fid !== lastFocusId) {
+    paintCard(scene); paintChar(scene);
+    card.className = "card"; void card.offsetWidth; card.className = "card slideL"; SFX.tick();
+  } else {
+    paintCard(scene);
+  }
+  lastScene = scene; lastFocusId = fid;
+
+  clearTimeout(doneTimer);
+  if (scene === "done") {
+    const tm = $("timer"); tm.style.transition = "none"; tm.style.width = "100%";
+    requestAnimationFrame(() => requestAnimationFrame(() => { tm.style.transition = "width 7s linear"; tm.style.width = "0"; }));
+    doneTimer = setTimeout(() => { S.justDone = null; render(); }, 7000);
+  }
+}
+
+function enterFx(scene) {
+  if (scene === "fail") { $("card").className = "card shake"; SFX.dizzy(); }
+  else if (scene === "done") { burst(); SFX.sparkle(); }
+  else if (scene === "wait") { SFX.boop(); say(PACKS[cur].name + "有事找你～"); }
+  else if (scene === "quota") { SFX.land(); }
+  else if (scene === "night") { /* quiet */ }
+  else SFX.pop();
+}
+
+function burst() {
+  const card = $("card");
+  for (let i = 0; i < 16; i++) {
+    const s = document.createElement("div"); s.className = "spark";
+    const x0 = 360, y0 = 120, a = Math.random() * Math.PI * 2, d = 60 + Math.random() * 110;
+    s.style.left = x0 + "px"; s.style.top = y0 + "px";
+    s.style.setProperty("--sc", ["#fff", "#fff6b0", "#c8ffe5"][i % 3]);
+    card.appendChild(s);
+    s.animate([{ transform: "translate(0,0) scale(.4) rotate(0)", opacity: 1 },
+      { transform: `translate(${Math.cos(a) * d}px, ${Math.sin(a) * d - 30}px) scale(1.2) rotate(120deg)`, opacity: 0 }],
+      { duration: 700 + Math.random() * 400, easing: "cubic-bezier(.2,.8,.3,1)" }).onfinish = () => s.remove();
+  }
+}
+
+let sayT;
+function say(text) {
+  const b = $("bubble"); b.textContent = text; b.classList.add("on");
+  clearTimeout(sayT); sayT = setTimeout(() => b.classList.remove("on"), 1800);
+}
+
+// ---------------------------------------------------------------- card actions
+$("btn").addEventListener("click", e => {
+  e.stopPropagation();
+  const scene = sceneOf(S), f = focusTask(scene);
+  SFX.pop();
+  if (scene === "wait") { f.st = "run"; f.pct = f.pct || 40; S.waitIdx = 0; }
+  else if (scene === "fail") { f.st = "run"; f.pct = 10; say("重新跑一遍～"); }
+  else if (scene === "quota") { S.quota.x5 = 46; }
+  else if (scene === "done") { S.justDone = null; }
+  render();
+});
+
+// swipe between waiting cards
+(() => {
+  let x0 = null;
+  $("card").addEventListener("pointerdown", e => { if (e.target.closest(".char,.btn")) return; x0 = e.clientX; });
+  window.addEventListener("pointerup", e => {
+    if (x0 === null) return; const dx = (e.clientX - x0) / scale; x0 = null;
+    const waits = S.tasks.filter(t => t.st === "wait");
+    if (sceneOf(S) !== "wait" || waits.length < 2 || Math.abs(dx) < 40) return;
+    S.waitIdx = (S.waitIdx + (dx < 0 ? 1 : waits.length - 1)) % waits.length; render();
+  });
+})();
+
+// ---------------------------------------------------------------- character: tap / long press / fling
+(() => {
+  const ch = $("char"); let down = null, lp, moved = false;
+  ch.addEventListener("pointerdown", e => {
+    e.stopPropagation(); ch.setPointerCapture(e.pointerId);
+    down = { x: e.clientX, y: e.clientY, t: performance.now(), px: e.clientX, py: e.clientY, pt: performance.now(), vx: 0, vy: 0 };
+    moved = false;
+    lp = setTimeout(() => { if (!moved) { down = null; openPicker(); } }, 520);
+  });
+  ch.addEventListener("pointermove", e => {
+    if (!down) return;
+    const dx = (e.clientX - down.x) / scale, dy = (e.clientY - down.y) / scale;
+    if (!moved && Math.hypot(dx, dy) > 8) { moved = true; clearTimeout(lp); ch.classList.add("drag"); }
+    if (moved) {
+      const t = performance.now(), dt = Math.max(1, t - down.pt);
+      down.vx = (e.clientX - down.px) / scale / dt; down.vy = (e.clientY - down.py) / scale / dt;
+      down.px = e.clientX; down.py = e.clientY; down.pt = t;
+      ch.style.transform = `translate(${dx}px, ${dy}px) rotate(${dx * .08}deg)`;
+    }
+  });
+  ch.addEventListener("pointerup", e => {
+    clearTimeout(lp); if (!down) return;
+    const dx = (e.clientX - down.x) / scale, dy = (e.clientY - down.y) / scale, d = down; down = null;
+    ch.classList.remove("drag");
+    if (!moved) { ch.classList.remove("tap"); void ch.offsetWidth; ch.classList.add("tap"); SFX.pop();
+      const lines = PACKS[cur].tap; say(lines[Math.floor(Math.random() * lines.length)]);
+      setTimeout(() => ch.classList.remove("tap"), 330); return; }
+    const speed = Math.hypot(d.vx, d.vy);
+    if (speed > .9 || Math.hypot(dx, dy) > 180) {          // flung out → next buddy
+      const k = 900 / Math.max(.6, speed);
+      ch.classList.add("flying"); SFX.wake();
+      ch.animate([{ transform: ch.style.transform }, { transform: `translate(${dx + d.vx * k}px, ${dy + d.vy * k}px) rotate(${d.vx * 260}deg)` }],
+        { duration: 380, easing: "cubic-bezier(.3,.6,.6,1)", fill: "forwards" }).onfinish = () => {
+          ch.getAnimations().forEach(a => a.cancel()); ch.style.transform = "";
+          swapTo(ORDER[(ORDER.indexOf(cur) + 1) % ORDER.length], true); ch.classList.remove("flying");
+        };
+    } else {
+      ch.animate([{ transform: ch.style.transform }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,1.6,.4,1)" });
+      ch.style.transform = ""; SFX.land();
+    }
+  });
+})();
+
+function swapTo(key, fromFling) {
+  if (!PACKS[key]) return;
+  const ch = $("char"), go = () => {
+    cur = key; paintCard(sceneOf(S)); paintChar(sceneOf(S)); paintSide(sceneOf(S));
+    ch.animate([{ transform: "translateY(320px)" }, { transform: "translateY(-24px) scale(.96,1.05)", offset: .7 }, { transform: "none" }],
+      { duration: 520, easing: "cubic-bezier(.2,.9,.3,1)" });
+    setTimeout(() => SFX.land(), 360);
+    setTimeout(() => say(PACKS[key].name + "来啦！"), 450);
+    [...$("chars").children].forEach(b => b.classList.toggle("on", b.dataset.c === key));
+  };
+  if (fromFling) go();
+  else ch.animate([{ transform: "none" }, { transform: "translateY(-30px)", offset: .3 }, { transform: "translateY(320px)" }],
+    { duration: 300, easing: "ease-in" }).onfinish = go;
+}
+
+function openPicker() {
+  const pk = $("picker"); SFX.boop();
+  pk.querySelectorAll(".opt").forEach(o => o.remove());
+  const cx = 18 + 470 - 110, cy = 18 + 200, R = 130;
+  ORDER.forEach((key, i) => {
+    const a = Math.PI * (1.05 + i * 0.3), o = document.createElement("div");
+    o.className = "opt" + (key === cur ? " cur" : ""); o.style.setProperty("--a", PACKS[key].accent);
+    o.style.left = cx + Math.cos(a) * R + "px"; o.style.top = cy + Math.sin(a) * R + "px";
+    o.style.transitionDelay = i * 40 + "ms";
+    o.innerHTML = `<div class="av"><img src="chars/${PACKS[key].img.idle}.png"></div><span>${PACKS[key].name}</span>`;
+    o.onclick = ev => { ev.stopPropagation(); closePicker(); if (key !== cur) swapTo(key); };
+    pk.appendChild(o);
+  });
+  requestAnimationFrame(() => pk.classList.add("on"));
+}
+function closePicker() { $("picker").classList.remove("on"); }
+$("picker").addEventListener("click", closePicker);
+
+// ---------------------------------------------------------------- live ticking
+setInterval(() => {
+  let changed = false;
+  S.tasks.forEach(t => { if (t.st === "run" && t.pct < 99 && Math.random() < .5) { t.pct += 1; changed = true; } });
+  if (!changed) return;
+  const scene = sceneOf(S);
+  if (scene === "run") { const f = focusTask(scene); $("h").textContent = f.pct + "%"; $("prog").firstChild.style.width = f.pct + "%"; }
+  paintSide(scene);
+}, 1500);
+
+// ---------------------------------------------------------------- auto demo
+let demo = null;
+const DEMO = [
+  [0, "早上，两个任务在跑", () => { S = preset("run"); render(); }],
+  [4500, "Codex 有问题要问你", () => { S.tasks.unshift({ ...T.blog, st: "wait", since: 0 }); render(); }],
+  [4000, "又一个任务在等你（卡片叠起来）", () => { const i = S.tasks.findIndex(t => t.id === "api"); S.tasks[i] = { ...T.api, st: "wait", since: 0 }; render(); }],
+  [3000, "翻到第二张", () => { S.waitIdx = 1; render(); }],
+  [3000, "你处理掉一个", () => { S.tasks.find(t => t.id === "api").st = "run"; S.waitIdx = 0; render(); }],
+  [3000, "另一个也处理了", () => { S.tasks.find(t => t.id === "blog").st = "run"; S.tasks.find(t => t.id === "blog").pct = 40; render(); }],
+  [4000, "e2e 测试挂了", () => { S.tasks.unshift({ ...T.e2e, st: "fail", pct: 86 }); render(); }],
+  [4500, "重跑之后，Codex 额度快用完了", () => { S.tasks.find(t => t.id === "e2e").st = "run"; S.quota.x5 = 8; render(); }],
+  [4500, "额度恢复，周报完成", () => { S.quota.x5 = 52; S.justDone = "report"; render(); }],
+  [8000, "任务都结束了", () => { S.tasks = [{ ...T.report, st: "done", pct: 100 }]; render(); }],
+  [4000, "夜深了", () => { S.night = true; render(); }],
+];
+function runDemo() {
+  if (demo) { demo.forEach(clearTimeout); demo = null; $("auto").textContent = "▶ 自动演示一天"; return; }
+  $("auto").textContent = "■ 停止演示"; let t = 0;
+  demo = DEMO.map(([dt, label, fn]) => { t += dt; return setTimeout(() => { fn(); $("nowScene").textContent += "　—　" + label; }, t); });
+  demo.push(setTimeout(() => { demo = null; $("auto").textContent = "▶ 自动演示一天"; }, t + 500));
+}
+
+// ---------------------------------------------------------------- controls & scaling
+$("scenes").innerHTML = SCENES.map(([k, n]) => `<button data-s="${k}">${n}</button>`).join(" ");
+$("scenes").onclick = e => { const k = e.target.dataset.s; if (!k) return; S = preset(k); render(); };
+$("chars").innerHTML = ORDER.map(k => `<button data-c="${k}" class="${k === cur ? "on" : ""}">${PACKS[k].name}</button>`).join(" ");
+$("chars").onclick = e => { const k = e.target.dataset.c; if (k && k !== cur) swapTo(k); };
+$("auto").onclick = runDemo;
+$("snd").onclick = () => { soundOn = !soundOn; $("snd").textContent = "声音：" + (soundOn ? "开" : "关"); };
+
+let scale = 1;
+function fit() { scale = $("box").clientWidth / 800; $("frame").style.transform = `scale(${scale})`; }
+window.addEventListener("resize", fit); fit();
+
+const q = new URLSearchParams(location.search);
+cur = PACKS[q.get("c")] ? q.get("c") : "lulu";
+[...$("chars").children].forEach(b => b.classList.toggle("on", b.dataset.c === cur));
+soundOn = q.get("mute") ? false : true;
+S = preset(q.get("s") || "wait");
+render(true);
+</script>
+</body>
+</html>

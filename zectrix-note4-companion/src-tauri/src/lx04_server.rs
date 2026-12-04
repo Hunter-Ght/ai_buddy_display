@@ -763,8 +763,11 @@ async fn handle_scene(State(srv): State<Arc<Lx04SyncServer>>) -> Response {
     let mut body = Vec::with_capacity(scene.json.len() + 160);
     body.extend_from_slice(
         format!(
-            "{{\"seq\":{},\"layers\":{},\"scene\":",
+            // `server_now`: the scene's own `now` is from when it was built, and an unchanged
+            // scene isn't rebuilt, so the device takes its clock from the time of serving.
+            "{{\"seq\":{},\"server_now\":{},\"layers\":{},\"scene\":",
             scene.seq,
+            chrono::Utc::now().timestamp(),
             serde_json::Value::Object(layers)
         )
         .as_bytes(),
@@ -1280,6 +1283,7 @@ mod tests {
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["scene"]["pages"][0], "hero");
+        assert!(v["server_now"].as_i64().unwrap() > 1_700_000_000, "clock comes with every fetch");
         assert!(v["layers"]["hero"].as_str().unwrap().len() == 16);
 
         let resp = build_router(srv.clone()).oneshot(get("/lx04/layer/hero")).await.unwrap();

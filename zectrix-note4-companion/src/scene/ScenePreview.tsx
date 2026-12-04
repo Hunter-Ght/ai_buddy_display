@@ -4,7 +4,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { invoke } from "@tauri-apps/api/core";
 import { parseScene, Scene } from "./model";
 import { clamp, isLight, rgba, Spring } from "./motion";
-import { CompanionPage, H, HeroPage, ImagePage, Page, QuotaPage, TodayPage, W } from "./pages";
+import { CompanionPage, H, HeroPage, ImagePage, Page, QuotaPage, TodayPage, touchState, W } from "./pages";
 
 export const PAGE_LABELS: Record<string, string> = {
   hero: "总览",
@@ -29,6 +29,8 @@ interface Props {
 
 const DOUBLE_TAP_MS = 280;
 const LONG_PRESS_MS = 520;
+const HOLD_MS = 260;
+const WRAP_GLOW_MS = 650;
 const DOTS_HOLD_MS = 1600;
 
 export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function ScenePreview(
@@ -53,12 +55,17 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     position: 0,
     settled: 0,
     spring: new Spring(0, 230, 28),
-    mode: "idle" as "idle" | "pending" | "drag_h" | "drag_v",
+    mode: "idle" as "idle" | "pending" | "drag_h" | "drag_v" | "owned",
     downX: 0,
     downY: 0,
+    pressV: { x: 0, y: 0 },
+    pressed: false,
     dragStart: 0,
-    samples: [] as { x: number; t: number }[],
+    samples: [] as { x: number; y: number; t: number }[],
     longPressTimer: 0 as number | ReturnType<typeof setTimeout>,
+    holdTimer: 0 as number | ReturnType<typeof setTimeout>,
+    wrapGlowAt: -1,
+    wrapSide: 1,
     longPressFired: false,
     singleTapAt: -1,
     dotsShownAt: -1,
@@ -66,6 +73,10 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
   });
   const cbs = useRef({ onDoubleTap, onVerticalSwipe, onPageChange });
   cbs.current = { onDoubleTap, onVerticalSwipe, onPageChange };
+  useEffect(() => {
+    const host = { confirm: () => cbs.current.onDoubleTap?.() };
+    Object.values(st.current.pages).forEach((pg) => (pg.host = host));
+  }, []);
 
   const n = () => st.current.keys.length;
   const delta = (i: number) => {
@@ -82,13 +93,19 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     const s = st.current;
     const count = n();
     if (!count) return;
-    const idx = ((Math.round(s.position) % count) + count) % count;
+    const raw = Math.round(s.position);
+    const idx = ((raw % count) + count) % count;
+    if (count > 2 && raw !== idx) {
+      s.wrapGlowAt = performance.now();
+      s.wrapSide = raw >= count ? 1 : -1;
+    }
     s.position = idx;
     s.spring.snap(idx);
     const changed = idx !== s.settled;
     s.settled = idx;
     s.dotsShownAt = performance.now();
     if (changed) {
+      s.pages[s.keys[idx]].sfx("tick", 1);
       s.pages[s.keys[idx]].onEnter();
       cbs.current.onPageChange?.(s.keys[idx], s.keys);
     }
@@ -229,6 +246,22 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
         ctx.restore();
       }
 
+      // Soft light along the edge the first page came in from after looping around.
+      if (s.wrapGlowAt >= 0) {
+        const p = (now - s.wrapGlowAt) / WRAP_GLOW_MS;
+        if (p >= 1) s.wrapGlowAt = -1;
+        else {
+          const cur = s.pages[s.keys[s.settled]];
+          const a = Math.sin(Math.PI * Math.min(1, p * 1.6)) * (1 - p);
+          const band = W * 0.012;
+          for (let i = 0; i < 6; i++) {
+            ctx.fillStyle = rgba(cur.pal.accent, a * 0.3 * (1 - i / 6));
+            const x0 = s.wrapSide > 0 ? W - band * (i + 1) : band * i;
+            ctx.fillRect(x0, 0, band, H);
+          }
+        }
+      }
+
       // Page dots
       const count = n();
       if (count > 1 && s.dotsShownAt >= 0) {
@@ -270,14 +303,28 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     return { x: (e.clientX - rect.left - ox) / scale, y: (e.clientY - rect.top - oy) / scale, width: W * scale };
   };
 
+  const page = () => st.current.pages[st.current.keys[st.current.settled]];
+  const endPress = () => {
+    const s = st.current;
+    if (s.pressed) {
+      s.pressed = false;
+      page()?.onPressEnd();
+    }
+  };
+  const clearTimers = () => {
+    clearTimeout(st.current.longPressTimer as number);
+    clearTimeout(st.current.holdTimer as number);
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
     const s = st.current;
     if (!s.keys.length) return;
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
     s.downX = e.clientX;
     s.downY = e.clientY;
-    s.samples = [{ x: e.clientX, t: performance.now() }];
+    s.samples = [{ x: e.clientX, y: e.clientY, t: performance.now() }];
     s.longPressFired = false;
+    touchState.lastTouchAt = performance.now();
     const inFlight = !s.spring.atRest();
     s.dragStart = s.position;
     s.spring.snap(s.position);
@@ -286,10 +333,23 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     } else {
       s.mode = "pending";
       const v = toVirtual(e);
-      clearTimeout(s.longPressTimer as number);
+      s.pressV = { x: v.x, y: v.y };
+      s.pressed = true;
+      page().onPress(v.x, v.y);
+      clearTimers();
+      s.holdTimer = setTimeout(() => {
+        if (s.mode !== "pending") return;
+        if (page().onHold(v.x, v.y)) {
+          s.mode = "owned";
+          clearTimeout(s.longPressTimer as number);
+        }
+      }, HOLD_MS);
       s.longPressTimer = setTimeout(() => {
         if (s.mode !== "pending") return;
-        if (s.pages[s.keys[s.settled]].onLongPress(v.x, v.y)) s.longPressFired = true;
+        if (page().onLongPress(v.x, v.y)) {
+          s.longPressFired = true;
+          endPress();
+        }
       }, LONG_PRESS_MS);
     }
   };
@@ -299,17 +359,33 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     if (s.mode === "idle") return;
     const dx = e.clientX - s.downX;
     const dy = e.clientY - s.downY;
-    const width = toVirtual(e).width;
-    s.samples.push({ x: e.clientX, t: performance.now() });
+    const v = toVirtual(e);
+    const width = v.width;
+    s.samples.push({ x: e.clientX, y: e.clientY, t: performance.now() });
     if (s.samples.length > 6) s.samples.shift();
+    if (s.mode === "owned") {
+      page().onOwnedMove(v.x, v.y);
+      return;
+    }
+    if (s.mode === "pending" && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+      const k = width / W;
+      if (page().onDragStart(s.pressV.x, s.pressV.y, dx / k, dy / k)) {
+        s.mode = "owned";
+        clearTimers();
+        page().onOwnedMove(v.x, v.y);
+        return;
+      }
+    }
     if (s.mode === "pending") {
       if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) && n() > 1) {
         s.mode = "drag_h";
-        clearTimeout(s.longPressTimer as number);
-        s.downX = e.clientX;
+        clearTimers();
+        endPress();
+        s.downX += Math.sign(dx) * 6;
       } else if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
         s.mode = "drag_v";
-        clearTimeout(s.longPressTimer as number);
+        clearTimers();
+        endPress();
       }
     }
     if (s.mode === "drag_h") {
@@ -322,8 +398,24 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
 
   const onPointerUp = (e: React.PointerEvent) => {
     const s = st.current;
-    clearTimeout(s.longPressTimer as number);
+    clearTimers();
     const width = toVirtual(e).width;
+    if (s.mode === "owned") {
+      const first = s.samples[0];
+      const last = s.samples[s.samples.length - 1];
+      const dt = last && first && last.t > first.t ? (last.t - first.t) / 1000 : 0;
+      const k = width / W;
+      const v = toVirtual(e);
+      page().onOwnedEnd(
+        v.x,
+        v.y,
+        dt ? (last.x - first.x) / dt / k : 0,
+        dt ? (last.y - first.y) / dt / k : 0,
+      );
+      endPress();
+      s.mode = "idle";
+      return;
+    }
     if (s.mode === "drag_h") {
       const first = s.samples[0];
       const last = s.samples[s.samples.length - 1];
@@ -353,6 +445,7 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
         s.singleTapAt = now;
       }
     }
+    endPress();
     s.mode = "idle";
   };
 

@@ -109,6 +109,7 @@ export interface Scene {
     recent: { agent: string; title: string; state: string; ts: number }[];
   };
   quotas: Quota[];
+  prefs: { sound: boolean; volume: number; dnd: [number, number] | null; night: [number, number] | null; tz: number };
   heroB64: string | null;
   galleryB64: string | null;
 }
@@ -141,12 +142,29 @@ export function parseScene(payload: any): Scene {
     characters,
     today: s.today,
     quotas: s.quotas ?? [],
+    prefs: {
+      sound: s.prefs?.sound ?? true,
+      volume: s.prefs?.volume ?? 60,
+      dnd: s.prefs?.dnd ?? null,
+      night: s.prefs?.night ?? null,
+      tz: s.prefs?.tz ?? -new Date().getTimezoneOffset() * 60,
+    },
     heroB64: payload.layers?.hero ?? null,
     galleryB64: payload.layers?.gallery ?? null,
   };
 }
 
 export const sceneNowSec = (s: Scene) => s.now + Math.floor((performance.now() - s.receivedAt) / 1000);
+
+const inWindow = (w: [number, number] | null, hour: number) =>
+  !!w && w[0] !== w[1] && (w[0] < w[1] ? hour >= w[0] && hour < w[1] : hour >= w[0] || hour < w[1]);
+
+/** Hour of day on the Mac's clock (same rule as the speaker). */
+export const sceneHour = (s: Scene) => Math.floor(((((sceneNowSec(s) + s.prefs.tz) % 86400) + 86400) % 86400) / 3600);
+export const sceneIsNight = (s: Scene) => inWindow(s.prefs.night, sceneHour(s));
+/** Volume 0–100 for UI sounds; 0 while muted or in do-not-disturb. */
+export const sceneUiVolume = (s: Scene) =>
+  !s.prefs.sound || inWindow(s.prefs.dnd, sceneHour(s)) ? 0 : s.prefs.volume;
 
 /** Character art loaded on demand from the Mac app (same files the speaker downloads). */
 class AssetCache {

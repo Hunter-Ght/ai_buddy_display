@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class SyncClient {
     private static final String TAG = "LX04SyncClient";
-    public static final String APP_VERSION = "2.2.0";
+    public static final String APP_VERSION = "2.3.0";
     public static final int DEFAULT_PORT = 47891;
 
     private static final int USB_HELLO_CONNECT_TIMEOUT_MS = 800;

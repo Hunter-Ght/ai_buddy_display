@@ -38,7 +38,7 @@ async fn main() {
 
     let renderer = Arc::new(EInkRenderer::default_with_bundled_fonts(None));
     let states = [AgentStatus::Working, AgentStatus::Done, AgentStatus::Waiting, AgentStatus::Error, AgentStatus::Idle];
-    let mut i = 0usize;
+    let mut i: usize = std::env::var("HARNESS_START").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     loop {
         let now = chrono::Utc::now().timestamp();
         let st = states[i % states.len()];
@@ -62,7 +62,7 @@ async fn main() {
             tasks, active_quotas: quotas, gift_card: GiftCardConfig::default(), demo_mode: true };
         let r = renderer.clone();
         let out = tokio::task::spawn_blocking(move || {
-            zectrix_note4_companion_lib::scene::build(&ctx, &r, DisplayColorMode::VividColor, None, None)
+            zectrix_note4_companion_lib::scene::build(&ctx, &r, DisplayColorMode::VividColor, None, None, serde_json::json!({"sound": true, "volume": 60, "dnd": null, "night": std::env::var("HARNESS_NIGHT").ok().map(|_| serde_json::json!([0, 24]))}))
         }).await.unwrap().unwrap();
         let hero = out.layers[0].1.clone();
         srv.publish_frame(hero, "overview", theme.key()).await;

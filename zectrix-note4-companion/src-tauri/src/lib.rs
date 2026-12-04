@@ -212,9 +212,10 @@ impl AppController {
         hero_hint: Option<Vec<u8>>,
     ) -> anyhow::Result<crate::scene::SceneOutput> {
         let gallery_png = self.scene_gallery_png(color_mode).await;
+        let prefs = crate::scene::prefs_value(&self.core.read().await.settings);
         let renderer = self.renderer.clone();
         tokio::task::spawn_blocking(move || {
-            crate::scene::build(&ctx, &renderer, color_mode, gallery_png, hero_hint)
+            crate::scene::build(&ctx, &renderer, color_mode, gallery_png, hero_hint, prefs)
         })
         .await?
     }

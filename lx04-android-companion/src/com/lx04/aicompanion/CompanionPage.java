@@ -14,11 +14,8 @@ import java.util.Random;
  * so often; a tap pets it (squash, hop, hearts, a reply); a long press switches to the next
  * character with a little swap animation. The choice is remembered on the speaker.
  */
-final class CompanionPage extends ScenePage {
+final class CompanionPage extends ScenePage implements CharacterActor.Listener {
     private static final String[] ORDER = {"lulu", "doujie", "mochi", "capy"};
-    private static final String[] PET_LINES = {
-            "嘿嘿～", "痒痒的！", "再摸一下嘛", "今天也要加油哦", "被你发现啦", "摸摸头，开心！", "陪你一起干活～",
-    };
     private static final long LINE_EVERY_MS = 14000L;
     private static final String PREF = "scene_prefs";
 
@@ -39,6 +36,7 @@ final class CompanionPage extends ScenePage {
         super(context, store);
         actor = new CharacterActor(store);
         actor.setBounds(new RectF(76f, 28f, 436f, 446f));
+        actor.setListener(this);
         prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         override = prefs.getString("companion", null);
         hintSeen = prefs.getBoolean("companion_hint_seen", false);
@@ -114,7 +112,13 @@ final class CompanionPage extends ScenePage {
     boolean drawPage(Canvas c, long now) {
         Scene.Palette p = cpal();
         boolean fast = false;
-        if (def != null && now > nextLineAt) {
+        if (def != null) {
+            actor.setNight(scene.isNight(android.os.SystemClock.elapsedRealtime()));
+            if (actor.isSleeping() && !"Zzz…".equals(line)) {
+                say("Zzz…");
+            }
+        }
+        if (def != null && now > nextLineAt && !actor.isSleeping() && !actor.isPetting()) {
             say(pick(def.linesFor(scene.status.state)));
         }
 
@@ -181,7 +185,8 @@ final class CompanionPage extends ScenePage {
 
         if (!hintSeen) {
             setText(16f, REGULAR, Motion.withAlpha(p.muted, 0.75f * si));
-            drawText(c, "轻点摸摸它 · 长按换角色", 470f, 446f, 300f);
+            drawText(c, "轻点戳戳 · 按住摸摸 · 往上拖能拎起来", 470f, 420f, 310f);
+            drawText(c, "长按空白处换一个角色", 470f, 446f, 310f);
         }
         return fast;
     }
@@ -195,9 +200,7 @@ final class CompanionPage extends ScenePage {
 
     @Override
     boolean onTap(float vx, float vy) {
-        if (def != null && actor.hitTest(vx, vy)) {
-            actor.poke();
-            say(PET_LINES[random.nextInt(PET_LINES.length)]);
+        if (def != null && actor.touchTap(vx, vy)) {
             markHintSeen();
             invalidate();
             return true;
@@ -206,8 +209,64 @@ final class CompanionPage extends ScenePage {
     }
 
     @Override
+    void onPress(float vx, float vy) {
+        if (def != null && actor.touchPress(vx, vy)) {
+            invalidate();
+        }
+    }
+
+    @Override
+    void onPressEnd() {
+        actor.touchPressEnd();
+        invalidate();
+    }
+
+    @Override
+    boolean onHold(float vx, float vy) {
+        if (def != null && actor.touchHold(vx, vy)) {
+            markHintSeen();
+            invalidate();
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    boolean onDragStart(float vx, float vy, float dx, float dy) {
+        if (def != null && actor.touchDragStart(vx, vy, dx, dy)) {
+            markHintSeen();
+            invalidate();
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    void onOwnedMove(float vx, float vy) {
+        actor.touchMove(vx, vy);
+        invalidate();
+    }
+
+    @Override
+    void onOwnedEnd(float vx, float vy, float velX, float velY) {
+        actor.touchEnd(velY);
+        invalidate();
+    }
+
+    @Override
+    public void onActorSound(String kind) {
+        sfx(kind, CharacterActor.voice(actor.currentId()));
+    }
+
+    @Override
+    public void onActorSay(String l) {
+        String greet = morningGreeting();
+        say(greet != null ? greet : l);
+    }
+
+    @Override
     boolean onLongPress(float vx, float vy) {
-        if (scene == null) {
+        if (scene == null || (def != null && actor.hitTest(vx, vy))) {
             return false;
         }
         String cur = def != null ? def.id : scene.companion;
@@ -229,6 +288,7 @@ final class CompanionPage extends ScenePage {
         def = null;
         onBind(scene, true);
         actor.entrance();
+        sfx(Sfx.SPARKLE, CharacterActor.voice(override));
         invalidate();
         return true;
     }

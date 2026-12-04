@@ -290,6 +290,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (lanDiscovery != null) {
             lanDiscovery.stop();
         }
+        Sfx.shutdown();
         if (chimePlayer != null) {
             chimePlayer.release();
         }

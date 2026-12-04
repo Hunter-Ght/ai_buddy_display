@@ -41,6 +41,10 @@ final class ScenePager extends FrameLayout {
     private static final int MODE_PENDING = 1;
     private static final int MODE_DRAG_H = 2;
     private static final int MODE_DRAG_V = 3;
+    /** The page owns the gesture (carrying a character, scrubbing a timeline…). */
+    private static final int MODE_OWNED = 4;
+    private static final long HOLD_MS = 260L;
+    private static final long WRAP_GLOW_MS = 650L;
     private static final long DOUBLE_TAP_MS = 280L;
     private static final long LONG_PRESS_MS = 520L;
     private static final long DOTS_HOLD_MS = 1600L;
@@ -65,6 +69,10 @@ final class ScenePager extends FrameLayout {
     private long lastStep;
     private long dotsShownAt = -1L;
     private boolean running = true;
+    private long wrapGlowAt = -1L;
+    private int wrapSide;
+    private final Paint glowPaint = new Paint();
+    private boolean pressed;
 
     private final Runnable stepper = new Runnable() {
         @Override
@@ -106,6 +114,31 @@ final class ScenePager extends FrameLayout {
             ScenePage p = current();
             if (p != null && p.onLongPress(p.toVirtualX(pressX), p.toVirtualY(pressY))) {
                 longPressFired = true;
+                endPress();
+            }
+        }
+    };
+
+    private final Runnable hold = new Runnable() {
+        @Override
+        public void run() {
+            if (mode != MODE_PENDING) {
+                return;
+            }
+            ScenePage p = current();
+            if (p != null && p.onHold(p.toVirtualX(pressX), p.toVirtualY(pressY))) {
+                mode = MODE_OWNED;
+                removeCallbacks(longPress);
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
+        }
+    };
+
+    private final ScenePage.Host host = new ScenePage.Host() {
+        @Override
+        public void requestConfirm() {
+            if (callbacks != null) {
+                callbacks.onDoubleTap();
             }
         }
     };
@@ -135,6 +168,7 @@ final class ScenePager extends FrameLayout {
             pages.addAll(newPages);
             for (ScenePage p : pages) {
                 p.setOutlineProvider(null);
+                p.setHost(host);
                 addView(p, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             }
             int idx = currentKey == null ? 0 : Math.max(0, keys.indexOf(currentKey));
@@ -245,7 +279,12 @@ final class ScenePager extends FrameLayout {
         if (n == 0) {
             return;
         }
-        int idx = wrap(Math.round(position));
+        int raw = Math.round(position);
+        int idx = wrap(raw);
+        if (n > 2 && raw != idx) {
+            wrapGlowAt = SystemClock.uptimeMillis();
+            wrapSide = raw >= n ? 1 : -1;
+        }
         position = idx;
         spring.snap(idx);
         boolean changed = idx != settledIndex;
@@ -253,6 +292,7 @@ final class ScenePager extends FrameLayout {
         applyTransforms();
         dotsShownAt = SystemClock.uptimeMillis();
         if (changed) {
+            pages.get(idx).sfx(Sfx.TICK, 1f);
             pages.get(idx).onEnter();
             if (callbacks != null) {
                 callbacks.onPageSettled(keys.get(idx));
@@ -283,6 +323,7 @@ final class ScenePager extends FrameLayout {
                 pressX = downX;
                 pressY = downY;
                 longPressFired = false;
+                ScenePage.lastTouchAt = SystemClock.uptimeMillis();
                 boolean inFlight = !spring.atRest();
                 removeCallbacks(stepper);
                 lastStep = 0L;
@@ -294,22 +335,53 @@ final class ScenePager extends FrameLayout {
                 } else {
                     mode = MODE_PENDING;
                     postDelayed(longPress, LONG_PRESS_MS);
+                    postDelayed(hold, HOLD_MS);
+                    ScenePage p = current();
+                    if (p != null) {
+                        pressed = true;
+                        p.onPress(p.toVirtualX(downX), p.toVirtualY(downY));
+                    }
                 }
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
+                if (mode == MODE_OWNED) {
+                    ScenePage p = current();
+                    if (p != null) {
+                        p.onOwnedMove(p.toVirtualX(ev.getX()), p.toVirtualY(ev.getY()));
+                    }
+                    return true;
+                }
+                if (mode == MODE_PENDING && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                    ScenePage p = current();
+                    float k = p == null ? 1f : Math.max(0.01f, p.virtualScale());
+                    if (p != null && p.onDragStart(p.toVirtualX(pressX), p.toVirtualY(pressY), dx / k, dy / k)) {
+                        mode = MODE_OWNED;
+                        removeCallbacks(longPress);
+                        removeCallbacks(hold);
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        p.onOwnedMove(p.toVirtualX(ev.getX()), p.toVirtualY(ev.getY()));
+                        return true;
+                    }
+                }
                 if (mode == MODE_PENDING) {
                     if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) && pages.size() > 1) {
                         mode = MODE_DRAG_H;
                         removeCallbacks(longPress);
-                        downX = ev.getX();
-                        dx = 0f;
+                        removeCallbacks(hold);
+                        endPress();
+                        // Start from the slop edge so the page doesn't jump, but keep the rest
+                        // of the distance (a slow device may report one big move).
+                        downX += Math.signum(dx) * touchSlop;
+                        dx = ev.getX() - downX;
                         getParent().requestDisallowInterceptTouchEvent(true);
                     } else if (Math.abs(dy) > touchSlop * 2 && Math.abs(dy) > Math.abs(dx)) {
                         mode = MODE_DRAG_V;
                         removeCallbacks(longPress);
+                        removeCallbacks(hold);
+                        endPress();
                     }
                 }
                 if (mode == MODE_DRAG_H) {
@@ -324,10 +396,19 @@ final class ScenePager extends FrameLayout {
             }
             case MotionEvent.ACTION_UP: {
                 removeCallbacks(longPress);
+                removeCallbacks(hold);
                 velocity.computeCurrentVelocity(1000);
                 float vx = velocity.getXVelocity();
                 float dy = ev.getY() - downY;
-                if (mode == MODE_DRAG_H) {
+                if (mode == MODE_OWNED) {
+                    ScenePage p = current();
+                    if (p != null) {
+                        float k = Math.max(0.01f, p.virtualScale());
+                        p.onOwnedEnd(p.toVirtualX(ev.getX()), p.toVirtualY(ev.getY()),
+                                vx / k, velocity.getYVelocity() / k);
+                    }
+                    endPress();
+                } else if (mode == MODE_DRAG_H) {
                     float base = Math.round(dragStartPos);
                     float target;
                     if (vx < -minFling) {
@@ -348,12 +429,21 @@ final class ScenePager extends FrameLayout {
                 } else if (mode == MODE_PENDING && !longPressFired) {
                     handleTap(ev.getX(), ev.getY());
                 }
+                endPress();
                 mode = MODE_IDLE;
                 recycleVelocity();
                 return true;
             }
             case MotionEvent.ACTION_CANCEL: {
                 removeCallbacks(longPress);
+                removeCallbacks(hold);
+                if (mode == MODE_OWNED) {
+                    ScenePage p = current();
+                    if (p != null) {
+                        p.onOwnedEnd(p.toVirtualX(ev.getX()), p.toVirtualY(ev.getY()), 0f, 0f);
+                    }
+                }
+                endPress();
                 if (mode == MODE_DRAG_H) {
                     spring.target = Math.round(position);
                     startStepping();
@@ -387,6 +477,16 @@ final class ScenePager extends FrameLayout {
         postDelayed(singleTap, DOUBLE_TAP_MS);
     }
 
+    private void endPress() {
+        if (pressed) {
+            pressed = false;
+            ScenePage p = current();
+            if (p != null) {
+                p.onPressEnd();
+            }
+        }
+    }
+
     private void recycleVelocity() {
         if (velocity != null) {
             velocity.recycle();
@@ -397,6 +497,7 @@ final class ScenePager extends FrameLayout {
     @Override
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
+        drawWrapGlow(canvas);
         int n = pages.size();
         if (n <= 1 || dotsShownAt < 0L) {
             return;
@@ -438,11 +539,34 @@ final class ScenePager extends FrameLayout {
         }
     }
 
+    /** Soft light along the edge the first page came in from after looping around. */
+    private void drawWrapGlow(Canvas canvas) {
+        if (wrapGlowAt < 0L) {
+            return;
+        }
+        float p = (SystemClock.uptimeMillis() - wrapGlowAt) / (float) WRAP_GLOW_MS;
+        if (p >= 1f) {
+            wrapGlowAt = -1L;
+            return;
+        }
+        ScenePage cur = current();
+        int color = cur != null ? cur.pal.accent : 0xFFE36E1E;
+        float a = (float) Math.sin(Math.PI * Math.min(1f, p * 1.6f)) * (1f - p);
+        float band = getWidth() * 0.012f;
+        for (int i = 0; i < 6; i++) {
+            glowPaint.setColor(Motion.withAlpha(color, a * 0.30f * (1f - i / 6f)));
+            float x0 = wrapSide > 0 ? getWidth() - band * (i + 1) : band * i;
+            canvas.drawRect(x0, 0, x0 + band, getHeight(), glowPaint);
+        }
+        postInvalidateOnAnimation();
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         removeCallbacks(stepper);
         removeCallbacks(longPress);
+        removeCallbacks(hold);
         removeCallbacks(singleTap);
         recycleVelocity();
     }

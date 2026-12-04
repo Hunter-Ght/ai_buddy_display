@@ -16,6 +16,14 @@ final class TodayPage extends ScenePage {
     private static final String[] WEEK = {"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"};
     private final RectF r = new RectF();
     private final android.graphics.Path ribbonClip = new android.graphics.Path();
+    /** Hold the ribbon and slide: a cursor shows what was happening at that time. */
+    private final Motion.Spring scrub = new Motion.Spring(0f, 320f, 28f);
+    private boolean scrubbing;
+    private float scrubX;
+    private int scrubSeg = -2;
+    private int scrubHour = -1;
+    private long numbersAt = SystemClock.uptimeMillis();
+    private static final float RX0 = 48f, RX1 = W - 48f, RY = 284f, RH = 30f;
 
     TodayPage(Context context, AssetStore store) {
         super(context, store);
@@ -23,6 +31,12 @@ final class TodayPage extends ScenePage {
 
     @Override
     void onBind(Scene s, boolean animate) {
+    }
+
+    @Override
+    void onEnter() {
+        super.onEnter();
+        numbersAt = enterAt;
     }
 
     @Override
@@ -55,15 +69,28 @@ final class TodayPage extends ScenePage {
         // Headline numbers
         String[] labels = {"完成任务", "累计工作", "最长一次"};
         float[] cols = {48f, 300f, 552f};
+        if (now - numbersAt < 1400L) {
+            fast = true;
+        }
         for (int i = 0; i < 3; i++) {
-            float p = stagger(now, i + 1, 90L, 900L);
+            float p = Motion.easeOutCubic(Motion.progress(now, numbersAt, 60L + (i + 1) * 90L, 900L));
             float x = cols[i];
             float y = 190f + 14f * (1f - p);
             String big;
             String unit;
             if (i == 0) {
-                big = String.valueOf(Math.round(td.done * p));
-                unit = "个";
+                // Rolls like an odometer.
+                setText(70f, BOLD, pal.ink);
+                int digits = String.valueOf(td.done).length();
+                float total = text.measureText("0") * digits;
+                drawOdometer(c, td.done * p, x + total / 2f, y, p);
+                setText(22f, MEDIUM, Motion.withAlpha(pal.muted, p));
+                c.drawText("个", x + total + 8f, y, text);
+                setText(19f, MEDIUM, Motion.withAlpha(pal.muted, p));
+                c.drawText(labels[i], x, y + 34f, text);
+                fill.setColor(Motion.withAlpha(pal.line, p));
+                c.drawRect(x + 228f, 132f, x + 229.5f, 228f, fill);
+                continue;
             } else {
                 long secs = Math.round((i == 1 ? td.workSecs : td.longestSecs) * p);
                 if (secs >= 3600) {
@@ -88,7 +115,9 @@ final class TodayPage extends ScenePage {
         }
 
         // 0–24 h ribbon
-        float rx0 = 48f, rx1 = W - 48f, ry = 284f, rh = 30f;
+        fast |= scrub.step(0.016f);
+        float sk = Motion.clamp(scrub.value, 0f, 1.2f);
+        float rx0 = RX0, rx1 = RX1, ry = RY - 6f * sk, rh = RH + 12f * sk;
         float rp = stagger(now, 4, 0L, 500L);
         fill.setColor(Motion.withAlpha(pal.track, rp));
         r.set(rx0, ry, rx1, ry + rh);
@@ -141,6 +170,10 @@ final class TodayPage extends ScenePage {
         fill.setColor(Motion.withAlpha(pal.accent, rp));
         c.drawCircle(nx, ry - 12f, 6f, fill);
 
+        if (sk > 0.01f) {
+            drawScrubCursor(c, td, nowSec, Motion.clamp(sk, 0f, 1f), ry, rh);
+        }
+
         // Latest tasks
         float ly = 372f;
         if (td.recent.isEmpty()) {
@@ -162,5 +195,126 @@ final class TodayPage extends ScenePage {
             drawTextRight(c, rc.agent + " · " + stateVerb(rc.state) + " · " + hhmm(rc.ts), rx1 + dx, y + 26f, 240f);
         }
         return fast;
+    }
+
+    private int segmentAt(Scene.Today td, long t, long nowSec) {
+        for (int i = 0; i < td.segments.size(); i++) {
+            Scene.Segment g = td.segments.get(i);
+            long end = "working".equals(g.state) || "waiting".equals(g.state) ? Math.max(g.end, nowSec) : g.end;
+            if (t >= g.start && t < end) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private long timeAt(Scene.Today td, float x) {
+        float f = Motion.clamp((x - RX0) / (RX1 - RX0), 0f, 1f);
+        return td.dayStart + Math.round(f * 86400f);
+    }
+
+    private void drawScrubCursor(Canvas c, Scene.Today td, long nowSec, float k, float ry, float rh) {
+        float x = Motion.clamp(scrubX, RX0, RX1);
+        long t = timeAt(td, x);
+        int seg = segmentAt(td, t, nowSec);
+        fill.setColor(Motion.withAlpha(pal.ink, k));
+        c.drawRect(x - 1.5f, ry - 14f, x + 1.5f, ry + rh + 6f, fill);
+        fill.setColor(Motion.withAlpha(pal.surface, k));
+        c.drawCircle(x, ry + rh / 2f, 9f, fill);
+        stroke.setStrokeWidth(3f);
+        stroke.setColor(Motion.withAlpha(pal.ink, k));
+        c.drawCircle(x, ry + rh / 2f, 9f, stroke);
+
+        String head = hhmm(t);
+        String body;
+        int dot;
+        if (seg >= 0) {
+            Scene.Segment g = td.segments.get(seg);
+            long end = "working".equals(g.state) || "waiting".equals(g.state) ? Math.max(g.end, nowSec) : g.end;
+            body = g.agent + " · " + stateVerb(g.state) + " · " + duration(end - g.start);
+            dot = agentColor(g.agent, pal);
+        } else {
+            body = t > nowSec ? "还没到呢" : "空闲";
+            dot = pal.muted;
+        }
+        setText(20f, BOLD, pal.ink);
+        float hw = text.measureText(head);
+        setText(18f, MEDIUM, pal.muted);
+        float bw = Math.min(text.measureText(body), 360f);
+        float w = hw + bw + 64f, h = 44f;
+        float cx = Motion.clamp(x, RX0 + w / 2f, RX1 - w / 2f);
+        float top = ry - 22f - h - 8f * (1f - k);
+        r.set(cx - w / 2f, top, cx + w / 2f, top + h);
+        fill.setColor(Motion.withAlpha(0xFF000000, 0.10f * k));
+        c.drawRoundRect(r.left, r.top + 3f, r.right, r.bottom + 3f, h / 2f, h / 2f, fill);
+        fill.setColor(Motion.withAlpha(pal.surface, k));
+        c.drawRoundRect(r, h / 2f, h / 2f, fill);
+        stroke.setStrokeWidth(2f);
+        stroke.setColor(Motion.withAlpha(pal.ink, 0.15f * k));
+        c.drawRoundRect(r, h / 2f, h / 2f, stroke);
+        fill.setColor(Motion.withAlpha(dot, k));
+        c.drawCircle(r.left + 22f, r.centerY(), 6f, fill);
+        setText(20f, BOLD, Motion.withAlpha(pal.ink, k));
+        c.drawText(head, r.left + 36f, r.centerY() + 7f, text);
+        setText(18f, MEDIUM, Motion.withAlpha(pal.muted, k));
+        drawText(c, body, r.left + 36f + hw + 12f, r.centerY() + 7f, bw);
+    }
+
+    private void updateScrub(float vx) {
+        scrubX = vx;
+        Scene.Today td = scene.today;
+        long nowSec = scene.nowSec(SystemClock.elapsedRealtime());
+        long t = timeAt(td, Motion.clamp(vx, RX0, RX1));
+        int seg = segmentAt(td, t, nowSec);
+        int hour = (int) ((t - td.dayStart) / 3600L);
+        if (seg != scrubSeg) {
+            if (scrubSeg != -2) {
+                sfx(Sfx.TICK, seg >= 0 ? 1.15f : 0.85f);
+            }
+            scrubSeg = seg;
+        } else if (hour != scrubHour && scrubHour >= 0) {
+            sfx(Sfx.TICK, 0.7f);
+        }
+        scrubHour = hour;
+        invalidate();
+    }
+
+    @Override
+    boolean onHold(float vx, float vy) {
+        if (scene == null || vy < RY - 30f || vy > RY + RH + 40f || vx < RX0 - 16f || vx > RX1 + 16f) {
+            return false;
+        }
+        scrubbing = true;
+        scrub.target = 1f;
+        scrubSeg = -2;
+        scrubHour = -1;
+        updateScrub(vx);
+        sfx(Sfx.TICK, 1f);
+        return true;
+    }
+
+    @Override
+    void onOwnedMove(float vx, float vy) {
+        if (scrubbing) {
+            updateScrub(vx);
+        }
+    }
+
+    @Override
+    void onOwnedEnd(float vx, float vy, float velX, float velY) {
+        scrubbing = false;
+        scrub.target = 0f;
+        invalidate();
+    }
+
+    @Override
+    boolean onTap(float vx, float vy) {
+        if (vy > 110f && vy < 240f) {
+            numbersAt = SystemClock.uptimeMillis();
+            sfx(Sfx.POP, 1.1f);
+            invalidate();
+            return true;
+        }
+        return false;
     }
 }

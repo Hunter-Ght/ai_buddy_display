@@ -21,6 +21,21 @@ pub struct SceneOutput {
     pub fingerprint: u64,
 }
 
+/// Speaker-side behaviour switches: UI sounds follow the chime settings (and stay quiet during
+/// do-not-disturb), and the characters go to sleep during the night-dim window.
+pub fn prefs_value(settings: &crate::models::Settings) -> serde_json::Value {
+    let window = |on: bool, a: u8, b: u8| if on { json!([a, b]) } else { serde_json::Value::Null };
+    json!({
+        "sound": settings.sound_enabled,
+        "volume": settings.sound_volume,
+        "dnd": window(settings.dnd_enabled, settings.dnd_start_hour, settings.dnd_end_hour),
+        "night": window(settings.night_dim_enabled, settings.night_dim_start_hour, settings.night_dim_end_hour),
+        // The Mac's UTC offset, so quiet hours follow the Mac's clock even if the speaker's
+        // time zone is set differently.
+        "tz": chrono::Local::now().offset().local_minus_utc(),
+    })
+}
+
 /// Builds the scene. `gallery` is the already-rendered active gallery picture, if any.
 pub fn build(
     ctx: &RenderContext,
@@ -28,6 +43,7 @@ pub fn build(
     color_mode: DisplayColorMode,
     gallery: Option<Vec<u8>>,
     hero_hint: Option<Vec<u8>>,
+    prefs: serde_json::Value,
 ) -> Result<SceneOutput> {
     let mut hero_ctx = ctx.clone();
     hero_ctx.page = PageKind::Overview;
@@ -72,6 +88,7 @@ pub fn build(
         // Minute resolution: the device extends running work with its own clock.
         "today": today_value(&ctx.tasks, ctx.now_ts - ctx.now_ts.rem_euclid(60)),
         "quotas": ctx.active_quotas.iter().map(quota_value).collect::<Vec<_>>(),
+        "prefs": prefs,
     });
 
     let fingerprint = {
@@ -421,5 +438,17 @@ mod tests {
         assert_eq!(p["bg"], "#FAF8F0");
         assert_eq!(p["ink"], "#141414");
         assert_eq!(p["accent"], "#DC3C1E");
+    }
+
+    #[test]
+    fn prefs_follow_sound_and_quiet_hour_settings() {
+        let mut st = crate::models::Settings::default();
+        st.sound_enabled = false;
+        st.night_dim_enabled = true;
+        let v = prefs_value(&st);
+        assert_eq!(v["sound"], false);
+        assert_eq!(v["night"], serde_json::json!([st.night_dim_start_hour, st.night_dim_end_hour]));
+        assert!(v["dnd"].is_null() == !st.dnd_enabled);
+        assert!(v["tz"].is_i64());
     }
 }

@@ -28,6 +28,7 @@ final class Scene {
     final Map<String, CharacterDef> characters = new HashMap<>();
     Today today = new Today();
     final List<Quota> quotas = new ArrayList<>();
+    Prefs prefs = new Prefs();
     /** Device uptime (ms) when the scene was parsed; maps scene time to the local clock. */
     long receivedAtElapsed;
 
@@ -75,6 +76,44 @@ final class Scene {
             }
             return muted;
         }
+    }
+
+    /** Behaviour switches set on the Mac (sounds, quiet hours, night). */
+    static final class Prefs {
+        boolean sound = true;
+        int volume = 60;
+        int[] dnd;
+        int[] night;
+        int tzOffsetSec = java.util.TimeZone.getDefault().getRawOffset() / 1000;
+
+        static int[] window(JSONArray a) {
+            return a == null || a.length() < 2 ? null : new int[]{a.optInt(0), a.optInt(1)};
+        }
+
+        static boolean inWindow(int[] w, int hour) {
+            if (w == null || w[0] == w[1]) {
+                return false;
+            }
+            return w[0] < w[1] ? hour >= w[0] && hour < w[1] : hour >= w[0] || hour < w[1];
+        }
+    }
+
+    /** Hour of day (0–23) on the Mac's clock. */
+    int localHour(long elapsedNow) {
+        long t = nowSec(elapsedNow) + prefs.tzOffsetSec;
+        return (int) (((t % 86400L) + 86400L) % 86400L / 3600L);
+    }
+
+    boolean isNight(long elapsedNow) {
+        return Prefs.inWindow(prefs.night, localHour(elapsedNow));
+    }
+
+    /** Volume (0–100) for little UI sounds; 0 while muted or in do-not-disturb. */
+    int uiVolume(long elapsedNow) {
+        if (!prefs.sound || Prefs.inWindow(prefs.dnd, localHour(elapsedNow))) {
+            return 0;
+        }
+        return prefs.volume;
     }
 
     static final class Status {
@@ -173,6 +212,8 @@ final class Scene {
         }
         JSONObject o = root.getJSONObject("scene");
         s.now = o.optLong("now", System.currentTimeMillis() / 1000L);
+        // Time of serving beats the build time of a scene that hasn't changed for a while.
+        s.now = Math.max(s.now, root.optLong("server_now", 0L));
         s.theme = o.optString("theme", "");
         s.themeLabel = o.optString("theme_label", "");
         s.assetRev = o.optString("asset_rev", "");
@@ -207,6 +248,14 @@ final class Scene {
             s.heroCharacter = h;
         }
         s.companion = o.optString("companion", "lulu");
+        JSONObject pr = o.optJSONObject("prefs");
+        if (pr != null) {
+            s.prefs.sound = pr.optBoolean("sound", true);
+            s.prefs.volume = pr.optInt("volume", 60);
+            s.prefs.dnd = Prefs.window(pr.optJSONArray("dnd"));
+            s.prefs.night = Prefs.window(pr.optJSONArray("night"));
+            s.prefs.tzOffsetSec = pr.optInt("tz", s.prefs.tzOffsetSec);
+        }
 
         JSONObject chars = o.optJSONObject("characters");
         if (chars != null) {

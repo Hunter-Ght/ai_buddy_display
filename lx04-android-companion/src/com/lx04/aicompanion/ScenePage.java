@@ -22,6 +22,39 @@ abstract class ScenePage extends View {
     static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
 
+    /** Uptime of the last finger-down anywhere on the scene (idle and night behaviour). */
+    static long lastTouchAt = SystemClock.uptimeMillis();
+    /**
+     * Set when the speaker can't keep up (frames slower than ~24 ms during animation): pages
+     * and characters then draw fewer particles and skip optional glow.
+     */
+    static boolean lowFx;
+    private static float frameEma = 16f;
+    private static long lastFastDrawAt;
+
+    private static long greetedDay = -1L;
+
+    /** "早上好！" on the first touch of a morning (Mac's clock), otherwise null. */
+    protected String morningGreeting() {
+        if (scene == null) {
+            return null;
+        }
+        long el = android.os.SystemClock.elapsedRealtime();
+        long day = (scene.nowSec(el) + scene.prefs.tzOffsetSec) / 86400L;
+        int hour = scene.localHour(el);
+        if (day == greetedDay || hour < 5 || hour > 10) {
+            return null;
+        }
+        greetedDay = day;
+        return "早上好！";
+    }
+
+    /** What a page can ask of its host. */
+    interface Host {
+        void requestConfirm();
+    }
+
+    protected Host host;
     protected final AssetStore store;
     protected Scene scene;
     protected Scene.Palette pal = new Scene.Palette();
@@ -97,6 +130,108 @@ abstract class ScenePage extends View {
         return false;
     }
 
+    /** Finger down (immediate press feedback). Always followed by {@link #onPressEnd()}. */
+    void onPress(float vx, float vy) {
+    }
+
+    void onPressEnd() {
+    }
+
+    /**
+     * The finger started moving before the pager decided on a swipe. Return true to own the
+     * rest of the gesture (e.g. picking up a character).
+     */
+    boolean onDragStart(float vx, float vy, float dx, float dy) {
+        return false;
+    }
+
+    /** The finger rested ~0.26 s without moving. Return true to own the rest of the gesture. */
+    boolean onHold(float vx, float vy) {
+        return false;
+    }
+
+    /** Moves of a gesture owned by the page (virtual coordinates). */
+    void onOwnedMove(float vx, float vy) {
+    }
+
+    /** End of an owned gesture; velocities in virtual px/s. */
+    void onOwnedEnd(float vx, float vy, float velX, float velY) {
+    }
+
+    void setHost(Host h) {
+        host = h;
+    }
+
+    final float virtualScale() {
+        return scale;
+    }
+
+    /** Plays a UI sound at the Mac's chime volume (silent when muted or in do-not-disturb). */
+    protected void sfx(String kind, float pitch) {
+        if (scene == null) {
+            return;
+        }
+        int vol = scene.uiVolume(android.os.SystemClock.elapsedRealtime());
+        // UI sounds sit well under the task chimes.
+        Sfx.get().play(kind, pitch, Math.round(vol * 0.55f));
+    }
+
+    /** Night window and nobody has touched the screen for a while. */
+    protected boolean drowsy(long now) {
+        return scene != null && now - lastTouchAt > 60000L
+                && scene.isNight(android.os.SystemClock.elapsedRealtime());
+    }
+
+    /**
+     * Odometer number: each digit rolls like a mechanical counter while {@code value} glides
+     * between integers. Drawn centred on {@code cx} with the current text paint.
+     */
+    protected float drawOdometer(Canvas c, float value, float cx, float baseline, float alpha) {
+        int target = Math.max(0, Math.round(value));
+        int digits = Math.max(1, String.valueOf(Math.max(target, (int) Math.ceil(value))).length());
+        float dw = text.measureText("0");
+        float total = dw * digits;
+        float x = cx - total / 2f;
+        float size = text.getTextSize();
+        float top = baseline - size * 0.92f;
+        float bottom = baseline + size * 0.2f;
+        int color = text.getColor();
+        Paint.Align old = text.getTextAlign();
+        text.setTextAlign(Paint.Align.CENTER);
+        int save = c.save();
+        c.clipRect(x - 2f, top, x + total + 2f, bottom);
+        float v = Math.max(0f, value);
+        for (int i = 0; i < digits; i++) {
+            float place = (float) Math.pow(10, digits - 1 - i);
+            float colValue = v / place;
+            int d = (int) Math.floor(colValue) % 10;
+            // Only the fractional part of the lower digit carries this column over.
+            float frac = 0f;
+            float below = v % place;
+            if (place == 1f) {
+                frac = colValue - (float) Math.floor(colValue);
+            } else if (below > place - 1f) {
+                frac = below - (place - 1f);
+            }
+            frac = Motion.easeInOutSine(frac);
+            float dx = x + dw * (i + 0.5f);
+            float shift = frac * size;
+            boolean leading = i < digits - 1 && v < place;
+            if (!leading) {
+                text.setColor(Motion.withAlpha(color, alpha * (1f - frac)));
+                c.drawText(String.valueOf(d), dx, baseline - shift, text);
+            }
+            if (frac > 0.01f) {
+                text.setColor(Motion.withAlpha(color, alpha * frac));
+                c.drawText(String.valueOf((d + 1) % 10), dx, baseline + size - shift, text);
+            }
+        }
+        c.restoreToCount(save);
+        text.setColor(color);
+        text.setTextAlign(old);
+        return total;
+    }
+
     final float toVirtualX(float x) {
         return (x - offX) / scale;
     }
@@ -128,6 +263,7 @@ abstract class ScenePage extends View {
         c.scale(scale, scale);
         boolean fast = drawPage(c, now);
         c.restoreToCount(save);
+        trackFrame(now, fast);
         if (dim > 0.001f) {
             c.drawColor(Motion.withAlpha(0xFF000000, dim));
         }
@@ -139,9 +275,26 @@ abstract class ScenePage extends View {
         } else {
             long idle = idleFrameMs();
             if (idle > 0L) {
-                postInvalidateDelayed(idle);
+                // At night with nobody around, half the idle frame rate.
+                postInvalidateDelayed(drowsy(now) ? idle * 2L : idle);
             }
         }
+    }
+
+    /** Frame-time watchdog: sustained slow frames switch on {@link #lowFx}, with hysteresis. */
+    private static void trackFrame(long now, boolean fast) {
+        if (lastFastDrawAt != 0L) {
+            long gap = now - lastFastDrawAt;
+            if (gap > 0L && gap < 200L) {
+                frameEma = frameEma * 0.95f + gap * 0.05f;
+                if (!lowFx && frameEma > 24f) {
+                    lowFx = true;
+                } else if (lowFx && frameEma < 18f) {
+                    lowFx = false;
+                }
+            }
+        }
+        lastFastDrawAt = fast ? now : 0L;
     }
 
     // ---- text helpers -------------------------------------------------------------------

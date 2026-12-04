@@ -232,9 +232,7 @@ fn theme_palette(theme: EInkTheme) -> Palette {
         | EInkTheme::ConsoleLanes
         | EInkTheme::ConsoleRoster
         | EInkTheme::CleanLanes
-        | EInkTheme::CleanRoster
-        | EInkTheme::BridgeLanes
-        | EInkTheme::BridgeRoster => Palette {
+        | EInkTheme::CleanRoster => Palette {
             bg: "#FAF6EE",
             surface: "#FFFDF9",
             surface_alt: "#EFE8DA",
@@ -1414,8 +1412,6 @@ fn draw_progress_bar(
         | EInkTheme::ConsoleRoster
         | EInkTheme::CleanLanes
         | EInkTheme::CleanRoster
-        | EInkTheme::BridgeLanes
-        | EInkTheme::BridgeRoster
         | EInkTheme::Maison
         | EInkTheme::Noir
         | EInkTheme::Cover

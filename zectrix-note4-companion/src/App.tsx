@@ -133,20 +133,6 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
-    id: "bridge_lanes",
-    title: "舰桥·泳道",
-    en: "Bridge Lanes",
-    sub: "深蓝航天控制屏 · 网格与角标，分段进度条",
-    color: true,
-  },
-  {
-    id: "bridge_roster",
-    title: "舰桥·名册",
-    en: "Bridge Roster",
-    sub: "深蓝航天控制屏 · KPI 面板 + 任务清单",
-    color: true,
-  },
-  {
     id: "tamagotchi",
     title: "像素宠物机",
     en: "Pocket Pet",
@@ -339,8 +325,8 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
   },
 ];
 
-/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (18 curated flagship themes). */
-const FEATURED_THEME_COUNT = 18;
+/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (16 curated flagship themes). */
+const FEATURED_THEME_COUNT = 16;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },

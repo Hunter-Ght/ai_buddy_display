@@ -2,7 +2,6 @@
 //!
 //! * Console – dark terminal / observability dashboard, mono type, neon status colours.
 //! * Clean   – light product UI (think Linear / Vercel): white cards, soft shadows, Inter.
-//! * Bridge  – mission-control HUD: deep navy, grid, corner brackets, segmented meters.
 //!
 //! Each skin comes as `…Lanes` (a swimlane per job on a time axis, overlap visible) and
 //! `…Roster` (four KPI counters, a dense job list, quotas on one line). Jobs use the same
@@ -26,7 +25,6 @@ const CJK: &str = "Noto Sans CJK SC";
 enum Style {
     Console,
     Clean,
-    Bridge,
 }
 
 struct Skin {
@@ -83,23 +81,6 @@ const CLEAN: Skin = Skin {
     dark: false,
 };
 
-const BRIDGE: Skin = Skin {
-    style: Style::Bridge,
-    bg: "#050B1A",
-    panel: "#0A1630",
-    row: "#081329",
-    line: "#18305A",
-    text: "#DDE8FF",
-    soft: "#A9BCE3",
-    muted: "#5F78A8",
-    track: "#0F2142",
-    run: "#00E5FF",
-    wait: "#FFB020",
-    err: "#FF4D6D",
-    done: "#3DFFA2",
-    radius: 2.0,
-    dark: true,
-};
 
 pub fn is_tech(theme: EInkTheme) -> bool {
     skin_for(theme).is_some()
@@ -111,8 +92,6 @@ fn skin_for(theme: EInkTheme) -> Option<(&'static Skin, bool)> {
         EInkTheme::ConsoleRoster => (&CONSOLE, false),
         EInkTheme::CleanLanes => (&CLEAN, true),
         EInkTheme::CleanRoster => (&CLEAN, false),
-        EInkTheme::BridgeLanes => (&BRIDGE, true),
-        EInkTheme::BridgeRoster => (&BRIDGE, false),
         _ => return None,
     })
 }
@@ -252,29 +231,11 @@ fn open(s: &mut String, k: &Skin) {
                 y += 24.0;
             }
         }
-        Style::Bridge => {
-            // Grid + corner brackets + a top scan line.
-            let mut x = 0.0;
-            while x <= W {
-                let _ = write!(s, r##"<line x1="{x}" y1="0" x2="{x}" y2="480" stroke="{}" stroke-opacity="0.35" stroke-width="0.6"/>"##, k.line);
-                x += 40.0;
-            }
-            let mut y = 0.0;
-            while y <= H {
-                let _ = write!(s, r##"<line x1="0" y1="{y}" x2="800" y2="{y}" stroke="{}" stroke-opacity="0.35" stroke-width="0.6"/>"##, k.line);
-                y += 40.0;
-            }
-            let c = k.run;
-            let _ = write!(
-                s,
-                r##"<g stroke="{c}" stroke-width="2" fill="none" stroke-opacity="0.8"><path d="M6 20 V6 H20"/><path d="M780 6 H794 V20"/><path d="M6 460 V474 H20"/><path d="M780 474 H794 V460"/></g>"##
-            );
-        }
         Style::Clean => {}
     }
 }
 
-/// A card/panel; Clean gets a soft shadow, Bridge a cyan hairline.
+/// A card/panel; Clean gets a soft shadow.
 fn panel(s: &mut String, k: &Skin, x: f32, y: f32, w: f32, h: f32) {
     if k.style == Style::Clean {
         let _ = write!(
@@ -487,28 +448,18 @@ fn lanes(ctx: &RenderContext, k: &Skin) -> String {
         };
         let bx0 = x_of(j.t.started_at);
         let bx1 = x_of(end_ts).max(bx0 + 6.0);
-        let bh = if k.style == Style::Bridge { 10.0 } else { 12.0 };
+        let bh = 12.0;
         kit::rect(&mut s, ax0, cy - bh / 2.0, ax1 - ax0, bh, bh / 2.0, k.track);
-        if k.style == Style::Bridge {
-            // Segmented meter.
-            let mut x = bx0;
-            while x < bx1 {
-                let w = (bx1 - x).min(6.0);
-                kit::rect(&mut s, x, cy - bh / 2.0, w, bh, 0.0, c);
-                x += 8.0;
-            }
-        } else {
-            let _ = write!(
-                s,
-                r##"<rect x="{bx0:.1}" y="{:.1}" width="{:.1}" height="{bh}" rx="{}" fill="{c}" fill-opacity="{}"/>"##,
-                cy - bh / 2.0,
-                bx1 - bx0,
-                bh / 2.0,
-                if seen { 0.5 } else { 1.0 }
-            );
-            if j.t.status == AgentStatus::Working {
-                let _ = write!(s, r##"<rect x="{bx0:.1}" y="{:.1}" width="{:.1}" height="{bh}" rx="{}" fill="url(#hatch)"/>"##, cy - bh / 2.0, bx1 - bx0, bh / 2.0);
-            }
+        let _ = write!(
+            s,
+            r##"<rect x="{bx0:.1}" y="{:.1}" width="{:.1}" height="{bh}" rx="{}" fill="{c}" fill-opacity="{}"/>"##,
+            cy - bh / 2.0,
+            bx1 - bx0,
+            bh / 2.0,
+            if seen { 0.5 } else { 1.0 }
+        );
+        if j.t.status == AgentStatus::Working {
+            let _ = write!(s, r##"<rect x="{bx0:.1}" y="{:.1}" width="{:.1}" height="{bh}" rx="{}" fill="url(#hatch)"/>"##, cy - bh / 2.0, bx1 - bx0, bh / 2.0);
         }
         if j.t.status == AgentStatus::Working || j.t.status == AgentStatus::Waiting {
             let _ = write!(s, r##"<circle cx="{bx1:.1}" cy="{cy:.1}" r="9" fill="{c}" fill-opacity="0.22"/>"##);
@@ -668,8 +619,6 @@ mod tests {
             EInkTheme::ConsoleRoster,
             EInkTheme::CleanLanes,
             EInkTheme::CleanRoster,
-            EInkTheme::BridgeLanes,
-            EInkTheme::BridgeRoster,
         ] {
             assert!(palette_value(theme).is_some() && backdrop(theme).is_some());
             for tasks in [vec![], crowded[..1].to_vec(), crowded.clone()] {

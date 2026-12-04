@@ -13,8 +13,6 @@ export type EInkTheme =
   | "console_roster"
   | "clean_lanes"
   | "clean_roster"
-  | "bridge_lanes"
-  | "bridge_roster"
   | "ink_kanban"
   | "ink_lanes"
   | "ink_roster"

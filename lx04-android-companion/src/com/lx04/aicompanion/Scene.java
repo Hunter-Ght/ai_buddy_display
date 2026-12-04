@@ -25,6 +25,8 @@ final class Scene {
     /** Character drawn over the hero picture (character themes only). */
     HeroCharacter heroCharacter;
     String companion = "lulu";
+    /** The overview is a dense job board (no overlay pill). */
+    boolean dense;
     final Map<String, CharacterDef> characters = new HashMap<>();
     Today today = new Today();
     final List<Quota> quotas = new ArrayList<>();
@@ -248,6 +250,7 @@ final class Scene {
             s.heroCharacter = h;
         }
         s.companion = o.optString("companion", "lulu");
+        s.dense = o.optBoolean("dense", false);
         JSONObject pr = o.optJSONObject("prefs");
         if (pr != null) {
             s.prefs.sound = pr.optBoolean("sound", true);

@@ -66,6 +66,7 @@ pub fn build(
 
     let palette = mascot::theme_palette_value(ctx.theme)
         .or_else(|| crate::renderer::ink::palette_value(ctx.theme))
+        .or_else(|| crate::renderer::tech::palette_value(ctx.theme))
         .unwrap_or_else(|| derive_palette(&hero_png));
     let companion = mascot::theme_character(ctx.theme).unwrap_or("lulu");
 
@@ -84,6 +85,8 @@ pub fn build(
         "status": status_value(ctx),
         "character": character,
         "companion": companion,
+        // Dense job boards: the speaker keeps its overlay pill off them.
+        "dense": crate::renderer::ink::is_ink(ctx.theme) || crate::renderer::tech::is_tech(ctx.theme),
         "characters": mascot::character_catalog(),
         "asset_rev": mascot::asset_rev(),
         // Minute resolution: the device extends running work with its own clock.

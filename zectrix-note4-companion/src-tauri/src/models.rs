@@ -49,6 +49,14 @@ pub enum EInkTheme {
     EditorialSwiss,
     BraunHardware,
     PaperZen,
+    /// Tech boards (see `renderer::tech`): dark console, clean light and mission-control skins,
+    /// each as swimlanes or a KPI roster for several agents running in parallel.
+    ConsoleLanes,
+    ConsoleRoster,
+    CleanLanes,
+    CleanRoster,
+    BridgeLanes,
+    BridgeRoster,
     /// 纸墨·三栏看板: parallel jobs in 需要你 / 进行中 / 已完成 columns.
     InkKanban,
     /// 纸墨·泳道卷轴: one swimlane per job over the last hours, so overlap is visible.
@@ -123,7 +131,7 @@ pub enum EInkTheme {
 
 impl EInkTheme {
     /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 38] = [
+    pub const ALL: [EInkTheme; 44] = [
         EInkTheme::Lulu,
         EInkTheme::Doujie,
         EInkTheme::Capybara,
@@ -131,15 +139,21 @@ impl EInkTheme {
         EInkTheme::EditorialSwiss,
         EInkTheme::BraunHardware,
         EInkTheme::PaperZen,
-        EInkTheme::InkKanban,
-        EInkTheme::InkLanes,
-        EInkTheme::InkRoster,
-        EInkTheme::InkTiles,
+        EInkTheme::ConsoleLanes,
+        EInkTheme::ConsoleRoster,
+        EInkTheme::CleanLanes,
+        EInkTheme::CleanRoster,
+        EInkTheme::BridgeLanes,
+        EInkTheme::BridgeRoster,
         EInkTheme::Tamagotchi,
         EInkTheme::LockScreen,
         EInkTheme::EditorialLock,
         EInkTheme::Note,
         EInkTheme::LiveActivity,
+        EInkTheme::InkKanban,
+        EInkTheme::InkLanes,
+        EInkTheme::InkRoster,
+        EInkTheme::InkTiles,
         EInkTheme::Couplet,
         EInkTheme::Workbook,
         EInkTheme::Metro,
@@ -163,7 +177,7 @@ impl EInkTheme {
         EInkTheme::DotMatrix,
         EInkTheme::Broadsheet,
     ];
-    pub const FEATURED_COUNT: usize = 16;
+    pub const FEATURED_COUNT: usize = 18;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -198,6 +212,9 @@ impl EInkTheme {
             | EInkTheme::InkRoster
             | EInkTheme::InkTiles => (0xFA, 0xF6, 0xEE),
             EInkTheme::Tamagotchi => (0xF4, 0xEF, 0xE4),
+            EInkTheme::ConsoleLanes | EInkTheme::ConsoleRoster => (0x0B, 0x0F, 0x14),
+            EInkTheme::CleanLanes | EInkTheme::CleanRoster => (0xF5, 0xF6, 0xF8),
+            EInkTheme::BridgeLanes | EInkTheme::BridgeRoster => (0x05, 0x0B, 0x1A),
             EInkTheme::LockScreen
             | EInkTheme::EditorialLock
             | EInkTheme::LiveActivity
@@ -228,6 +245,12 @@ impl EInkTheme {
             EInkTheme::EditorialSwiss => "瑞士极简杂志",
             EInkTheme::BraunHardware => "博朗工业仪表",
             EInkTheme::PaperZen => "和风纸墨治愈",
+            EInkTheme::ConsoleLanes => "控制台·泳道",
+            EInkTheme::ConsoleRoster => "控制台·名册",
+            EInkTheme::CleanLanes => "极简·泳道",
+            EInkTheme::CleanRoster => "极简·名册",
+            EInkTheme::BridgeLanes => "舰桥·泳道",
+            EInkTheme::BridgeRoster => "舰桥·名册",
             EInkTheme::InkKanban => "纸墨·三栏看板",
             EInkTheme::InkLanes => "纸墨·泳道卷轴",
             EInkTheme::InkRoster => "纸墨·印章名册",
@@ -271,6 +294,12 @@ impl EInkTheme {
             EInkTheme::EditorialSwiss => "editorial_swiss",
             EInkTheme::BraunHardware => "braun_hardware",
             EInkTheme::PaperZen => "paper_zen",
+            EInkTheme::ConsoleLanes => "console_lanes",
+            EInkTheme::ConsoleRoster => "console_roster",
+            EInkTheme::CleanLanes => "clean_lanes",
+            EInkTheme::CleanRoster => "clean_roster",
+            EInkTheme::BridgeLanes => "bridge_lanes",
+            EInkTheme::BridgeRoster => "bridge_roster",
             EInkTheme::InkKanban => "ink_kanban",
             EInkTheme::InkLanes => "ink_lanes",
             EInkTheme::InkRoster => "ink_roster",

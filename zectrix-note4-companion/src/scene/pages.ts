@@ -369,8 +369,8 @@ export class HeroPage extends Page {
   }
 
   private drawWaitingPill(ctx: Ctx, now: number) {
-    // 纸墨 boards already show who is waiting, and the pill would cover their bottom row.
-    if (this.waitingSince < 0 || (!this.scene.character && this.scene.theme.startsWith("ink_"))) {
+    // Job boards already show who is waiting, and the pill would cover their bottom row.
+    if (this.waitingSince < 0 || (!this.scene.character && this.scene.dense)) {
       this.pill = { x: 0, y: 0, w: 0, h: 0 };
       return;
     }

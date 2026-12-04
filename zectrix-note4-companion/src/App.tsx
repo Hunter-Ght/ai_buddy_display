@@ -105,31 +105,45 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
-    id: "ink_kanban",
-    title: "纸墨·三栏看板",
-    en: "Ink Kanban",
-    sub: "并行任务分三栏：需要你 / 进行中 / 已完成，一眼知道该回去看哪个",
+    id: "console_lanes",
+    title: "控制台·泳道",
+    en: "Console Lanes",
+    sub: "深色终端风 · 每个任务一条泳道，谁在跑、谁在等你一眼看清",
     color: true,
   },
   {
-    id: "ink_lanes",
-    title: "纸墨·泳道卷轴",
-    en: "Ink Lanes",
-    sub: "每个任务一条泳道，近 3 小时时间轴，谁和谁在同时跑一目了然",
+    id: "console_roster",
+    title: "控制台·名册",
+    en: "Console Roster",
+    sub: "深色终端风 · 四个 KPI + 任务清单 + 一行额度",
     color: true,
   },
   {
-    id: "ink_roster",
-    title: "纸墨·印章名册",
-    en: "Ink Roster",
-    sub: "顶部四个大数字 + 印章清单 + 一行额度，信息最密",
+    id: "clean_lanes",
+    title: "极简·泳道",
+    en: "Clean Lanes",
+    sub: "浅色产品风 · 白卡片轻阴影，时间轴看并行进度",
     color: true,
   },
   {
-    id: "ink_tiles",
-    title: "纸墨·方格茶席",
-    en: "Ink Tiles",
-    sub: "六个大方格，隔着桌子也看得清哪个好了、哪个卡住",
+    id: "clean_roster",
+    title: "极简·名册",
+    en: "Clean Roster",
+    sub: "浅色产品风 · KPI 卡片 + 状态标签清单",
+    color: true,
+  },
+  {
+    id: "bridge_lanes",
+    title: "舰桥·泳道",
+    en: "Bridge Lanes",
+    sub: "深蓝航天控制屏 · 网格与角标，分段进度条",
+    color: true,
+  },
+  {
+    id: "bridge_roster",
+    title: "舰桥·名册",
+    en: "Bridge Roster",
+    sub: "深蓝航天控制屏 · KPI 面板 + 任务清单",
     color: true,
   },
   {
@@ -218,6 +232,34 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     sub: "田字格写状态 · 老师打勾、画叉、写评语",
   },
   {
+    id: "ink_kanban",
+    title: "纸墨·三栏看板",
+    en: "Ink Kanban",
+    sub: "并行任务分三栏：需要你 / 进行中 / 已完成，一眼知道该回去看哪个",
+    color: true,
+  },
+  {
+    id: "ink_lanes",
+    title: "纸墨·泳道卷轴",
+    en: "Ink Lanes",
+    sub: "每个任务一条泳道，近 3 小时时间轴，谁和谁在同时跑一目了然",
+    color: true,
+  },
+  {
+    id: "ink_roster",
+    title: "纸墨·印章名册",
+    en: "Ink Roster",
+    sub: "顶部四个大数字 + 印章清单 + 一行额度，信息最密",
+    color: true,
+  },
+  {
+    id: "ink_tiles",
+    title: "纸墨·方格茶席",
+    en: "Ink Tiles",
+    sub: "六个大方格，隔着桌子也看得清哪个好了、哪个卡住",
+    color: true,
+  },
+  {
     id: "couplet",
     title: "春联",
     en: "Couplet",
@@ -297,8 +339,8 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
   },
 ];
 
-/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (16 curated flagship themes). */
-const FEATURED_THEME_COUNT = 16;
+/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (18 curated flagship themes). */
+const FEATURED_THEME_COUNT = 18;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },

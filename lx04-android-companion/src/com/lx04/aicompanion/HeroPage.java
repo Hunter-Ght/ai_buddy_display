@@ -241,8 +241,8 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
 
     /** Pulsing refresh button while an agent waits for you. */
     private boolean drawWaitingPill(Canvas c, long now) {
-        // 纸墨 boards already show who is waiting, and the pill would cover their bottom row.
-        if (waitingSince < 0L || (!hasCharacter && scene.theme.startsWith("ink_"))) {
+        // Job boards already show who is waiting, and the pill would cover their bottom row.
+        if (waitingSince < 0L || (!hasCharacter && scene.dense)) {
             pill.setEmpty();
             return false;
         }

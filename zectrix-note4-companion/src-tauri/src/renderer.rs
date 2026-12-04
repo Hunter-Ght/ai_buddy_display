@@ -12,6 +12,7 @@ use crate::models::{
 
 mod apple;
 pub mod ink;
+pub mod tech;
 pub mod mascot;
 mod tamagotchi;
 mod artsy;
@@ -227,7 +228,13 @@ fn theme_palette(theme: EInkTheme) -> Palette {
         | EInkTheme::InkKanban
         | EInkTheme::InkLanes
         | EInkTheme::InkRoster
-        | EInkTheme::InkTiles => Palette {
+        | EInkTheme::InkTiles
+        | EInkTheme::ConsoleLanes
+        | EInkTheme::ConsoleRoster
+        | EInkTheme::CleanLanes
+        | EInkTheme::CleanRoster
+        | EInkTheme::BridgeLanes
+        | EInkTheme::BridgeRoster => Palette {
             bg: "#FAF6EE",
             surface: "#FFFDF9",
             surface_alt: "#EFE8DA",
@@ -301,7 +308,8 @@ fn build_svg(ctx: &RenderContext) -> String {
     }
 
     // Literary / luxury / mascot themes own every page (overview, journal, allowance).
-    if let Some(svg) = ink::render(ctx)
+    if let Some(svg) = tech::render(ctx)
+        .or_else(|| ink::render(ctx))
         .or_else(|| mascot::render(ctx))
         .or_else(|| tamagotchi::render(ctx))
         .or_else(|| apple::render(ctx))
@@ -1402,6 +1410,12 @@ fn draw_progress_bar(
         | EInkTheme::InkLanes
         | EInkTheme::InkRoster
         | EInkTheme::InkTiles
+        | EInkTheme::ConsoleLanes
+        | EInkTheme::ConsoleRoster
+        | EInkTheme::CleanLanes
+        | EInkTheme::CleanRoster
+        | EInkTheme::BridgeLanes
+        | EInkTheme::BridgeRoster
         | EInkTheme::Maison
         | EInkTheme::Noir
         | EInkTheme::Cover

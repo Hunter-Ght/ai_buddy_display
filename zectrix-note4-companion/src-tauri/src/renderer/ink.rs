@@ -77,7 +77,7 @@ pub fn palette_value(theme: EInkTheme) -> Option<serde_json::Value> {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Lane {
+pub(super) enum Lane {
     NeedsYou,
     Failed,
     Fresh,
@@ -85,9 +85,9 @@ enum Lane {
     Seen,
 }
 
-struct Job<'a> {
-    t: &'a AgentTask,
-    lane: Lane,
+pub(super) struct Job<'a> {
+    pub(super) t: &'a AgentTask,
+    pub(super) lane: Lane,
 }
 
 impl Job<'_> {
@@ -138,7 +138,7 @@ impl Job<'_> {
     }
 
     /// "Codex · ai_display" — the workspace tells parallel sessions of one agent apart.
-    fn who(&self) -> String {
+    pub(super) fn who(&self) -> String {
         let ws = self.t.workspace.trim();
         if ws.is_empty() || ws == "-" {
             self.t.agent.clone()
@@ -147,7 +147,7 @@ impl Job<'_> {
         }
     }
 
-    fn title(&self) -> &str {
+    pub(super) fn title(&self) -> &str {
         let t = self.t.title.trim();
         if t.is_empty() {
             "未命名任务"
@@ -156,21 +156,21 @@ impl Job<'_> {
         }
     }
 
-    fn detail(&self) -> &str {
+    pub(super) fn detail(&self) -> &str {
         self.t.detail.trim()
     }
 }
 
-struct Board<'a> {
-    jobs: Vec<Job<'a>>,
-    running: usize,
-    waiting: usize,
-    failed: usize,
-    fresh: usize,
-    done_today: usize,
+pub(super) struct Board<'a> {
+    pub(super) jobs: Vec<Job<'a>>,
+    pub(super) running: usize,
+    pub(super) waiting: usize,
+    pub(super) failed: usize,
+    pub(super) fresh: usize,
+    pub(super) done_today: usize,
 }
 
-fn board(ctx: &RenderContext) -> Board<'_> {
+pub(super) fn board(ctx: &RenderContext) -> Board<'_> {
     let now = ctx.now_ts;
     let day_start = local(now)
         .date_naive()
@@ -226,13 +226,13 @@ fn board(ctx: &RenderContext) -> Board<'_> {
 // Shared drawing
 // ---------------------------------------------------------------------------
 
-fn local(ts: i64) -> DateTime<Local> {
+pub(super) fn local(ts: i64) -> DateTime<Local> {
     DateTime::<Utc>::from_timestamp(ts, 0)
         .unwrap_or_default()
         .with_timezone(&Local)
 }
 
-fn hhmm(ts: i64) -> String {
+pub(super) fn hhmm(ts: i64) -> String {
     local(ts).format("%H:%M").to_string()
 }
 
@@ -249,7 +249,7 @@ fn dur(secs: i64) -> String {
     }
 }
 
-fn weekday(ts: i64) -> &'static str {
+pub(super) fn weekday(ts: i64) -> &'static str {
     ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][local(ts).weekday().num_days_from_monday() as usize]
 }
 

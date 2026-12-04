@@ -98,6 +98,7 @@ export interface Scene {
   status: { state: string; agent?: string; title?: string; detail?: string; since?: number; active: number };
   character: { id: string; state: string; sprite: string; line: string } | null;
   companion: string;
+  dense: boolean;
   characters: Record<string, CharacterDef>;
   today: {
     day_start: number;
@@ -139,6 +140,7 @@ export function parseScene(payload: any): Scene {
     status: { active: 0, ...s.status },
     character: s.character ?? null,
     companion: s.companion ?? "lulu",
+    dense: !!s.dense,
     characters,
     today: s.today,
     quotas: s.quotas ?? [],

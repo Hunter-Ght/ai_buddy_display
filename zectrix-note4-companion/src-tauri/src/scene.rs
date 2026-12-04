@@ -396,6 +396,7 @@ mod tests {
             acknowledged: false,
             pid: None,
             source: "test".into(),
+            ..Default::default()
         }
     }
 

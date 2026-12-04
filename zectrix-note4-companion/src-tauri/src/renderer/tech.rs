@@ -612,6 +612,7 @@ mod tests {
             acknowledged: i > 5,
             pid: None,
             source: "test".into(),
+            ..Default::default()
         };
         let crowded: Vec<AgentTask> = (0..10).map(task).collect();
         for theme in [

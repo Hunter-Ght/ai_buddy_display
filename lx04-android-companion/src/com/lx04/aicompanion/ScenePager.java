@@ -38,6 +38,9 @@ final class ScenePager extends FrameLayout {
 
         /** A page wants the Mac to do something ("ack:<state>:<time>:<id>", "buddy:<id>"). */
         void onPageAction(String action);
+
+        /** The connection pill at the top was tapped. */
+        void onLinkTap();
     }
 
     private static final int MODE_IDLE = 0;
@@ -77,6 +80,14 @@ final class ScenePager extends FrameLayout {
     private int wrapSide;
     private final Paint glowPaint = new Paint();
     private boolean pressed;
+
+    // Connection pill: null = connected, nothing shown.
+    private String linkText;
+    private boolean linkBusy;
+    private boolean linkHideOnHero;
+    private final Paint linkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint linkText2 = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final RectF linkRect = new RectF();
 
     private final Runnable startDotsFade = new Runnable() {
         @Override
@@ -495,7 +506,72 @@ final class ScenePager extends FrameLayout {
         }
     }
 
+    /**
+     * Small pill at the top while the computer is away. {@code busy} pulses the dot (trying to
+     * reconnect). {@code hideOnHero}: the focus card already explains it on the first page.
+     */
+    void setLink(String text, boolean busy, boolean hideOnHero) {
+        boolean same = text == null ? linkText == null : text.equals(linkText);
+        linkText = text;
+        linkBusy = busy;
+        linkHideOnHero = hideOnHero;
+        if (!same || busy) {
+            invalidate();
+        }
+    }
+
+    private boolean linkShown() {
+        if (linkText == null || linkText.isEmpty()) {
+            return false;
+        }
+        String key = settledIndex >= 0 && settledIndex < keys.size() ? keys.get(settledIndex) : "";
+        return !(linkHideOnHero && "hero".equals(key) && Math.abs(position - settledIndex) < 0.5f);
+    }
+
+    private void drawLink(Canvas canvas) {
+        if (!linkShown()) {
+            linkRect.setEmpty();
+            return;
+        }
+        float unit = getHeight() / 480f;
+        linkText2.setTextSize(14f * unit);
+        float tw = linkText2.measureText(linkText);
+        float dotR = 4f * unit;
+        float padX = 12f * unit;
+        float w = padX * 2f + dotR * 2f + 8f * unit + tw;
+        float h = 26f * unit;
+        float x = (getWidth() - w) / 2f;
+        float y = 8f * unit;
+        linkRect.set(x, y, x + w, y + h);
+        ScenePage cur = current();
+        int bg = cur != null ? cur.backgroundColor() : 0xFFFFFFFF;
+        boolean light = Motion.isLight(bg);
+        linkPaint.setColor(light ? 0xE61A1A18 : 0xE6FFFFFF);
+        canvas.drawRoundRect(linkRect, h / 2f, h / 2f, linkPaint);
+        float pulse = 1f;
+        if (linkBusy) {
+            pulse = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(SystemClock.uptimeMillis() / 220.0));
+        }
+        linkPaint.setColor(Motion.withAlpha(linkBusy ? 0xFFF2A93B : 0xFF9AA0A6, pulse));
+        canvas.drawCircle(x + padX + dotR, y + h / 2f, dotR, linkPaint);
+        linkText2.setColor(light ? 0xFFFFFFFF : 0xFF1A1A18);
+        canvas.drawText(linkText, x + padX + dotR * 2f + 8f * unit, y + h / 2f + 5f * unit, linkText2);
+        if (linkBusy && running) {
+            postInvalidateOnAnimation();
+        }
+    }
+
     private void handleTap(float x, float y) {
+        if (!linkRect.isEmpty() && linkShown()) {
+            float slop = 10f * getHeight() / 480f;
+            if (x >= linkRect.left - slop && x <= linkRect.right + slop
+                    && y >= linkRect.top - slop && y <= linkRect.bottom + slop) {
+                if (callbacks != null) {
+                    callbacks.onLinkTap();
+                }
+                return;
+            }
+        }
         ScenePage p = current();
         long now = SystemClock.uptimeMillis();
         if (p != null && p.onTap(p.toVirtualX(x), p.toVirtualY(y))) {
@@ -536,6 +612,7 @@ final class ScenePager extends FrameLayout {
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
         drawWrapGlow(canvas);
+        drawLink(canvas);
         int n = pages.size();
         if (n <= 1 || dotsShownAt < 0L) {
             return;

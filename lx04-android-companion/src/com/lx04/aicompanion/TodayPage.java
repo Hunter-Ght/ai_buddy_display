@@ -64,7 +64,7 @@ final class TodayPage extends ScenePage {
         setText(20f, MEDIUM, Motion.withAlpha(pal.muted, h0));
         c.drawText(date, 140f, 84f - 10f * (1f - h0), text);
         setText(20f, MEDIUM, Motion.withAlpha(pal.muted, h0));
-        drawTextRight(c, hhmm(nowSec), W - 48f, 84f, 200f);
+        drawTextRight(c, scene.offline ? "截至 " + scene.syncedLabel(elapsed) : hhmm(nowSec), W - 48f, 84f, 220f);
 
         // Headline numbers
         String[] labels = {"完成任务", "累计工作", "最长一次"};

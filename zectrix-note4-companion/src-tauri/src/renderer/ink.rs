@@ -777,6 +777,7 @@ mod tests {
             acknowledged: ack,
             pid: None,
             source: "test".into(),
+            ..Default::default()
         }
     }
 

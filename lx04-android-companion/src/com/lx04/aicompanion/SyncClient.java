@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class SyncClient {
     private static final String TAG = "LX04SyncClient";
-    public static final String APP_VERSION = "2.4.0";
+    public static final String APP_VERSION = "2.6.0";
     public static final int DEFAULT_PORT = 47891;
 
     private static final int USB_HELLO_CONNECT_TIMEOUT_MS = 800;
@@ -119,6 +119,9 @@ public final class SyncClient {
     private volatile String heroHash = "";
     private volatile String galleryHash = "";
     private volatile String assetBase = "";
+    /** Art revision already fully fetched to disk on this connection. */
+    private volatile String prefetchedRev = "";
+    private volatile BleLink ble;
     private final AssetStore assets;
     private volatile HttpURLConnection activeEventsConn = null;
     private volatile boolean sleepRequested = false;
@@ -256,6 +259,15 @@ public final class SyncClient {
         galleryHash = "";
     }
 
+    void setBleLink(BleLink link) {
+        ble = link;
+    }
+
+    /** Connected over Bluetooth: small data only, no pictures. */
+    boolean isBle() {
+        return connected && "ble".equals(activeTransport);
+    }
+
     public AssetStore assets() {
         return assets;
     }
@@ -377,7 +389,16 @@ public final class SyncClient {
             }
         }
 
-        // 3. Priority 3 (Auto-pair single Mac on LAN): ONLY if unpaired AND NOT sealed Gift Card
+        // 3. Bluetooth: a Mac connected to this speaker over BLE (slower, so after USB / Wi-Fi).
+        BleLink link = ble;
+        if (link != null && link.isLinked()) {
+            HostTarget t = new HostTarget("127.0.0.1", BleLink.PROXY_PORT, "ble", "", "蓝牙连接的 Mac", false, false);
+            if (tryHelloAndActivate(t)) {
+                return t;
+            }
+        }
+
+        // 4. Priority 4 (Auto-pair single Mac on LAN): ONLY if unpaired AND NOT sealed Gift Card
         if ((pairedId == null || pairedId.isEmpty()) && !prefs.isGiftSealed()) {
             List<LanDiscovery.DiscoveredHost> hosts = lanDiscovery.getHosts();
             if (hosts.size() == 1) {
@@ -397,8 +418,9 @@ public final class SyncClient {
             return false;
         }
         boolean isUsb = "usb".equals(target.transport);
+        boolean isBle = "ble".equals(target.transport);
         int connectTimeout = isUsb ? USB_HELLO_CONNECT_TIMEOUT_MS : WIFI_HELLO_CONNECT_TIMEOUT_MS;
-        int readTimeout = isUsb ? USB_HELLO_READ_TIMEOUT_MS : WIFI_HELLO_READ_TIMEOUT_MS;
+        int readTimeout = isBle ? 9000 : isUsb ? USB_HELLO_READ_TIMEOUT_MS : WIFI_HELLO_READ_TIMEOUT_MS;
 
         String localIp = NetworkUtils.getLocalIpv4(appContext);
         String urlStr = "http://" + target.ip + ":" + target.port + "/lx04/hello"
@@ -617,6 +639,9 @@ public final class SyncClient {
         }
         boolean audioSaved = syncGiftAudioFromHost(target, hasAudio, audioExt, audioVolume);
 
+        assetBase = "http://" + target.ip + ":" + target.port;
+        keepSceneForGift();
+
         // Persist gift metadata & CLEAR sender's pairing so friend's speaker won't look for sender's Mac!
         prefs.setGiftSealedMetadata(true, title, signature);
         prefs.clearPairing();
@@ -674,6 +699,9 @@ public final class SyncClient {
     }
 
     private void fetchAndDeliverFrame(String ip, int port, long seq, String page, String theme) {
+        if (port == BleLink.PROXY_PORT) {
+            return; // whole-screen pictures are too big for Bluetooth; scenes cover it
+        }
         String urlStr = "http://" + ip + ":" + port + "/lx04/frame" + (seq > 0L ? ("?seq=" + seq) : "");
         byte[] data = downloadBytes(urlStr, MAX_IMAGE_BYTES);
         if (data == null || data.length == 0) {
@@ -709,6 +737,18 @@ public final class SyncClient {
         }
         sceneMode = true;
         assets.setRevision(scene.assetRev);
+        boolean viaBle = "ble".equals(target.transport);
+        if (viaBle) {
+            // Bluetooth carries the small stuff only: the speaker draws the focus card itself
+            // instead of downloading the Mac's pictures.
+            scene.heroKind = "focus";
+            scene.heroCharacter = null;
+            scene.layerHashes.clear();
+            scene.pages.remove("gallery");
+        }
+        // Kept on the speaker so the buddy (and the last known Today / Quota) can stay on
+        // screen when no computer is connected, even after a reboot.
+        writeFileAtomically(lastSceneFile(), body);
 
         Bitmap hero = null;
         String hh = scene.layerHashes.get("hero");
@@ -734,6 +774,73 @@ public final class SyncClient {
         }
         warm(scene.characters.get(scene.companion), scene.status.state);
         listener.onScene(scene, hero, gallery);
+        // Put every buddy's art on disk once per art revision, so all of them still work offline.
+        if (!viaBle && !scene.assetRev.equals(prefetchedRev)) {
+            prefetchedRev = scene.assetRev;
+            java.util.List<String> all = new java.util.ArrayList<>();
+            for (Scene.CharacterDef d : scene.characters.values()) {
+                all.addAll(Scene.assetsFor(d));
+            }
+            assets.prefetch(all);
+        }
+    }
+
+    File lastSceneFile() {
+        return new File(appContext.getFilesDir(), "last_scene.json");
+    }
+
+    /** The last scene the speaker got from a computer, or null. */
+    String readLastScene() {
+        File f = lastSceneFile();
+        if (!f.isFile()) {
+            return null;
+        }
+        java.io.FileInputStream in = null;
+        try {
+            in = new java.io.FileInputStream(f);
+            return readStreamToString(in, 512 * 1024);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    /**
+     * Before a gift leaves: strip the sender's jobs, Today, quotas and status from the kept scene,
+     * and make sure every buddy's art is on disk, so the friend's speaker has its buddies offline.
+     */
+    private void keepSceneForGift() {
+        String body = readLastScene();
+        if (body == null) {
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONObject o = root.optJSONObject("scene");
+            if (o == null) {
+                return;
+            }
+            for (String k : new String[]{"jobs", "today", "quotas", "status", "character"}) {
+                o.remove(k);
+            }
+            root.remove("layers");
+            writeFileAtomically(lastSceneFile(), root.toString().getBytes(StandardCharsets.UTF_8));
+            Scene scene = Scene.parse(root.toString(), SystemClock.elapsedRealtime());
+            assets.setRevision(scene.assetRev);
+            for (Scene.CharacterDef d : scene.characters.values()) {
+                for (String f : Scene.assetsFor(d)) {
+                    assets.ensureFile(f);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not keep the buddy for the gift: " + e.getMessage());
+        }
     }
 
     private void warm(Scene.CharacterDef def, String state) {
@@ -851,10 +958,41 @@ public final class SyncClient {
                 public void run() {
                     if (running && connected) {
                         sendAction("heartbeat", prefs.getBrightness());
+                        if ("ble".equals(activeTransport) && fasterLinkAvailable()) {
+                            // USB or Wi-Fi came back: drop Bluetooth and reconnect the fast way.
+                            abortActiveEventsStream();
+                        }
                     }
                 }
             }, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_INTERVAL_SEC, TimeUnit.SECONDS);
         } catch (Exception ignored) {
+        }
+    }
+
+    /** Quick check whether USB or the paired Wi-Fi Mac answers (used while on Bluetooth). */
+    private boolean fasterLinkAvailable() {
+        if (probeHealth("127.0.0.1", DEFAULT_PORT)) {
+            return true;
+        }
+        String lastIp = prefs.getLastHostIp();
+        return lastIp != null && !lastIp.isEmpty() && probeHealth(lastIp, prefs.getLastHostPort());
+    }
+
+    private boolean probeHealth(String ip, int port) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/lx04/health").openConnection();
+            conn.setConnectTimeout(600);
+            conn.setReadTimeout(1200);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Connection", "close");
+            return conn.getResponseCode() == 200;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 
@@ -868,6 +1006,7 @@ public final class SyncClient {
 
     private void markDisconnected(ConnectionState newState) {
         connected = false;
+        prefetchedRev = "";
         sceneMode = false;
         heroHash = "";
         galleryHash = "";

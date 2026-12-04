@@ -114,7 +114,8 @@ final class QuotaPage extends ScenePage {
         c.drawText("额度", 48f, 86f - 10f * (1f - h0), text);
         setText(20f, MEDIUM, Motion.withAlpha(pal.muted, h0));
         c.drawText(rings.isEmpty() ? "" : "轻点切换周期 · 按住看详情", 140f, 84f - 10f * (1f - h0), text);
-        drawTextRight(c, hhmm(nowSec), W - 48f, 84f, 200f);
+        drawTextRight(c, scene.offline ? "截至 " + scene.syncedLabel(SystemClock.elapsedRealtime()) : hhmm(nowSec),
+                W - 48f, 84f, 220f);
 
         int n = rings.size();
         anyLow = false;
@@ -128,7 +129,7 @@ final class QuotaPage extends ScenePage {
             setText(28f, BOLD, Motion.withAlpha(pal.ink, p));
             drawTextCentered(c, "还没有检测到 AI 额度", W / 2f, 240f, 700f);
             setText(19f, REGULAR, Motion.withAlpha(pal.muted, p));
-            drawTextCentered(c, "在 Mac 上登录 Codex、Claude Code 或 Antigravity 后会自动出现", W / 2f, 278f, 720f);
+            drawTextCentered(c, "在 Mac 上登录 Codex、Claude Code、Antigravity 或 WorkBuddy 后会自动出现", W / 2f, 278f, 720f);
             return fast;
         }
 

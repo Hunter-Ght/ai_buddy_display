@@ -108,7 +108,17 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private CompanionPage companionPage;
     private ImagePage imagePage;
     private Scene currentScene;
+    private BleLink bleLink;
     private boolean sceneActive = false;
+    /** How long a dropped link may come back before the screen switches to offline mode. */
+    private static final long OFFLINE_GRACE_MS = 30000L;
+    private boolean macAsleep;
+    private final Runnable goOfflineTask = new Runnable() {
+        @Override
+        public void run() {
+            showOfflineScene();
+        }
+    };
 
     // Layer 3: Gift Unboxing View
     private FrameLayout giftContainer;
@@ -199,6 +209,21 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         giftAudioPlayer = new GiftAudioPlayer(this);
         lanDiscovery = new LanDiscovery(this, prefs, this);
         syncClient = new SyncClient(this, prefs, lanDiscovery, this);
+        bleLink = new BleLink(this, new BleLink.Listener() {
+            @Override
+            public void onBleStateChanged(final BleLink.State state) {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (state == BleLink.State.LINKED && syncClient != null) {
+                            syncClient.notifyDiscoveryUpdated();
+                        }
+                        refreshDrawerUi();
+                    }
+                });
+            }
+        });
+        syncClient.setBleLink(bleLink);
 
         applyKeepAwakeFlag(prefs.isKeepAwake());
         applyScreenBrightness(prefs.getBrightness(), prefs.isNightDim());
@@ -222,8 +247,17 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         updateStandbyStatusPill();
         refreshDrawerUi();
 
+        // Bring the buddy up from the kept scene straight away (behind the gift card if one is
+        // showing); a live scene replaces it as soon as a computer connects.
+        showOfflineScene();
+
         lanDiscovery.start();
         syncClient.start();
+        try {
+            bleLink.start();
+        } catch (Exception e) {
+            // Bluetooth is optional; USB and Wi-Fi keep working without it.
+        }
     }
 
     @Override
@@ -288,6 +322,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         cancelCrossfadeAnimation();
         if (syncClient != null) {
             syncClient.stop();
+        }
+        if (bleLink != null) {
+            bleLink.stop();
         }
         if (lanDiscovery != null) {
             lanDiscovery.stop();
@@ -368,9 +405,29 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
             @Override
             public void onPageAction(String action) {
+                if ("local:connect".equals(action)) {
+                    showPairingDrawer();
+                    return;
+                }
+                if (action != null && action.startsWith("buddy:")) {
+                    String id = action.substring(6);
+                    if (currentScene != null) {
+                        currentScene.buddy = id;
+                    }
+                    if (!syncClient.isConnected()) {
+                        // Remember it, so it sticks offline and reaches the Mac on reconnect.
+                        prefs.setOfflineBuddy(id);
+                        return;
+                    }
+                }
                 if (syncClient.isConnected()) {
                     syncClient.sendAction(action, null);
                 }
+            }
+
+            @Override
+            public void onLinkTap() {
+                showPairingDrawer();
             }
         });
         root.addView(scenePager, new FrameLayout.LayoutParams(
@@ -992,14 +1049,22 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 activeHostIp = hostIp == null ? "" : hostIp;
 
                 if (state == SyncClient.ConnectionState.CONNECTED) {
+                    macAsleep = false;
+                    uiHandler.removeCallbacks(goOfflineTask);
                     if (pendingUnboxNotify) {
                         pendingUnboxNotify = false;
                         syncClient.sendAction("unbox_dismissed", null);
                     }
+                    String picked = prefs.getOfflineBuddy();
+                    if (picked != null) {
+                        prefs.setOfflineBuddy(null);
+                        syncClient.sendAction("buddy:" + picked, null);
+                    }
+                    if (currentScene != null && currentScene.offline) {
+                        scenePager.setLink("已连上电脑 · 正在同步", true, false);
+                    }
                 } else {
-                    hasLiveFrame = false;
-                    clearFrameBitmaps();
-                    clearScene();
+                    onLinkLost(state == SyncClient.ConnectionState.SLEEPING);
                 }
 
                 updatePrimaryLayerVisibility();
@@ -1023,6 +1088,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                     return;
                 }
                 hasLiveFrame = true;
+                if (currentScene != null && currentScene.offline) {
+                    clearScene();
+                }
                 if (!giftVisible) {
                     updatePrimaryLayerVisibility();
                 }
@@ -1104,9 +1172,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             @Override
             public void run() {
                 connectionState = SyncClient.ConnectionState.SLEEPING;
-                hasLiveFrame = false;
-                clearFrameBitmaps();
-                clearScene();
+                onLinkLost(true);
                 updatePrimaryLayerVisibility();
                 updateStandbyStatusPill();
                 refreshDrawerUi();
@@ -1418,7 +1484,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             giftContainer.setVisibility(View.VISIBLE);
             frameContainer.setVisibility(View.GONE);
             standbyContainer.setVisibility(View.GONE);
-        } else if (connectionState == SyncClient.ConnectionState.CONNECTED && sceneActive) {
+        } else if (sceneActive) {
             giftContainer.setVisibility(View.GONE);
             frameContainer.setVisibility(View.GONE);
             standbyContainer.setVisibility(View.GONE);
@@ -1432,8 +1498,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             frameContainer.setVisibility(View.GONE);
             standbyContainer.setVisibility(View.VISIBLE);
         }
-        boolean pagerOn = sceneActive && !giftVisible
-                && connectionState == SyncClient.ConnectionState.CONNECTED;
+        boolean pagerOn = sceneActive && !giftVisible;
         if (!pagerOn) {
             scenePager.setVisibility(View.GONE);
         }
@@ -1489,6 +1554,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             syncClient.resetSceneCache();
         }
 
+        if (!scene.offline) {
+            uiHandler.removeCallbacks(goOfflineTask);
+            scenePager.setLink(null, false, false);
+        }
         currentHeroKindFocus = "focus".equals(scene.heroKind);
         List<String> keys = new ArrayList<>();
         List<ScenePage> pages = new ArrayList<>();
@@ -1537,6 +1606,74 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             return imagePage;
         }
         return null;
+    }
+
+    /**
+     * The computer went away. Keep what is on screen for a short while (most drops come back
+     * within seconds), then switch to the offline scene; a sleeping Mac switches right away.
+     */
+    private void onLinkLost(boolean asleep) {
+        if (currentScene != null && currentScene.offline && macAsleep == asleep) {
+            return; // already showing it
+        }
+        macAsleep = asleep;
+        if (hasLiveFrame && !sceneActive) {
+            clearFrameBitmaps();
+        }
+        hasLiveFrame = false;
+        uiHandler.removeCallbacks(goOfflineTask);
+        if (currentScene != null && !currentScene.offline && !asleep) {
+            scenePager.setLink("电脑断开了 · 正在重连", true, false);
+            uiHandler.postDelayed(goOfflineTask, OFFLINE_GRACE_MS);
+        } else {
+            showOfflineScene();
+        }
+    }
+
+    /**
+     * Shows the buddy from the last scene the speaker kept. The buddy, its sounds and the clock
+     * all keep working; Today / Quota are labelled with when they were last synced. Falls back
+     * to the standby clock only if nothing was ever kept.
+     */
+    private void showOfflineScene() {
+        uiHandler.removeCallbacks(goOfflineTask);
+        if (connectionState == SyncClient.ConnectionState.CONNECTED || scenePager == null) {
+            return;
+        }
+        long el = android.os.SystemClock.elapsedRealtime();
+        String body = syncClient.readLastScene();
+        Scene s = null;
+        if (body != null) {
+            try {
+                s = Scene.parse(body, el);
+            } catch (Exception e) {
+                s = null;
+            }
+        }
+        if (s == null || s.characters.isEmpty()) {
+            if (currentScene != null) {
+                clearScene();
+            }
+            updatePrimaryLayerVisibility();
+            return;
+        }
+        long nowSec;
+        if (currentScene != null) {
+            nowSec = currentScene.nowSec(el);
+        } else {
+            // After a reboot: trust the speaker's clock unless it is clearly behind (no network
+            // time yet), then carry on from when the data was kept.
+            long wall = System.currentTimeMillis() / 1000L;
+            nowSec = wall >= s.now - 120L ? wall : s.now;
+        }
+        boolean gift = prefs.isGiftSealed();
+        s.goOffline(nowSec, el, gift, prefs.getOfflineBuddy());
+        s.offlineNote = macAsleep ? "电脑睡着了" : "没连上电脑";
+        syncClient.assets().setRevision(s.assetRev);
+        applyScene(s, null, null);
+        String when = s.syncedLabel(el);
+        scenePager.setLink(gift ? "没连上电脑 · 轻触连接"
+                : s.offlineNote + " · 数据截至 " + when, false, true);
     }
 
     private void clearScene() {
@@ -1592,7 +1729,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
         if (connectionState == SyncClient.ConnectionState.CONNECTED) {
             standbyStatusDot.setBackground(makeCircleBg(ACCENT_GREEN));
-            String mode = "usb".equals(activeTransport) ? "USB 直连" : "Wi-Fi";
+            String mode = "usb".equals(activeTransport) ? "USB 直连"
+                    : "ble".equals(activeTransport) ? "蓝牙" : "Wi-Fi";
             standbyStatusText.setText("已连接 " + activeHostName + " (" + mode + ") · 等待画面");
             return;
         }
@@ -1757,7 +1895,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         // Status badge
         if (connectionState == SyncClient.ConnectionState.CONNECTED) {
             boolean isUsb = "usb".equals(activeTransport);
-            drawerStatusBadge.setText(isUsb ? "USB 直连已连接" : "Wi-Fi 已连接");
+            drawerStatusBadge.setText(isUsb ? "USB 直连已连接"
+                    : "ble".equals(activeTransport) ? "蓝牙已连接" : "Wi-Fi 已连接");
             drawerStatusBadge.setBackground(makeRoundedBg(0xFF1B4327, ACCENT_GREEN, dp(1), dp(12)));
         } else if (connectionState == SyncClient.ConnectionState.SLEEPING) {
             drawerStatusBadge.setText("Mac 休眠中");
@@ -1785,6 +1924,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         String info = "当前主机：" + hostLine
                 + "\n本机 IP：" + (TextUtils.isEmpty(localIp) ? "未连接 Wi-Fi" : localIp)
                 + "\nUSB 隧道：" + usbStatus
+                + "\n" + (bleLink == null ? "蓝牙：未启用" : bleLink.describe())
                 + "\n设备标识：" + prefs.getDeviceId() + " · v" + SyncClient.APP_VERSION;
         drawerInfoText.setText(info);
 

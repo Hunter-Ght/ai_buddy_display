@@ -39,6 +39,14 @@ final class Scene {
     Prefs prefs = new Prefs();
     /** Device uptime (ms) when the scene was parsed; maps scene time to the local clock. */
     long receivedAtElapsed;
+    /** Shown from the copy kept on the speaker while no computer is connected. */
+    boolean offline;
+    /** Mac time (unix seconds) the kept data is from; only meaningful when {@link #offline}. */
+    long syncedAt;
+    /** Offline on a sealed gift: only the buddy, none of the sender's data. */
+    boolean giftOffline;
+    /** "没连上电脑" / "电脑睡着了". */
+    String offlineNote = "没连上电脑";
 
     static final class Palette {
         int bg = 0xFFF7F5F0;
@@ -174,6 +182,14 @@ final class Scene {
         String ws = "";
         String title = "";
         String detail = "";
+        /** Latest sentence worth reading (question / error / what it last said). */
+        String say = "";
+        /** What it is doing right now ("运行 cargo test"). */
+        String act = "";
+        /** Its own checklist; total 0 when it has none. */
+        int stepDone;
+        int stepTotal;
+        String stepCur = "";
         String state = "idle";
         /** wait, fail, fresh, run or seen. */
         String lane = "seen";
@@ -183,6 +199,17 @@ final class Scene {
 
         String who() {
             return ws == null || ws.isEmpty() ? agent : agent + " · " + ws;
+        }
+
+        /** The line to show first: what it said, else the legacy detail, else the title. */
+        String headline() {
+            if (say != null && !say.trim().isEmpty()) {
+                return say.trim();
+            }
+            if (detail != null && !detail.trim().isEmpty()) {
+                return detail.trim();
+            }
+            return title == null ? "" : title.trim();
         }
     }
 
@@ -288,6 +315,14 @@ final class Scene {
             job.ws = j.optString("ws");
             job.title = j.optString("title");
             job.detail = j.optString("detail");
+            job.say = j.optString("say", "");
+            job.act = j.optString("act", "");
+            JSONObject st2 = j.optJSONObject("steps");
+            if (st2 != null) {
+                job.stepDone = st2.optInt("done", 0);
+                job.stepTotal = st2.optInt("total", 0);
+                job.stepCur = st2.optString("cur", "");
+            }
             job.state = j.optString("state", "idle");
             job.lane = j.optString("lane", "seen");
             job.start = j.optLong("start");
@@ -405,6 +440,68 @@ final class Scene {
             s.quotas.add(quota);
         }
         return s;
+    }
+
+    /**
+     * Turns a freshly parsed copy of the last scene into the offline scene: the clock keeps
+     * running from {@code nowSec}, everything that is only true while connected (jobs, their
+     * status, pictures from the Mac) goes, and Today / Quota stay as "data as of" pages.
+     * A sealed gift keeps only the buddy so none of the sender's work shows up.
+     */
+    void goOffline(long nowSec, long elapsedNow, boolean gift, String keptBuddy) {
+        offline = true;
+        giftOffline = gift;
+        syncedAt = now;
+        now = nowSec;
+        receivedAtElapsed = elapsedNow;
+        heroKind = "focus";
+        heroCharacter = null;
+        layerHashes.clear();
+        jobs.clear();
+        dense = false;
+        status = new Status();
+        List<String> keep = new ArrayList<>();
+        for (String k : pages) {
+            boolean data = "today".equals(k) || "quota".equals(k);
+            if ("hero".equals(k) || "companion".equals(k) || (data && !gift)) {
+                if (!keep.contains(k)) {
+                    keep.add(k);
+                }
+            }
+        }
+        if (!keep.contains("hero")) {
+            keep.add(0, "hero");
+        }
+        pages.clear();
+        pages.addAll(keep);
+        if (gift) {
+            today = new Today();
+            quotas.clear();
+        }
+        if (keptBuddy != null && characters.containsKey(keptBuddy)) {
+            buddy = keptBuddy;
+        }
+        if (!characters.containsKey(buddy) && characters.containsKey(companion)) {
+            buddy = companion;
+        }
+    }
+
+    /**
+     * "14:20", or "12/3 14:20" when the kept data is from another day. Uses the speaker's own
+     * clock, like every other time on screen, so it always matches the clock next to it.
+     */
+    String syncedLabel(long elapsedNow) {
+        java.util.Calendar a = java.util.Calendar.getInstance();
+        a.setTimeInMillis(syncedAt * 1000L);
+        java.util.Calendar b = java.util.Calendar.getInstance();
+        b.setTimeInMillis(nowSec(elapsedNow) * 1000L);
+        String hm = String.format(java.util.Locale.US, "%02d:%02d",
+                a.get(java.util.Calendar.HOUR_OF_DAY), a.get(java.util.Calendar.MINUTE));
+        if (a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR)
+                && a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)) {
+            return hm;
+        }
+        return (a.get(java.util.Calendar.MONTH) + 1) + "/" + a.get(java.util.Calendar.DAY_OF_MONTH) + " " + hm;
     }
 
     private static Window parseWindow(JSONObject w) {

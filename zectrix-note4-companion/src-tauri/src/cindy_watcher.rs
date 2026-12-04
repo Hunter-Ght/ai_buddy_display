@@ -7,7 +7,8 @@ use std::process::Command;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::events_server::IncomingAgentEvent;
-use crate::models::AgentStatus;
+use crate::agent_text;
+use crate::models::{AgentStatus, TaskSteps};
 use crate::quota::run_with_timeout;
 
 /// Discover all candidate Cindy SQLite databases across BOTH standard open-source
@@ -158,6 +159,12 @@ pub struct CindySchemaCaps {
     pub subagent_has_deleted_at: bool,
     pub daily_spend_has_cost_amount: bool,
     pub daily_spend_has_cost_currency: bool,
+    /// `sessions.active_turn_started_at` / `last_turn_ended_at`: Cindy's own record of whether a
+    /// turn is still open. Without them we fall back to guessing from the last message.
+    pub sessions_has_turn_times: bool,
+    pub sessions_has_hidden_at: bool,
+    pub sessions_has_archived_at: bool,
+    pub sessions_has_snoozed_until: bool,
 }
 
 pub fn probe_schema_caps(db_path: &Path) -> CindySchemaCaps {
@@ -187,6 +194,14 @@ pub fn probe_schema_caps(db_path: &Path) -> CindySchemaCaps {
             .collect()
     };
 
+    if caps.has_sessions {
+        let cols = table_cols("sessions");
+        caps.sessions_has_turn_times =
+            cols.contains("active_turn_started_at") && cols.contains("last_turn_ended_at");
+        caps.sessions_has_hidden_at = cols.contains("hidden_at");
+        caps.sessions_has_archived_at = cols.contains("archived_at");
+        caps.sessions_has_snoozed_until = cols.contains("snoozed_until");
+    }
     if caps.has_messages {
         let cols = table_cols("messages");
         caps.messages_has_rewind_at = cols.contains("rewind_at");
@@ -208,10 +223,12 @@ struct SeenSessionState {
     last_msg_id: String,
     status: AgentStatus,
     running_subagents: i64,
+    running: i64,
 }
 
-/// Zero-config read-only watcher for Cindy desktop sessions, live working status,
-/// and latest assistant/user message summaries (compatible with open-source and custom builds).
+/// Zero-config read-only watcher for Cindy desktop sessions. Like Cindy's own Dynamic Island it
+/// cares most about *what is happening now*: the question it asked, the error, the latest thing it
+/// said in this turn, and the tool it is running. The session title is only a small label.
 pub struct CindySessionWatcher {
     home: PathBuf,
     seen: HashMap<String, SeenSessionState>,
@@ -225,6 +242,115 @@ pub struct CindySessionWatcher {
 const SCHEMA_TTL: Duration = Duration::from_secs(300);
 /// A database that is not usable yet (missing tables) is re-checked sooner.
 const SCHEMA_TTL_INCOMPLETE: Duration = Duration::from_secs(30);
+/// An open turn with no new message for this long is treated as abandoned (Cindy crashed).
+const OPEN_TURN_STALE_SECS: i64 = 3 * 3600;
+/// A question Cindy asked stays "waiting for you" this long even after its turn closed.
+const QUESTION_STALE_SECS: i64 = 6 * 3600;
+
+/// Messages kept when looking back through the current turn.
+const TURN_LOOKBACK: usize = 60;
+
+fn sql_str(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Whether an `error` row was dismissed by the user in Cindy.
+fn error_dismissed(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw.trim())
+        .ok()
+        .and_then(|v| v["dismissed"].as_bool())
+        .unwrap_or(false)
+}
+
+/// Status from Cindy's own turn record (`running`: 1 open, 0 closed, -1 unknown schema).
+pub fn decide_cindy_status(
+    running: i64,
+    last_role: &str,
+    last_content: &str,
+    running_subagents: i64,
+    age_secs: i64,
+) -> Option<AgentStatus> {
+    if running < 0 {
+        return map_cindy_state(last_role, last_content, "", running_subagents, age_secs)
+            .map(|(st, _, _)| st);
+    }
+    let open = running == 1 && age_secs <= OPEN_TURN_STALE_SECS;
+    if last_role == "ask_user" && (open || age_secs <= QUESTION_STALE_SECS) {
+        return Some(AgentStatus::Waiting);
+    }
+    if open || running_subagents > 0 {
+        return Some(AgentStatus::Working);
+    }
+    if last_role == "error" && !error_dismissed(last_content) {
+        return Some(if age_secs > ERROR_STALE_SECS {
+            AgentStatus::Idle
+        } else {
+            AgentStatus::Error
+        });
+    }
+    // Sent a moment ago and the turn hasn't been recorded as started yet.
+    if last_role == "user" && age_secs < 60 {
+        return Some(AgentStatus::Working);
+    }
+    if last_role.is_empty() {
+        return None;
+    }
+    Some(AgentStatus::Done)
+}
+
+/// What the latest turn says, newest message first.
+#[derive(Default, Debug)]
+pub struct CindyTurn {
+    pub said: Option<String>,
+    pub prompt: Option<String>,
+    pub action: Option<String>,
+    pub question: Option<String>,
+    pub error: Option<String>,
+}
+
+pub fn read_turn(rows_newest_first: &[Value]) -> CindyTurn {
+    let mut t = CindyTurn::default();
+    for r in rows_newest_first {
+        let text = r["text"].as_str().unwrap_or("");
+        match r["role"].as_str().unwrap_or("") {
+            "user" => {
+                let p = agent_text::clean_text(text, agent_text::HEADLINE_MAX);
+                if !p.is_empty() {
+                    t.prompt = Some(p);
+                    break;
+                }
+            }
+            "assistant" if t.said.is_none() => {
+                let s = agent_text::clean_text(text, agent_text::HEADLINE_MAX);
+                if !s.is_empty() {
+                    t.said = Some(s);
+                }
+            }
+            "tool_use" if t.action.is_none() => {
+                let tool = r["tool"].as_str().unwrap_or("");
+                let input = r["input"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .unwrap_or(Value::Null);
+                t.action = Some(agent_text::tool_action(tool, &input));
+            }
+            "ask_user" if t.question.is_none() => {
+                let q = agent_text::clean_text(text, agent_text::HEADLINE_MAX);
+                if !q.is_empty() {
+                    t.question = Some(q);
+                }
+            }
+            "error" if t.error.is_none() => {
+                let e = agent_text::clean_text(text, agent_text::HEADLINE_MAX);
+                if !e.is_empty() {
+                    t.error = Some(e);
+                }
+            }
+            _ => {}
+        }
+    }
+    t
+}
 
 impl CindySessionWatcher {
     pub fn new(home: PathBuf) -> Self {
@@ -287,6 +413,23 @@ impl CindySessionWatcher {
         } else {
             "0".to_string()
         };
+        let running_expr = if caps.sessions_has_turn_times {
+            "CASE WHEN s.active_turn_started_at IS NOT NULL AND s.active_turn_started_at > COALESCE(s.last_turn_ended_at, 0) THEN 1 ELSE 0 END"
+        } else {
+            "-1"
+        };
+        let mut visible = String::new();
+        if caps.sessions_has_hidden_at {
+            visible.push_str(" AND s.hidden_at IS NULL");
+        }
+        if caps.sessions_has_archived_at {
+            visible.push_str(" AND s.archived_at IS NULL");
+        }
+        if caps.sessions_has_snoozed_until {
+            visible.push_str(
+                " AND (s.snoozed_until IS NULL OR s.snoozed_until = '' OR s.snoozed_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            );
+        }
 
         let sql = format!(
             r#"
@@ -295,12 +438,11 @@ SELECT
   s.title AS title,
   COALESCE(s.working_dir, '') AS working_dir,
   COALESCE(s.updated_at, 0) AS session_updated_at,
+  {running_expr} AS running,
   COALESCE(lm.id, '') AS last_msg_id,
   COALESCE(lm.role, '') AS last_role,
-  COALESCE(substr(lm.content, 1, 500), '') AS last_content,
+  COALESCE(substr(lm.content, 1, 600), '') AS last_content,
   COALESCE(lm.created_at, 0) AS last_created_at,
-  COALESCE(la.id, '') AS last_assistant_id,
-  COALESCE(substr(la.content, 1, 500), '') AS last_assistant_content,
   {subagent_expr} AS running_subagents
 FROM sessions s
 LEFT JOIN messages lm ON lm.id = (
@@ -310,14 +452,7 @@ LEFT JOIN messages lm ON lm.id = (
     AND m.role NOT IN ('message_tombstone', 'context_rebuild', 'agent_switch')
   ORDER BY m.created_at DESC LIMIT 1
 )
-LEFT JOIN messages la ON la.id = (
-  SELECT m.id FROM messages m
-  WHERE m.session_id = s.id
-    {rewind_filter}
-    AND m.role = 'assistant'
-  ORDER BY m.created_at DESC LIMIT 1
-)
-WHERE s.status = 'active'
+WHERE s.status = 'active'{visible}
 ORDER BY COALESCE(lm.created_at, s.updated_at) DESC
 LIMIT 6;
 "#
@@ -334,12 +469,12 @@ LIMIT 6;
             let Some(session_id) = row["session_id"].as_str() else {
                 continue;
             };
-            let title = row["title"].as_str().unwrap_or("Cindy 会话");
+            let title = row["title"].as_str().unwrap_or("");
             let working_dir = row["working_dir"].as_str().unwrap_or("");
             let last_msg_id = row["last_msg_id"].as_str().unwrap_or("");
             let last_role = row["last_role"].as_str().unwrap_or("");
             let last_content = row["last_content"].as_str().unwrap_or("");
-            let last_assistant_content = row["last_assistant_content"].as_str().unwrap_or("");
+            let running = row["running"].as_i64().unwrap_or(-1);
             let running_subagents = row["running_subagents"].as_i64().unwrap_or(0);
             let ts_ms = row["last_created_at"]
                 .as_i64()
@@ -356,13 +491,9 @@ LIMIT 6;
             }
 
             let age_secs = now_sec.saturating_sub(ts_sec);
-            let Some((status, event_name, detail)) = map_cindy_state(
-                last_role,
-                last_content,
-                last_assistant_content,
-                running_subagents,
-                age_secs,
-            ) else {
+            let Some(status) =
+                decide_cindy_status(running, last_role, last_content, running_subagents, age_secs)
+            else {
                 continue;
             };
 
@@ -370,6 +501,7 @@ LIMIT 6;
                 last_msg_id: last_msg_id.to_string(),
                 status,
                 running_subagents,
+                running,
             };
 
             let prev = self.seen.get(session_id);
@@ -389,39 +521,148 @@ LIMIT 6;
                 continue;
             }
 
+            let turn = self.read_turn_rows(&db_path, session_id, rewind_filter);
+            let steps = self.read_steps(&db_path, session_id, rewind_filter);
+
+            let (headline, action) = match status {
+                AgentStatus::Waiting => (
+                    turn.question.clone().or_else(|| turn.said.clone()).unwrap_or_else(|| "Cindy 在等你回复".into()),
+                    turn.action.clone(),
+                ),
+                AgentStatus::Error => (
+                    turn.error.clone().unwrap_or_else(|| "本轮执行遇到异常".into()),
+                    None,
+                ),
+                AgentStatus::Idle => ("上次执行异常，已过期".into(), None),
+                AgentStatus::Working => {
+                    let action = turn.action.clone().or_else(|| {
+                        (running_subagents > 0).then(|| format!("{running_subagents} 个子任务并行中"))
+                    });
+                    let headline = turn
+                        .said
+                        .clone()
+                        .or_else(|| turn.prompt.clone())
+                        .unwrap_or_else(|| "思考中…".into());
+                    (headline, action.or_else(|| Some("思考中…".into())))
+                }
+                AgentStatus::Done => (
+                    turn.said.clone().unwrap_or_else(|| "Cindy 已回复".into()),
+                    None,
+                ),
+            };
+
             let workspace = Path::new(working_dir)
                 .file_name()
                 .and_then(|s| s.to_str())
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Cindy")
                 .to_string();
-
-            let clean_title = clean_one_line(title, 36);
-            let session_label = if clean_title.is_empty() {
-                "Cindy 会话".into()
-            } else {
-                clean_title
-            };
-            // On Done / Waiting, promote Cindy's latest message / question into `title`
-            // so even minimalist Maison/Artsy/Mascot themes surface the latest message prominently!
-            let (display_title, display_detail) = match status {
-                AgentStatus::Done | AgentStatus::Waiting => (detail, session_label),
-                _ => (session_label, detail),
+            let clean_title = agent_text::clean_text(title, agent_text::TITLE_MAX);
+            let event_name = match status {
+                AgentStatus::Working => "working",
+                AgentStatus::Waiting => "waiting",
+                AgentStatus::Done => "done",
+                AgentStatus::Error => "error",
+                AgentStatus::Idle => "idle",
             };
             events.push(IncomingAgentEvent {
                 agent: "Cindy".into(),
                 event: event_name.into(),
                 session_id: Some(format!("cindy-{session_id}")),
                 workspace: Some(workspace),
-                title: Some(display_title),
-                detail: Some(display_detail),
+                title: Some(if clean_title.is_empty() {
+                    "Cindy 会话".into()
+                } else {
+                    clean_title
+                }),
+                detail: Some(headline.clone()),
                 timestamp: Some(if ts_sec > 0 { ts_sec } else { now_sec }),
-                pid: None,
+                headline: Some(headline),
+                action: Some(action.unwrap_or_default()),
+                steps,
+                ..Default::default()
             });
         }
 
         self.seeded = true;
         events
+    }
+
+    /// The latest messages of one session, newest first, with tool inputs reduced to the few
+    /// fields an action label needs (a `Write` can carry a whole file).
+    fn read_turn_rows(&self, db: &Path, session_id: &str, rewind_filter: &str) -> CindyTurn {
+        let sid = sql_str(session_id);
+        let sql = format!(
+            r#"
+SELECT m.role AS role,
+  CASE WHEN m.role = 'tool_use' AND json_valid(m.content) THEN json_extract(m.content, '$.toolName') END AS tool,
+  CASE WHEN m.role = 'tool_use' AND json_valid(m.content) THEN json_object(
+    'command', substr(json_extract(m.content, '$.input.command'), 1, 400),
+    'cmd', substr(json_extract(m.content, '$.input.cmd'), 1, 400),
+    'description', substr(json_extract(m.content, '$.input.description'), 1, 200),
+    'file_path', json_extract(m.content, '$.input.file_path'),
+    'path', json_extract(m.content, '$.input.path'),
+    'pattern', substr(json_extract(m.content, '$.input.pattern'), 1, 120),
+    'query', substr(json_extract(m.content, '$.input.query'), 1, 120),
+    'url', substr(json_extract(m.content, '$.input.url'), 1, 300),
+    'name', json_extract(m.content, '$.input.name'),
+    'prompt', substr(json_extract(m.content, '$.input.prompt'), 1, 200),
+    'questions', json(json_extract(m.content, '$.input.questions'))
+  ) END AS input,
+  CASE WHEN m.role IN ('assistant', 'user', 'ask_user', 'error') THEN substr(m.content, 1, 2000) END AS text
+FROM messages m
+WHERE m.session_id = {sid} {rewind_filter}
+  AND m.role IN ('assistant', 'user', 'ask_user', 'error', 'tool_use')
+ORDER BY m.created_at DESC
+LIMIT {TURN_LOOKBACK};
+"#
+        );
+        let rows = query_sqlite_json(db, &sql).unwrap_or_default();
+        read_turn(&rows)
+    }
+
+    /// Cindy's checklist for the session (Claude engine `TaskCreate`/`TaskUpdate`/`TodoWrite`,
+    /// Codex engine `update_plan`).
+    fn read_steps(&self, db: &Path, session_id: &str, rewind_filter: &str) -> Option<TaskSteps> {
+        let sid = sql_str(session_id);
+        let sql = format!(
+            r#"
+SELECT m.role AS role,
+  CASE WHEN m.role = 'tool_use' THEN json_extract(m.content, '$.toolName') END AS tool,
+  CASE WHEN m.role = 'tool_use' THEN json_object(
+    'taskId', json_extract(m.content, '$.input.taskId'),
+    'status', json_extract(m.content, '$.input.status'),
+    'subject', json_extract(m.content, '$.input.subject'),
+    'todos', json(json_extract(m.content, '$.input.todos')),
+    'plan', json(json_extract(m.content, '$.input.plan'))
+  ) END AS input,
+  CASE WHEN m.role = 'tool_result' THEN substr(m.content, 1, 300) END AS text
+FROM messages m
+WHERE m.session_id = {sid} {rewind_filter}
+  AND (
+    (m.role = 'tool_use' AND json_valid(m.content)
+      AND json_extract(m.content, '$.toolName') IN ('TaskCreate', 'TaskUpdate', 'TodoWrite', 'update_plan'))
+    OR (m.role = 'tool_result' AND m.content LIKE 'Task #% created successfully%')
+  )
+ORDER BY m.created_at ASC;
+"#
+        );
+        let rows = query_sqlite_json(db, &sql)?;
+        let mut tracker = agent_text::StepTracker::default();
+        for r in rows {
+            match r["role"].as_str() {
+                Some("tool_use") => {
+                    let input = r["input"]
+                        .as_str()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .unwrap_or(Value::Null);
+                    tracker.feed_tool(r["tool"].as_str().unwrap_or(""), &input);
+                }
+                Some("tool_result") => tracker.feed_result(r["text"].as_str().unwrap_or("")),
+                _ => {}
+            }
+        }
+        tracker.steps()
     }
 }
 
@@ -668,7 +909,76 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].agent, "Cindy");
         assert_eq!(events[0].event, "done");
-        assert_eq!(events[0].title.as_deref(), Some("代码已整理完毕，请查收！"));
+        // The title stays the title; what Cindy said is the headline.
+        assert_eq!(events[0].title.as_deref(), Some("开源版测试"));
+        assert_eq!(events[0].headline.as_deref(), Some("代码已整理完毕，请查收！"));
+    }
+
+    #[test]
+    fn cindy_watcher_reads_turn_state_action_and_steps() {
+        let dir = tempdir().unwrap();
+        let app_dir = dir.path().join("Library/Application Support/CindyGlobal");
+        fs::create_dir_all(&app_dir).unwrap();
+        let db = app_dir.join("cindy-abc.db");
+        let now = Utc::now().timestamp_millis();
+        // A long tool call (> 500 chars) used to defeat the old JSON parsing.
+        let long = "x".repeat(900);
+        let init_sql = format!(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, working_dir TEXT, status TEXT, updated_at INTEGER, active_turn_started_at INTEGER, last_turn_ended_at INTEGER, hidden_at INTEGER, archived_at TEXT, snoozed_until TEXT);\
+             CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, created_at INTEGER);\
+             INSERT INTO sessions VALUES ('run','请你帮我研究一下目前的这个项目，帮我 debug 一下，这个是 Gemini 写的','/u/ai_display','active',{now},{now},{old},NULL,NULL,NULL);\
+             INSERT INTO sessions VALUES ('gone','关掉的任务','/u/x','active',{now},{old},{now},{now},NULL,NULL);\
+             INSERT INTO messages VALUES ('u1','run','user','帮我修一下',{a});\
+             INSERT INTO messages VALUES ('t1','run','tool_result','Task #1 created successfully: 读数据',{b});\
+             INSERT INTO messages VALUES ('t2','run','tool_result','Task #2 created successfully: 改卡片',{c});\
+             INSERT INTO messages VALUES ('t3','run','tool_use','{{\"toolName\":\"TaskUpdate\",\"input\":{{\"taskId\":\"1\",\"status\":\"completed\"}}}}',{d});\
+             INSERT INTO messages VALUES ('a1','run','assistant','## 进展\n先说一下进展：读取代码已经看完。',{e});\
+             INSERT INTO messages VALUES ('t4','run','tool_use','{{\"toolName\":\"Bash\",\"input\":{{\"command\":\"cd /u/ai_display && cargo test {long}\"}}}}',{f});\
+             INSERT INTO messages VALUES ('g1','gone','assistant','不该出现',{f});",
+            old = now - 1000,
+            a = now - 900,
+            b = now - 800,
+            c = now - 700,
+            d = now - 600,
+            e = now - 500,
+            f = now - 400,
+        );
+        assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(&init_sql).status().unwrap().success());
+
+        let mut watcher = CindySessionWatcher::new(dir.path().to_path_buf());
+        let events = watcher.scan();
+        assert_eq!(events.len(), 1, "hidden sessions are skipped");
+        let ev = &events[0];
+        assert_eq!(ev.event, "working");
+        assert_eq!(ev.headline.as_deref(), Some("先说一下进展：读取代码已经看完。"));
+        assert!(ev.action.as_deref().unwrap().starts_with("$ cargo test"));
+        assert_eq!(ev.steps, Some(TaskSteps { done: 1, total: 2, current: "改卡片".into() }));
+        assert!(ev.title.as_deref().unwrap().chars().count() <= agent_text::TITLE_MAX);
+
+        // The turn closes: Done, with what it said last.
+        let close = format!(
+            "INSERT INTO messages VALUES ('a2','run','assistant','全部修好了。',{n}); UPDATE sessions SET last_turn_ended_at = {n} WHERE id = 'run';",
+            n = now + 10
+        );
+        assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(&close).status().unwrap().success());
+        let events = watcher.scan();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event, "done");
+        assert_eq!(events[0].headline.as_deref(), Some("全部修好了。"));
+        assert_eq!(events[0].action.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn open_turns_beat_the_old_guess_and_questions_beat_subagents() {
+        // A 20-minute build with no new message is still running when Cindy says the turn is open.
+        assert_eq!(decide_cindy_status(1, "tool_use", "", 0, 20 * 60), Some(AgentStatus::Working));
+        assert_eq!(decide_cindy_status(0, "tool_use", "", 0, 20 * 60), Some(AgentStatus::Done));
+        assert_eq!(decide_cindy_status(1, "ask_user", "", 3, 5), Some(AgentStatus::Waiting));
+        assert_eq!(
+            decide_cindy_status(0, "error", r#"{"message":"closed","dismissed":true}"#, 0, 5),
+            Some(AgentStatus::Done)
+        );
+        assert_eq!(decide_cindy_status(0, "error", r#"{"message":"boom"}"#, 0, 5), Some(AgentStatus::Error));
     }
 
     #[test]

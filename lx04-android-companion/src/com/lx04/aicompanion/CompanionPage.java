@@ -180,10 +180,12 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
         fill.setColor(Motion.withAlpha(p.forState(st.state), si));
         c.drawCircle(470f, sy - 7f, 8f, fill);
         setText(22f, BOLD, Motion.withAlpha(p.ink, si));
-        String who = st.agent == null || st.agent.isEmpty() ? "没有进行中的任务" : st.agent + " " + stateVerb(st.state);
+        String who = scene.offline ? scene.offlineNote
+                : st.agent == null || st.agent.isEmpty() ? "没有进行中的任务" : st.agent + " " + stateVerb(st.state);
         drawText(c, who, 488f, sy, 290f);
         setText(18f, REGULAR, Motion.withAlpha(p.muted, si));
-        String sub = st.title == null || st.title.isEmpty() ? "随时叫我～" : st.title;
+        String sub = scene.offline ? "我先陪着你，连上后接着干活～"
+                : st.title == null || st.title.isEmpty() ? "随时叫我～" : st.title;
         drawText(c, sub, 488f, sy + 30f, 290f);
         if (st.active > 1) {
             drawText(c, st.active + " 个任务在并行", 488f, sy + 58f, 290f);

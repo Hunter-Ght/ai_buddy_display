@@ -12,6 +12,7 @@ import {
   sceneNowSec,
   sceneUiVolume,
   stateColor,
+  syncedLabel,
 } from "./model";
 import { playSfx } from "./sfx";
 import {
@@ -520,7 +521,7 @@ export class TodayPage extends Page {
     const d = new Date(nowSec * 1000);
     font(ctx, 20, 500, rgba(p.muted, h0));
     ctx.fillText(`${d.getMonth() + 1}月${d.getDate()}日  ${WEEK[d.getDay()]}`, 140, 84 - 10 * (1 - h0));
-    text(ctx, hhmm(nowSec), W - 48, 84, 200, "right");
+    text(ctx, this.scene.offline ? `截至 ${syncedLabel(this.scene)}` : hhmm(nowSec), W - 48, 84, 220, "right");
 
     const labels = ["完成任务", "累计工作", "最长一次"];
     const cols = [48, 300, 552];
@@ -830,7 +831,7 @@ export class QuotaPage extends Page {
     ctx.fillText("额度", 48, 86 - 10 * (1 - h0));
     font(ctx, 20, 500, rgba(p.muted, h0));
     ctx.fillText(this.rings.length ? "轻点切换周期 · 按住看详情" : "", 140, 84 - 10 * (1 - h0));
-    text(ctx, hhmm(nowSec), W - 48, 84, 200, "right");
+    text(ctx, this.scene.offline ? `截至 ${syncedLabel(this.scene)}` : hhmm(nowSec), W - 48, 84, 220, "right");
 
     const n = this.rings.length;
     if (!n) {
@@ -838,7 +839,7 @@ export class QuotaPage extends Page {
       font(ctx, 28, 700, rgba(p.ink, pr));
       text(ctx, "还没有检测到 AI 额度", W / 2, 240, 700, "center");
       font(ctx, 19, 400, rgba(p.muted, pr));
-      text(ctx, "在 Mac 上登录 Codex、Claude Code 或 Antigravity 后会自动出现", W / 2, 278, 720, "center");
+      text(ctx, "在 Mac 上登录 Codex、Claude Code、Antigravity 或 WorkBuddy 后会自动出现", W / 2, 278, 720, "center");
       return;
     }
     this.peek.step(0.016);
@@ -1152,9 +1153,9 @@ export class CompanionPage extends Page {
     ctx.arc(470, sy - 7, 8, 0, Math.PI * 2);
     ctx.fill();
     font(ctx, 22, 700, rgba(p.ink, si));
-    text(ctx, st.agent ? `${st.agent} ${stateVerb(st.state)}` : "没有进行中的任务", 488, sy, 290);
+    text(ctx, this.scene.offline ? (this.scene.offlineNote ?? "没连上电脑") : st.agent ? `${st.agent} ${stateVerb(st.state)}` : "没有进行中的任务", 488, sy, 290);
     font(ctx, 18, 400, rgba(p.muted, si));
-    text(ctx, st.title || "随时叫我～", 488, sy + 30, 290);
+    text(ctx, this.scene.offline ? "我先陪着你，连上后接着干活～" : st.title || "随时叫我～", 488, sy + 30, 290);
     if (st.active > 1) text(ctx, `${st.active} 个任务在并行`, 488, sy + 58, 290);
     font(ctx, 16, 400, rgba(p.muted, 0.75 * si));
     text(ctx, "轻点戳戳 · 按住摸摸 · 往上拖能拎起来", 470, 420, 310);

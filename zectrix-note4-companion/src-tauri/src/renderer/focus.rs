@@ -110,6 +110,14 @@ pub fn jobs_value(ctx: &RenderContext) -> serde_json::Value {
                     "ws": if ws == "-" { "" } else { ws },
                     "title": j.title(),
                     "detail": j.detail(),
+                    // The three lines (v2.5): latest sentence, current action, own checklist.
+                    "say": j.t.headline.trim(),
+                    "act": j.t.action.trim(),
+                    "steps": j.t.steps.as_ref().map(|s| serde_json::json!({
+                        "done": s.done,
+                        "total": s.total,
+                        "cur": s.current,
+                    })),
                     "state": mascot::status_key(j.t.status),
                     "lane": lane_key(j.lane),
                     "start": j.t.started_at,
@@ -199,6 +207,41 @@ struct Card {
     button: Option<&'static str>,
     progress: Option<f32>,
     pose: AgentStatus,
+    /// Job scenes (same as the speaker): latest sentence, status line, checklist, source title.
+    job: Option<JobLines>,
+}
+
+struct JobLines {
+    head: String,
+    status: String,
+    steps: Option<(String, f32)>,
+    source: String,
+}
+
+/// Job layout text: what it said first, a status line, its own checklist, the session title.
+fn job_lines(j: &Job, status: String) -> JobLines {
+    let head = {
+        let say = j.t.headline.trim();
+        if !say.is_empty() {
+            say.to_string()
+        } else if !j.detail().is_empty() {
+            j.detail().to_string()
+        } else {
+            j.title().to_string()
+        }
+    };
+    let title = j.title().trim().to_string();
+    let steps = j.t.steps.as_ref().filter(|s| s.total >= 2).map(|s| {
+        let done = s.done.min(s.total);
+        let cur = s.current.trim();
+        let line = if done >= s.total || cur.is_empty() {
+            format!("清单 {done}/{}{}", s.total, if done >= s.total { " 全部完成" } else { "" })
+        } else {
+            format!("第 {}/{} 步 · {cur}", (done + 1).min(s.total), s.total)
+        };
+        (line, done as f32 / s.total as f32)
+    });
+    JobLines { source: if title == head { String::new() } else { title }, head, status, steps }
 }
 
 fn card_for(scene: FocusScene, jobs: &[Job], quotas: &[ProviderQuota], now: i64, k: &Skin) -> Card {
@@ -218,6 +261,7 @@ fn card_for(scene: FocusScene, jobs: &[Job], quotas: &[ProviderQuota], now: i64,
         button: None,
         progress: None,
         pose: AgentStatus::Idle,
+        job: None,
     };
     match scene {
         FocusScene::Wait => {
@@ -225,8 +269,7 @@ fn card_for(scene: FocusScene, jobs: &[Job], quotas: &[ProviderQuota], now: i64,
             let n = jobs.iter().filter(|j| j.lane == Lane::NeedsYou).count();
             let mut c = base(accent, deep);
             c.tag = if n > 1 { format!("{} 在等你 · 1/{n}", who_upper(j)) } else { format!("{} 在等你", who_upper(j)) };
-            c.title = j.title().to_string();
-            c.body = join_lines(j.detail(), &format!("已等 {}", dur(now - j.t.updated_at)));
+            c.job = Some(job_lines(j, format!("已等 {}", dur(now - j.t.updated_at))));
             c.pose = AgentStatus::Waiting;
             c
         }
@@ -234,8 +277,9 @@ fn card_for(scene: FocusScene, jobs: &[Job], quotas: &[ProviderQuota], now: i64,
             let j = first(Lane::Failed).expect("fail scene has a failed job");
             let mut c = base("#FF7B88", "#E8435A");
             c.tag = format!("{} · 出错了", who_upper(j));
-            c.title = j.title().to_string();
-            c.body = join_lines(j.detail(), &format!("{} 出错", hhmm(j.t.finished_at.unwrap_or(j.t.updated_at))));
+            let mut lines = job_lines(j, format!("{} 出错", hhmm(j.t.finished_at.unwrap_or(j.t.updated_at))));
+            lines.steps = None;
+            c.job = Some(lines);
             c.button = Some("知道了");
             c.pose = AgentStatus::Error;
             c
@@ -259,9 +303,8 @@ fn card_for(scene: FocusScene, jobs: &[Job], quotas: &[ProviderQuota], now: i64,
             let j = first(Lane::Fresh).expect("done scene has a fresh job");
             let mut c = base("#4FE3A4", "#1FB877");
             c.tag = format!("{} · 刚完成", who_upper(j));
-            c.title = j.title().to_string();
             let end = j.t.finished_at.unwrap_or(j.t.updated_at);
-            c.body = format!("用了 {}", dur(end - j.t.started_at));
+            c.job = Some(job_lines(j, format!("用了 {}", dur(end - j.t.started_at))));
             c.button = Some("收下");
             c.pose = AgentStatus::Done;
             c
@@ -269,15 +312,10 @@ fn card_for(scene: FocusScene, jobs: &[Job], quotas: &[ProviderQuota], now: i64,
         FocusScene::Run => {
             let j = first(Lane::Running).expect("run scene has a running job");
             let mut c = base("#6CC2FF", "#3A8BF0");
-            c.tag = format!("{} · 进行中", who_upper(j));
             let secs = (now - j.t.started_at).max(0);
-            let (big, unit) = elapsed_big(secs);
-            c.title = big;
-            c.unit = Some(unit);
-            c.huge = true;
-            c.body = format!("{}\n{} 开始", j.title(), hhmm(j.t.started_at));
-            // Elapsed time on a one-hour dial: honest, since jobs don't report a percentage.
-            c.progress = Some(((secs % 3600) as f32 / 3600.0).max(0.02));
+            c.tag = format!("{} · {}", who_upper(j), dur(secs));
+            let act = j.t.action.trim();
+            c.job = Some(job_lines(j, format!("▶ {}", if act.is_empty() { "思考中…" } else { act })));
             c.pose = AgentStatus::Working;
             c
         }
@@ -317,14 +355,6 @@ fn short(secs: i64) -> String {
     }
 }
 
-fn join_lines(a: &str, b: &str) -> String {
-    if a.is_empty() {
-        b.to_string()
-    } else {
-        format!("{a}\n{b}")
-    }
-}
-
 fn board_done_today(jobs: &[Job]) -> usize {
     jobs.iter().filter(|j| j.t.status == AgentStatus::Done).count()
 }
@@ -359,7 +389,41 @@ fn overview(ctx: &RenderContext) -> String {
     let tw = kit::width(&tag, 13.0) + 22.0;
     let _ = write!(s, r##"<rect x="42" y="38" width="{tw:.1}" height="26" rx="13" fill="{}" fill-opacity="0.2"/>"##, card.chip);
     kit::text(&mut s, 53.0, 56.0, TextStyle::new(CJK, 13.0, 700, card.fg).spacing(1.0), &tag);
-    if card.huge {
+    if let Some(jl) = &card.job {
+        let has_button = card.button.is_some();
+        let max_lines = if jl.steps.is_some() || has_button { 3 } else { 4 };
+        let limit = if has_button { 348.0 - 76.0 } else { 348.0 - 18.0 };
+        let mut y = 102.0;
+        for l in kit::wrap(&jl.head, 22.0, 220.0, max_lines) {
+            kit::text(&mut s, 42.0, y, TextStyle::new(CJK, 22.0, 700, card.fg), &l);
+            y += 30.0;
+        }
+        if !jl.status.is_empty() {
+            y += 2.0;
+            let _ = write!(s, r##"<g opacity="0.92">"##);
+            kit::text(&mut s, 42.0, y, TextStyle::new(CJK, 14.0, 500, card.fg), &kit::fit(&jl.status, 14.0, 220.0));
+            s.push_str("</g>");
+            y += 26.0;
+        }
+        if let Some((line, frac)) = &jl.steps {
+            if y + 16.0 < limit {
+                let _ = write!(s, r##"<g opacity="0.86">"##);
+                kit::text(&mut s, 42.0, y, TextStyle::new(CJK, 13.0, 500, card.fg), &kit::fit(line, 13.0, 220.0));
+                s.push_str("</g>");
+                y += 9.0;
+                let _ = write!(s, r##"<rect x="42" y="{y:.1}" width="220" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.32"/>"##);
+                if *frac > 0.0 {
+                    kit::rect(&mut s, 42.0, y, (220.0 * frac).max(6.0), 6.0, 3.0, "#FFFFFF");
+                }
+                y += 28.0;
+            }
+        }
+        if !jl.source.is_empty() && y < limit {
+            let _ = write!(s, r##"<g opacity="0.7">"##);
+            kit::text(&mut s, 42.0, y, TextStyle::new(CJK, 12.0, 400, card.fg), &kit::fit(&jl.source, 12.0, 220.0));
+            s.push_str("</g>");
+        }
+    } else if card.huge {
         kit::text(&mut s, 40.0, 150.0, TextStyle::new(NUM, 64.0, 700, card.fg), &card.title);
         if let Some(u) = card.unit {
             let x = 44.0 + kit::width_r(&card.title, 64.0, 0.6);
@@ -400,11 +464,24 @@ fn overview(ctx: &RenderContext) -> String {
                 let (col, label) = side_label(j, k, now);
                 kit::text(&mut s, sx + 14.0, y + 32.0, TextStyle::new(CJK, 12.0, 600, k.muted).spacing(0.5), &kit::fit(&who_upper(j), 12.0, 170.0));
                 kit::text(&mut s, sx + sw - 14.0, y + 32.0, TextStyle::new(CJK, 12.0, 700, col).end(), &label);
-                kit::text(&mut s, sx + 14.0, y + 62.0, TextStyle::new(CJK, 17.0, 700, k.ink), &kit::fit(j.title(), 17.0, sw - 28.0));
-                if j.lane == Lane::Running {
-                    kit::rect(&mut s, sx + 14.0, y + 78.0, sw - 28.0, 5.0, 2.5, k.track);
-                    let p = ((now - j.t.started_at) % 3600) as f32 / 3600.0;
-                    kit::rect(&mut s, sx + 14.0, y + 78.0, (sw - 28.0) * p.max(0.04), 5.0, 2.5, col);
+                let lines = job_lines(j, String::new());
+                kit::text(&mut s, sx + 14.0, y + 60.0, TextStyle::new(CJK, 16.0, 700, k.ink), &kit::fit(&lines.head, 16.0, sw - 28.0));
+                let running = j.lane == Lane::Running;
+                let steps = j.t.steps.as_ref().filter(|st| st.total >= 2);
+                let third = if running {
+                    let a = j.t.action.trim();
+                    if a.is_empty() { "思考中…".to_string() } else { format!("▶ {a}") }
+                } else {
+                    lines.source.clone()
+                };
+                if !third.is_empty() {
+                    let ty = if running && steps.is_some() { y + 98.0 } else { y + 86.0 };
+                    kit::text(&mut s, sx + 14.0, ty, TextStyle::new(CJK, 12.0, 500, k.muted), &kit::fit(&third, 12.0, sw - 28.0));
+                }
+                if let (true, Some(st)) = (running, steps) {
+                    kit::rect(&mut s, sx + 14.0, y + 72.0, sw - 28.0, 5.0, 2.5, k.track);
+                    let p = st.done.min(st.total) as f32 / st.total as f32;
+                    kit::rect(&mut s, sx + 14.0, y + 72.0, (sw - 28.0) * p.max(0.04), 5.0, 2.5, col);
                 }
             }
             None => {
@@ -504,6 +581,7 @@ mod tests {
             acknowledged: ack,
             pid: None,
             source: "test".into(),
+            ..Default::default()
         }
     }
 

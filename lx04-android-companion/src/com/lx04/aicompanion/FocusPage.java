@@ -77,6 +77,12 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         boolean huge;
         String unit;
         String body = "";
+        /** Job scenes: latest sentence (big), action line, checklist line + bar, source title. */
+        String head;
+        String actLine;
+        String stepLine;
+        float stepFrac = -1f;
+        String source;
         String button;
         String action;
         float progress = -1f;
@@ -344,6 +350,35 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         }
         boolean night = scene.isNight(el);
 
+        if (scene.offline) {
+            // No computer: the buddy stays, the card says so plainly and offers to connect.
+            Scene.CharacterDef def = buddyDef();
+            String name = def != null ? def.name : "噜噜";
+            c.scene = night ? "night" : "offline";
+            c.c1 = night ? 0xFF1D2438 : 0xFF8C9AB4;
+            c.c2 = night ? 0xFF121725 : 0xFF5F6E8C;
+            if (night) {
+                c.fg = 0xFFC9D3EA;
+                c.chip = 0xFFC9D3EA;
+            }
+            c.tag = scene.offlineNote;
+            c.title = hhmm(nowSec);
+            c.huge = true;
+            if (night) {
+                c.body = "夜深了，" + name + "先睡啦。";
+            } else if (scene.giftOffline) {
+                c.body = weekday(nowSec) + "\n" + name + "陪着你～\n连上电脑，我就能帮你盯着 AI 干活。";
+            } else {
+                c.body = weekday(nowSec) + "\n" + name + "先陪着你，连上后接着看 AI 任务。";
+            }
+            c.button = "连接电脑";
+            c.action = "local:connect";
+            c.actorState = "idle";
+            c.spriteState = night ? "idle" : "waiting";
+            c.btnColor = c.c2;
+            return c;
+        }
+
         if (!waits.isEmpty()) {
             if (waitIndex >= waits.size()) {
                 waitIndex = 0;
@@ -354,8 +389,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             c.c1 = accent();
             c.c2 = accentDeep();
             c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " 在等你";
-            c.title = j.title;
-            c.body = join(j.detail, "已等 " + mins(nowSec - j.upd));
+            jobLines(c, j, "已等 " + mins(nowSec - j.upd));
             c.dots = waits.size();
             c.dot = waitIndex;
             c.actorState = "waiting";
@@ -367,8 +401,8 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             c.c1 = 0xFFFF7B88;
             c.c2 = 0xFFE8435A;
             c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 出错了";
-            c.title = j.title;
-            c.body = join(j.detail, hhmm(j.end > 0 ? j.end : j.upd) + " 出错");
+            jobLines(c, j, hhmm(j.end > 0 ? j.end : j.upd) + " 出错");
+            c.stepLine = null;
             c.button = "知道了";
             c.action = ackAction(j);
             c.actorState = "error";
@@ -392,9 +426,8 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             c.c1 = 0xFF4FE3A4;
             c.c2 = 0xFF1FB877;
             c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 刚完成";
-            c.title = j.title;
             long end = j.end > 0 ? j.end : j.upd;
-            c.body = "用了 " + mins(end - j.start);
+            jobLines(c, j, "用了 " + mins(end - j.start));
             c.button = "收下";
             c.action = ackAction(j);
             c.actorState = "done";
@@ -421,13 +454,9 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             c.jobId = j.id;
             c.c1 = 0xFF6CC2FF;
             c.c2 = 0xFF3A8BF0;
-            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 进行中";
-            long m = secs / 60;
-            c.title = m < 60 ? String.valueOf(Math.max(1, m)) : (m / 60) + ":" + (m % 60 < 10 ? "0" : "") + (m % 60);
-            c.unit = m < 60 ? "分钟" : "小时";
-            c.huge = true;
-            c.body = j.title + "\n" + hhmm(j.start) + " 开始";
-            c.progress = Math.max(0.02f, (secs % 3600L) / 3600f);
+            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · " + mins(secs);
+            String act = j.act == null || j.act.trim().isEmpty() ? "思考中…" : j.act.trim();
+            jobLines(c, j, "▶ " + act);
             c.actorState = "working";
             c.spriteState = "working";
         } else {
@@ -493,7 +522,8 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 }
                 ring.name = q.name;
                 ring.pct = Motion.clamp(w.pct, 0f, 100f);
-                ring.sub = w.label + " · " + (w.reset > nowSec ? shortDur(w.reset - nowSec) + "后重置" : "剩余");
+                ring.sub = s.offline ? w.label + " · 截至 " + s.syncedLabel(SystemClock.elapsedRealtime())
+                        : w.label + " · " + (w.reset > nowSec ? shortDur(w.reset - nowSec) + "后重置" : "剩余");
                 ring.shown.target = ring.pct;
                 next.add(ring);
             }
@@ -650,7 +680,10 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         text.setLetterSpacing(0f);
 
         float y;
-        if (k.huge) {
+        if (k.head != null) {
+            drawJobLines(c, k, x, alpha, now);
+            y = 0f;
+        } else if (k.huge) {
             setText(64f, BOLD, Motion.withAlpha(k.fg, alpha));
             c.drawText(k.title, x - 2f, CARD.top + 132f, text);
             if (k.unit != null) {
@@ -740,6 +773,59 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         }
     }
 
+    /** Text column left of the buddy. */
+    private static final float JOB_W = 220f;
+
+    /**
+     * Job scenes, most important first: what it said (big, up to 4 lines), a status line (the
+     * action it is running / how long you've waited / when it failed), its own checklist with a
+     * real bar, and the session title small at the end.
+     */
+    private void drawJobLines(Canvas c, Card k, float x, float alpha, long now) {
+        boolean hasButton = k.button != null;
+        int maxLines = k.stepLine != null || hasButton ? 3 : 4;
+        float limit = hasButton ? CARD.bottom - 76f : CARD.bottom - 18f;
+        setText(22f, BOLD, Motion.withAlpha(k.fg, alpha));
+        float y = CARD.top + 84f;
+        for (String l : wrap(k.head, JOB_W, maxLines)) {
+            c.drawText(l, x, y, text);
+            y += 30f;
+        }
+        if (k.actLine != null && !k.actLine.isEmpty()) {
+            y += 2f;
+            setText(14f, MEDIUM, Motion.withAlpha(k.fg, 0.92f * alpha));
+            c.drawText(fit(k.actLine, JOB_W), x, y, text);
+            y += 26f;
+        }
+        if (k.stepLine != null && y + 16f < limit) {
+            setText(13f, MEDIUM, Motion.withAlpha(k.fg, 0.86f * alpha));
+            c.drawText(fit(k.stepLine, JOB_W), x, y, text);
+            y += 9f;
+            r.set(x, y, x + JOB_W, y + 6f);
+            fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.32f * alpha));
+            c.drawRoundRect(r, 3f, 3f, fill);
+            float w = JOB_W * Motion.clamp(k.stepFrac, 0f, 1f);
+            if (w > 0f) {
+                r.set(x, y, x + Math.max(6f, w), y + 6f);
+                fill.setColor(Motion.withAlpha(0xFFFFFFFF, alpha));
+                c.drawRoundRect(r, 3f, 3f, fill);
+            }
+            if ("run".equals(k.scene) && !lowFx && w > 0f) {
+                // A soft glint travelling along the finished part: it's alive.
+                float g = ((now % 2200L) / 2200f) * (w + 60f) - 30f;
+                if (g > 0f && g < w) {
+                    fill.setColor(Motion.withAlpha(k.c1, 0.6f * alpha));
+                    c.drawCircle(x + g, y + 3f, 3.5f, fill);
+                }
+            }
+            y += 6f + 22f;
+        }
+        if (k.source != null && !k.source.isEmpty() && y < limit) {
+            setText(12f, REGULAR, Motion.withAlpha(k.fg, 0.7f * alpha));
+            c.drawText(fit(k.source, JOB_W), x, y, text);
+        }
+    }
+
     private boolean drawActor(Canvas c, long now) {
         boolean fast = false;
         int save = c.save();
@@ -780,7 +866,8 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 stroke.setPathEffect(null);
                 if (i == 0) {
                     setText(14f, MEDIUM, kMuted);
-                    drawTextCentered(c, "没有别的任务", r.centerX(), r.centerY() + 5f, 240f);
+                    drawTextCentered(c, scene.offline ? "连上电脑后显示任务" : "没有别的任务",
+                            r.centerX(), r.centerY() + 5f, 240f);
                 }
                 continue;
             }
@@ -820,16 +907,26 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             text.setLetterSpacing(0.04f);
             drawText(c, j.who().toUpperCase(java.util.Locale.ROOT), SIDE_X + 14f, y + 30f, SIDE_R - SIDE_X - 40f - lw);
             text.setLetterSpacing(0f);
-            setText(17f, BOLD, Motion.withAlpha(kInk, p));
-            drawText(c, j.title, SIDE_X + 14f, y + 60f, SIDE_R - SIDE_X - 28f);
-            if ("run".equals(j.lane)) {
-                float bw = SIDE_R - SIDE_X - 28f;
+            // Second line: what it last said; third: what it's doing (running) or where it's from.
+            float bw = SIDE_R - SIDE_X - 28f;
+            String head = j.headline();
+            setText(16f, BOLD, Motion.withAlpha(kInk, p));
+            drawText(c, head, SIDE_X + 14f, y + 58f, bw);
+            boolean running = "run".equals(j.lane);
+            String third = running ? (j.act == null || j.act.isEmpty() ? "思考中…" : "▶ " + j.act)
+                    : (j.title != null && !j.title.trim().equals(head) ? j.title.trim() : "");
+            float thirdY = running && j.stepTotal >= 2 ? y + 96f : y + 84f;
+            if (!third.isEmpty()) {
+                setText(12f, MEDIUM, Motion.withAlpha(kMuted, p));
+                drawText(c, third, SIDE_X + 14f, thirdY, bw);
+            }
+            if (running && j.stepTotal >= 2) {
                 fill.setColor(kTrack);
-                r.set(SIDE_X + 14f, y + 76f, SIDE_X + 14f + bw, y + 81f);
+                r.set(SIDE_X + 14f, y + 70f, SIDE_X + 14f + bw, y + 75f);
                 c.drawRoundRect(r, 2.5f, 2.5f, fill);
-                float frac = Math.max(0.04f, ((nowSec - j.start) % 3600L) / 3600f);
+                float frac = Math.max(0.04f, Math.min(j.stepDone, j.stepTotal) / (float) j.stepTotal);
                 fill.setColor(col);
-                r.set(SIDE_X + 14f, y + 76f, SIDE_X + 14f + bw * frac, y + 81f);
+                r.set(SIDE_X + 14f, y + 70f, SIDE_X + 14f + bw * frac, y + 75f);
                 c.drawRoundRect(r, 2.5f, 2.5f, fill);
             }
             c.restoreToCount(save);
@@ -850,7 +947,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             r.set(18f, top, 782f, top + 100f);
             c.drawRoundRect(r, 16f, 16f, fill);
             setText(14f, MEDIUM, kMuted);
-            drawTextCentered(c, "还没有额度数据", 400f, top + 56f, 400f);
+            drawTextCentered(c, scene.offline ? "连上电脑后显示额度" : "还没有额度数据", 400f, top + 56f, 400f);
             return false;
         }
         for (int i = 0; i < rings.size(); i++) {
@@ -1126,7 +1223,11 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                     || flipAt >= 0L || slideAt >= 0L || shakeAt >= 0L) {
                 return true;
             }
-            if (card.action != null) {
+            if (card.action != null && card.action.startsWith("local:")) {
+                if (host != null) {
+                    host.sendAction(card.action);
+                }
+            } else if (card.action != null) {
                 if (card.action.equals(pendingAck)) {
                     return true;
                 }
@@ -1273,14 +1374,35 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 out.add(fit(rest, maxW));
                 rest = "";
             } else {
-                // Prefer breaking at a space for Latin words.
+                // Back off to a space only when the break would split a Latin word.
+                boolean midWord = latin(rest.charAt(n - 1)) && latin(rest.charAt(n));
                 int sp = rest.lastIndexOf(' ', n);
-                int cut = sp > n / 2 ? sp : n;
+                int cut = midWord && sp >= 2 ? sp : n;
                 out.add(rest.substring(0, cut));
                 rest = rest.substring(cut).trim();
             }
         }
         return out;
+    }
+
+    /** Fills the job layout: what it said (big), a status line, its checklist, the source title. */
+    private static void jobLines(Card c, Scene.Job j, String statusLine) {
+        c.head = j.headline();
+        c.actLine = statusLine;
+        String title = j.title == null ? "" : j.title.trim();
+        c.source = title.equals(c.head) ? "" : title;
+        if (j.stepTotal >= 2) {
+            int done = Math.min(j.stepDone, j.stepTotal);
+            String cur = j.stepCur == null ? "" : j.stepCur.trim();
+            c.stepLine = done >= j.stepTotal || cur.isEmpty()
+                    ? "清单 " + done + "/" + j.stepTotal + (done >= j.stepTotal ? " 全部完成" : "")
+                    : "第 " + Math.min(done + 1, j.stepTotal) + "/" + j.stepTotal + " 步 · " + cur;
+            c.stepFrac = done / (float) j.stepTotal;
+        }
+    }
+
+    private static boolean latin(char c) {
+        return c < 128 && (Character.isLetterOrDigit(c) || c == '_' || c == '.' || c == '-' || c == '/');
     }
 
     private static String join(String a, String b) {

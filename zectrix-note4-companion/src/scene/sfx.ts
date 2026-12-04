@@ -2,6 +2,29 @@
 let ac: AudioContext | null = null;
 const lastPlayed = new Map<string, number>();
 
+// WebKit starts an AudioContext created outside a click as "suspended" and never wakes it by
+// itself. Sounds can fire from background updates (a task card flipping), so make the context
+// early and resume it on every real user gesture.
+function context(): AudioContext | null {
+  try {
+    ac ??= new AudioContext();
+  } catch {
+    return null;
+  }
+  return ac;
+}
+let gestureAt = -1e9;
+function unlock() {
+  gestureAt = performance.now();
+  const c = context();
+  if (c && c.state !== "running") void c.resume().catch(() => undefined);
+}
+if (typeof window !== "undefined") {
+  for (const ev of ["pointerdown", "keydown", "touchstart"]) {
+    window.addEventListener(ev, unlock, { capture: true, passive: true });
+  }
+}
+
 type Tone = [ms: number, f0: number, f1: number, gain: number, decay: number, tremHz?: number, trem?: number];
 
 const SOUNDS: Record<string, Tone[]> = {
@@ -24,14 +47,17 @@ export function playSfx(kind: string, pitch: number, volume: number) {
   const now = performance.now();
   if (now - (lastPlayed.get(key) ?? 0) < 45) return;
   lastPlayed.set(key, now);
+  const ctx = context();
+  // Still waking up from this very click: schedule it, it plays as soon as resume() lands.
+  // Not unlocked and no click: drop it instead of letting it queue up and burst out later.
+  if (!ctx || (ctx.state !== "running" && now - gestureAt > 1000)) return;
   try {
-    ac ??= new AudioContext();
     const g0 = (Math.min(100, volume) / 100) ** 2;
     (SOUNDS[kind] ?? SOUNDS.tick).forEach(([ms, f0, f1, gain, decay, tremHz, trem], i) => {
-      const start = ac!.currentTime + i * 0.07;
+      const start = ctx.currentTime + i * 0.07;
       const dur = ms / 1000;
-      const osc = ac!.createOscillator();
-      const amp = ac!.createGain();
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
       osc.frequency.setValueAtTime(f0 * pitch, start);
       osc.frequency.linearRampToValueAtTime(f1 * pitch, start + dur);
       amp.gain.setValueAtTime(0, start);
@@ -39,15 +65,15 @@ export function playSfx(kind: string, pitch: number, volume: number) {
       amp.gain.exponentialRampToValueAtTime(Math.max(0.0001, gain * g0 * Math.exp(-decay)), start + dur);
       osc.connect(amp);
       if (tremHz && trem) {
-        const lfo = ac!.createOscillator();
-        const depth = ac!.createGain();
+        const lfo = ctx.createOscillator();
+        const depth = ctx.createGain();
         lfo.frequency.value = tremHz;
         depth.gain.value = trem * gain * g0 * 0.5;
         lfo.connect(depth).connect(amp.gain);
         lfo.start(start);
         lfo.stop(start + dur);
       }
-      amp.connect(ac!.destination);
+      amp.connect(ctx.destination);
       osc.start(start);
       osc.stop(start + dur + 0.02);
     });

@@ -477,13 +477,34 @@ impl AgentStatus {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A task's checklist progress, read from the agent's own plan (TodoWrite / TaskCreate,
+/// Codex `update_plan`, Antigravity `update_steps`). Never estimated.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSteps {
+    pub done: u32,
+    pub total: u32,
+    /// The step being worked on (or the next one), empty when everything is done.
+    #[serde(default)]
+    pub current: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentTask {
     pub id: String,
     pub agent: String,
     pub workspace: String,
+    /// Where the task came from: the session title, trimmed. Least important line on screen.
     pub title: String,
+    /// Legacy one-liner for the older themes: the headline, else the action.
     pub detail: String,
+    /// The latest thing worth reading: its question, its error, what it last said.
+    #[serde(default)]
+    pub headline: String,
+    /// What it is doing right now, in plain words ("运行 cargo test", "修改 FocusPage.java").
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub steps: Option<TaskSteps>,
     pub status: AgentStatus,
     pub started_at: i64,
     pub updated_at: i64,
@@ -731,6 +752,8 @@ pub struct ProviderVisibility {
     pub cindy: bool,
     #[serde(default = "default_true")]
     pub claude_code: bool,
+    #[serde(default = "default_true")]
+    pub workbuddy: bool,
 }
 
 impl Default for ProviderVisibility {
@@ -740,6 +763,7 @@ impl Default for ProviderVisibility {
             antigravity: true,
             cindy: true,
             claude_code: true,
+            workbuddy: true,
         }
     }
 }
@@ -867,6 +891,18 @@ pub struct Settings {
     pub codex_auto_follow: bool,
     #[serde(default = "default_true")]
     pub cindy_auto_follow: bool,
+    /// Follow Antigravity conversations by reading its local conversation databases.
+    #[serde(default = "default_true")]
+    pub antigravity_auto_follow: bool,
+    /// Follow WorkBuddy read-only (its local database and transcripts).
+    #[serde(default = "default_true")]
+    pub workbuddy_auto_follow: bool,
+    /// WorkBuddy plan's monthly credits (0 = unknown: only usage is shown, no remaining ring).
+    #[serde(default)]
+    pub workbuddy_monthly_credits: u32,
+    /// Also reach the speaker over Bluetooth (for when USB / Wi-Fi aren't available).
+    #[serde(default)]
+    pub lx04_bluetooth: bool,
     pub provider_visibility: ProviderVisibility,
     pub onboarding_completed: bool,
     pub gift_card: GiftCardConfig,
@@ -931,6 +967,10 @@ impl Default for Settings {
             launch_at_login: false,
             codex_auto_follow: true,
             cindy_auto_follow: true,
+            antigravity_auto_follow: true,
+            lx04_bluetooth: false,
+            workbuddy_auto_follow: true,
+            workbuddy_monthly_credits: 0,
             provider_visibility: ProviderVisibility::default(),
             onboarding_completed: false,
             gift_card: GiftCardConfig::default(),
@@ -1010,6 +1050,7 @@ impl Settings {
             "antigravity" => self.provider_visibility.antigravity,
             "cindy" => self.provider_visibility.cindy,
             "claude_code" => self.provider_visibility.claude_code,
+            "workbuddy" => self.provider_visibility.workbuddy,
             _ => true,
         }
     }
@@ -1091,6 +1132,10 @@ pub struct AppSnapshot {
     pub demo_active: bool,
     pub hook_port: u16,
     pub sync_port: u16,
+    #[serde(default)]
+    pub ble_status: String,
+    #[serde(default)]
+    pub ble_connected: bool,
     pub lan_ips: Vec<String>,
     pub discovered_lan: Vec<DiscoveredLanLx04>,
     pub last_updated: i64,
@@ -1111,6 +1156,8 @@ impl Default for AppSnapshot {
             demo_active: false,
             hook_port: DEFAULT_EVENT_PORT,
             sync_port: DEFAULT_LX04_SYNC_PORT,
+            ble_status: String::new(),
+            ble_connected: false,
             lan_ips: Vec::new(),
             discovered_lan: Vec::new(),
             last_updated: 0,

@@ -2,13 +2,33 @@
 // buddy living on it, other jobs on the side and quota rings below. Same rules and timings as
 // FocusPage.java so the Mac preview behaves like the speaker.
 import { CharacterActor, voice } from "./actor";
-import { assets, CharacterDef, Job, jobWho, Scene, sceneIsNight, sceneNowSec, spriteFor, Window, Quota } from "./model";
+import { assets, CharacterDef, Job, jobHeadline, jobWho, Scene, sceneIsNight, sceneNowSec, spriteFor, syncedLabel, Window, Quota } from "./model";
 import { clamp, easeInOutSine, easeOutBack, easeOutCubic, lerp, progress, RGBA, rgba, Spring } from "./motion";
 import { Ctx, fit, font, H, hhmm, odometer, Page, roundRect, text, W } from "./pages";
 
 export const BUDDIES = ["lulu", "doujie", "mochi", "capy", "clawd"];
 
 const LOW_QUOTA = 10;
+/** Text column left of the buddy. */
+const JOB_W = 220;
+
+/** Fills the job layout: what it said (big), a status line, its checklist, the source title. */
+function jobLines(j: Job, statusLine: string): Partial<Card> {
+  const head = jobHeadline(j);
+  const title = j.title.trim();
+  const out: Partial<Card> = { head, actLine: statusLine, source: title === head ? "" : title };
+  const st = j.steps;
+  if (st && st.total >= 2) {
+    const done = Math.min(st.done, st.total);
+    const cur = st.cur?.trim() ?? "";
+    out.stepLine = done >= st.total || !cur
+      ? `清单 ${done}/${st.total}${done >= st.total ? " 全部完成" : ""}`
+      : `第 ${Math.min(done + 1, st.total)}/${st.total} 步 · ${cur}`;
+    out.stepFrac = done / st.total;
+  }
+  return out;
+}
+
 const DONE_SHOW_MS = 45000;
 const ACK_TIMEOUT_MS = 5000;
 const WAIT_ROTATE_MS = 8000;
@@ -77,6 +97,12 @@ interface Card {
   huge: boolean;
   unit: string | null;
   body: string;
+  /** Job scenes: latest sentence (big), status line, checklist line + bar, source title. */
+  head?: string;
+  actLine?: string;
+  stepLine?: string;
+  stepFrac?: number;
+  source?: string;
   button: string | null;
   action?: string;
   progress: number;
@@ -316,6 +342,31 @@ export class FocusPage extends Page {
     const night = sceneIsNight(s);
     const up = (j: Job) => jobWho(j).toUpperCase();
 
+    if (s.offline) {
+      // No computer: the buddy stays, the card says so plainly and offers to connect.
+      const name = this.buddyDef()?.name ?? "噜噜";
+      const week = WEEK[new Date(nowSec * 1000).getDay()];
+      Object.assign(c, {
+        scene: night ? "night" : "offline",
+        c1: night ? hex(0x1d2438) : hex(0x8c9ab4),
+        c2: night ? hex(0x121725) : hex(0x5f6e8c),
+        tag: s.offlineNote ?? "没连上电脑",
+        title: hhmm(nowSec),
+        huge: true,
+        body: night
+          ? `夜深了，${name}先睡啦。`
+          : s.giftOffline
+            ? `${week}\n${name}陪着你～\n连上电脑，我就能帮你盯着 AI 干活。`
+            : `${week}\n${name}先陪着你，连上后接着看 AI 任务。`,
+        button: "连接电脑",
+        action: "local:connect",
+        spriteState: night ? "idle" : "waiting",
+      });
+      if (night) Object.assign(c, { fg: hex(0xc9d3ea), chip: hex(0xc9d3ea) });
+      c.btnColor = c.c2;
+      return c;
+    }
+
     if (waits.length) {
       if (this.waitIndex >= waits.length) this.waitIndex = 0;
       const j = waits[this.waitIndex];
@@ -325,8 +376,7 @@ export class FocusPage extends Page {
         c1: this.accent(),
         c2: this.accentDeep(),
         tag: `${up(j)} 在等你`,
-        title: j.title,
-        body: join(j.detail, `已等 ${mins(nowSec - j.upd)}`),
+        ...jobLines(j, `已等 ${mins(nowSec - j.upd)}`),
         dots: waits.length,
         dot: this.waitIndex,
         actorState: "waiting",
@@ -340,8 +390,8 @@ export class FocusPage extends Page {
         c1: hex(0xff7b88),
         c2: hex(0xe8435a),
         tag: `${up(j)} · 出错了`,
-        title: j.title,
-        body: join(j.detail, `${hhmm(j.end ?? j.upd)} 出错`),
+        ...jobLines(j, `${hhmm(j.end ?? j.upd)} 出错`),
+        stepLine: undefined,
         button: "知道了",
         action: FocusPage.ackAction(j),
         actorState: "error",
@@ -370,8 +420,7 @@ export class FocusPage extends Page {
         c1: hex(0x4fe3a4),
         c2: hex(0x1fb877),
         tag: `${up(fresh)} · 刚完成`,
-        title: fresh.title,
-        body: `用了 ${mins(end - fresh.start)}`,
+        ...jobLines(fresh, `用了 ${mins(end - fresh.start)}`),
         button: "收下",
         action: FocusPage.ackAction(fresh),
         actorState: "done",
@@ -395,18 +444,13 @@ export class FocusPage extends Page {
     } else if (runs.length) {
       const j = runs[0];
       const secs = Math.max(0, nowSec - j.start);
-      const m = Math.floor(secs / 60);
       Object.assign(c, {
         scene: "run",
         jobId: j.id,
         c1: hex(0x6cc2ff),
         c2: hex(0x3a8bf0),
-        tag: `${up(j)} · 进行中`,
-        title: m < 60 ? String(Math.max(1, m)) : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`,
-        unit: m < 60 ? "分钟" : "小时",
-        huge: true,
-        body: `${j.title}\n${hhmm(j.start)} 开始`,
-        progress: Math.max(0.02, (secs % 3600) / 3600),
+        tag: `${up(j)} · ${mins(secs)}`,
+        ...jobLines(j, `▶ ${j.act?.trim() || "思考中…"}`),
         actorState: "working",
         spriteState: "working",
       });
@@ -446,7 +490,9 @@ export class FocusPage extends Page {
         const old = this.rings.find((r) => r.name === q.name && r.label === w.label);
         const ring: Ring = old ?? { name: q.name, label: w.label, sub: "", pct: 0, shown: new Spring(0, 70, 14) };
         ring.pct = clamp(w.pct, 0, 100);
-        ring.sub = `${w.label} · ${w.reset && w.reset > nowSec ? `${shortDur(w.reset - nowSec)}后重置` : "剩余"}`;
+        ring.sub = s.offline
+          ? `${w.label} · 截至 ${syncedLabel(s)}`
+          : `${w.label} · ${w.reset && w.reset > nowSec ? `${shortDur(w.reset - nowSec)}后重置` : "剩余"}`;
         ring.shown.target = ring.pct;
         next.push(ring);
       }
@@ -550,8 +596,11 @@ export class FocusPage extends Page {
       }
       let n = 1;
       while (n < rest.length && ctx.measureText(rest.slice(0, n + 1)).width <= max) n++;
+      // Back off to a space only when the break would split a Latin word.
+      const latin = (c: string | undefined) => !!c && /[A-Za-z0-9_.\/\-]/.test(c);
+      const midWord = latin(rest[n - 1]) && latin(rest[n]);
       const sp = rest.lastIndexOf(" ", n);
-      const cut = sp > n / 2 ? sp : n;
+      const cut = midWord && sp >= 2 ? sp : n;
       out.push(rest.slice(0, cut));
       rest = rest.slice(cut).trim();
     }
@@ -584,7 +633,10 @@ export class FocusPage extends Page {
     ctx.letterSpacing = "0px";
 
     let y: number;
-    if (k.huge) {
+    if (k.head !== undefined) {
+      this.drawJobLines(ctx, k, x, alpha, now);
+      y = 0;
+    } else if (k.huge) {
       font(ctx, 64, 700, rgba(k.fg, alpha));
       ctx.fillText(k.title, x - 2, CARD.y + 132);
       if (k.unit) {
@@ -696,6 +748,54 @@ export class FocusPage extends Page {
     ctx.restore();
   }
 
+  /** Mirrors FocusPage.drawJobLines on the speaker. */
+  private drawJobLines(ctx: Ctx, k: Card, x: number, alpha: number, now: number) {
+    const bottom = CARD.y + CARD.h;
+    const hasButton = !!k.button;
+    const maxLines = k.stepLine || hasButton ? 3 : 4;
+    const limit = hasButton ? bottom - 76 : bottom - 18;
+    font(ctx, 22, 700, rgba(k.fg, alpha));
+    let y = CARD.y + 84;
+    for (const l of this.wrap(ctx, k.head ?? "", JOB_W, maxLines)) {
+      ctx.fillText(l, x, y);
+      y += 30;
+    }
+    if (k.actLine) {
+      y += 2;
+      font(ctx, 14, 500, rgba(k.fg, 0.92 * alpha));
+      ctx.fillText(fit(ctx, k.actLine, JOB_W), x, y);
+      y += 26;
+    }
+    if (k.stepLine && y + 16 < limit) {
+      font(ctx, 13, 500, rgba(k.fg, 0.86 * alpha));
+      ctx.fillText(fit(ctx, k.stepLine, JOB_W), x, y);
+      y += 9;
+      ctx.fillStyle = rgba(WHITE, 0.32 * alpha);
+      roundRect(ctx, x, y, JOB_W, 6, 3);
+      ctx.fill();
+      const w = JOB_W * clamp(k.stepFrac ?? 0, 0, 1);
+      if (w > 0) {
+        ctx.fillStyle = rgba(WHITE, alpha);
+        roundRect(ctx, x, y, Math.max(6, w), 6, 3);
+        ctx.fill();
+        if (k.scene === "run") {
+          const gx = ((now % 2200) / 2200) * (w + 60) - 30;
+          if (gx > 0 && gx < w) {
+            ctx.fillStyle = rgba(k.c1, 0.6 * alpha);
+            ctx.beginPath();
+            ctx.arc(x + gx, y + 3, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      y += 28;
+    }
+    if (k.source && y < limit) {
+      font(ctx, 12, 400, rgba(k.fg, 0.7 * alpha));
+      ctx.fillText(fit(ctx, k.source, JOB_W), x, y);
+    }
+  }
+
   private drawSide(ctx: Ctx, now: number) {
     const k = this.k;
     const h = (CARD.h - 16) / 3;
@@ -711,7 +811,7 @@ export class FocusPage extends Page {
         ctx.setLineDash([]);
         if (i === 0) {
           font(ctx, 14, 500, rgba(k.muted));
-          text(ctx, "没有别的任务", (SIDE_X + SIDE_R) / 2, y + h / 2 + 5, 240, "center");
+          text(ctx, this.scene?.offline ? "连上电脑后显示任务" : "没有别的任务", (SIDE_X + SIDE_R) / 2, y + h / 2 + 5, 240, "center");
         }
         continue;
       }
@@ -735,15 +835,24 @@ export class FocusPage extends Page {
       text(ctx, label, SIDE_R - 14, y + 30, 120, "right");
       font(ctx, 12, 500, rgba(k.muted, p));
       text(ctx, jobWho(j).toUpperCase(), SIDE_X + 14, y + 30, SIDE_R - SIDE_X - 40 - lw);
-      font(ctx, 17, 700, rgba(k.ink, p));
-      text(ctx, j.title, SIDE_X + 14, y + 60, SIDE_R - SIDE_X - 28);
-      if (j.lane === "run") {
-        const bw = SIDE_R - SIDE_X - 28;
+      // Second line: what it last said; third: what it's doing (running) or where it's from.
+      const bw = SIDE_R - SIDE_X - 28;
+      const head = jobHeadline(j);
+      font(ctx, 16, 700, rgba(k.ink, p));
+      text(ctx, head, SIDE_X + 14, y + 58, bw);
+      const running = j.lane === "run";
+      const st = j.steps && j.steps.total >= 2 ? j.steps : null;
+      const third = running ? (j.act ? `▶ ${j.act}` : "思考中…") : j.title.trim() !== head ? j.title.trim() : "";
+      if (third) {
+        font(ctx, 12, 500, rgba(k.muted, p));
+        text(ctx, third, SIDE_X + 14, running && st ? y + 96 : y + 84, bw);
+      }
+      if (running && st) {
         ctx.fillStyle = rgba(k.track, p);
-        roundRect(ctx, SIDE_X + 14, y + 76, bw, 5, 2.5);
+        roundRect(ctx, SIDE_X + 14, y + 70, bw, 5, 2.5);
         ctx.fill();
         ctx.fillStyle = rgba(col, p);
-        roundRect(ctx, SIDE_X + 14, y + 76, bw * Math.max(0.04, ((nowSec - j.start) % 3600) / 3600), 5, 2.5);
+        roundRect(ctx, SIDE_X + 14, y + 70, bw * Math.max(0.04, Math.min(st.done, st.total) / st.total), 5, 2.5);
         ctx.fill();
       }
       ctx.restore();
@@ -758,7 +867,7 @@ export class FocusPage extends Page {
       roundRect(ctx, 18, top, 764, 100, 16);
       ctx.fill();
       font(ctx, 14, 500, rgba(k.muted));
-      text(ctx, "还没有额度数据", 400, top + 56, 400, "center");
+      text(ctx, this.scene?.offline ? "连上电脑后显示额度" : "还没有额度数据", 400, top + 56, 400, "center");
       return;
     }
     const n = this.rings.length;
@@ -1001,7 +1110,9 @@ export class FocusPage extends Page {
       if (!this.onButton(x, y) || !this.pressedButton || this.pressedButton !== this.drawnButton ||
           this.pressedButton !== this.buttonKey(card) ||
           this.flipAt >= 0 || this.slideAt >= 0 || this.shakeAt >= 0) return true;
-      if (card.action) {
+      if (card.action?.startsWith("local:")) {
+        this.host?.action(card.action);
+      } else if (card.action) {
         if (this.pendingAck?.action === card.action) return true;
         this.retryAck = null;
         this.pendingAck = { action: card.action, deadline: performance.now() + ACK_TIMEOUT_MS };

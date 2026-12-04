@@ -183,6 +183,16 @@ fn atomic_write(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
+/// Rewrites our own reporter scripts if hooks were installed before, so an app update reaches
+/// them without the user re-installing. Never touches the agents' config files.
+pub fn refresh_installed_scripts(paths: &HookPaths) {
+    if paths.notify_script_path().is_file() {
+        if let Err(err) = write_helper_scripts(paths) {
+            tracing::warn!("refreshing hook scripts failed: {err}");
+        }
+    }
+}
+
 fn write_helper_scripts(paths: &HookPaths) -> Result<()> {
     fs::create_dir_all(paths.scripts_dir())?;
 
@@ -230,6 +240,22 @@ def main():
     )
     tool_name = payload_in.get("tool_name") or payload_in.get("tool") or ""
 
+    def clip(v, n):
+        return v[:n] if isinstance(v, str) else None
+
+    def shrink(v, depth=0):
+        # Tool inputs can carry whole files; keep only short strings and small structures.
+        if isinstance(v, str):
+            return v[:400]
+        if isinstance(v, dict) and depth < 3:
+            return {{k: shrink(x, depth + 1) for k, x in list(v.items())[:24]}}
+        if isinstance(v, list) and depth < 3:
+            return [shrink(x, depth + 1) for x in v[:24]]
+        if isinstance(v, (int, float, bool)) or v is None:
+            return v
+        return None
+
+    last_msg = payload_in.get("last_assistant_message") or payload_in.get("last-assistant-message")
     body = json.dumps({{
         "agent": agent,
         "event": event,
@@ -239,6 +265,13 @@ def main():
         "detail": tool_name,
         "timestamp": int(time.time()),
         "pid": os.getppid(),
+        # Turned into "latest sentence / current action / steps" by the companion app.
+        "transcript_path": clip(payload_in.get("transcript_path"), 1024),
+        "prompt": clip(payload_in.get("prompt"), 2000),
+        "message": clip(payload_in.get("message"), 1000),
+        "last_assistant_message": clip(last_msg, 4000),
+        "tool_name": clip(tool_name, 200),
+        "tool_input": shrink(payload_in.get("tool_input")),
     }}).encode("utf-8")
 
     req = urllib.request.Request(
@@ -663,6 +696,14 @@ mod tests {
         assert!(status.antigravity_hook_configured);
         assert!(status.claude_hook_configured);
         assert!(status.claude_statusline_configured);
+
+        // The reporter script must be valid Python (it is generated from a Rust format string).
+        let compiled = std::process::Command::new("python3")
+            .args(["-m", "py_compile"])
+            .arg(paths.notify_script_path())
+            .status()
+            .unwrap();
+        assert!(compiled.success());
 
         // Verify backups were created
         assert!(home.join(".codex/config.toml.bak").is_file());

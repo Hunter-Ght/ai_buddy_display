@@ -112,12 +112,23 @@ export interface ProviderQuota {
   status_reason: string;
 }
 
+export interface TaskSteps {
+  done: number;
+  total: number;
+  current: string;
+}
+
 export interface AgentTask {
   id: string;
   agent: string;
   workspace: string;
   title: string;
   detail: string;
+  /** Latest sentence worth reading (question / error / what it last said). */
+  headline: string;
+  /** What it is doing right now, in plain words. */
+  action: string;
+  steps: TaskSteps | null;
   status: AgentStatus;
   started_at: number;
   updated_at: number;
@@ -162,6 +173,7 @@ export interface ProviderVisibility {
   antigravity: boolean;
   cindy: boolean;
   claude_code: boolean;
+  workbuddy: boolean;
 }
 
 export interface Settings {
@@ -195,6 +207,10 @@ export interface Settings {
   launch_at_login: boolean;
   codex_auto_follow: boolean;
   cindy_auto_follow: boolean;
+  antigravity_auto_follow: boolean;
+  workbuddy_auto_follow: boolean;
+  workbuddy_monthly_credits: number;
+  lx04_bluetooth: boolean;
   provider_visibility: ProviderVisibility;
   onboarding_completed: boolean;
   gift_card: GiftCardConfig;
@@ -239,6 +255,8 @@ export interface AppSnapshot {
   demo_active: boolean;
   hook_port: number;
   sync_port: number;
+  ble_status: string;
+  ble_connected: boolean;
   lan_ips: string[];
   discovered_lan: DiscoveredLanLx04[];
   last_updated: number;

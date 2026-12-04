@@ -1,3 +1,7 @@
+pub mod agent_text;
+pub mod antigravity_watcher;
+pub mod ble_bridge;
+pub mod workbuddy_watcher;
 pub mod cindy_watcher;
 pub mod codex_watcher;
 pub mod device;
@@ -71,6 +75,9 @@ pub struct AppController {
     pub quota_registry: Arc<QuotaRegistry>,
     pub resource_dir: Option<PathBuf>,
     pub render_trigger_tx: mpsc::UnboundedSender<bool>,
+    /// Bluetooth link to the speaker: switched by the setting, status shown in the app.
+    pub ble_enabled: tokio::sync::watch::Sender<bool>,
+    pub ble_status: tokio::sync::watch::Receiver<crate::ble_bridge::BleStatus>,
 }
 
 impl AppController {
@@ -326,6 +333,8 @@ impl AppController {
             demo_active,
             hook_port,
             sync_port: self.device.sync_port(),
+            ble_status: self.ble_status.borrow().label(),
+            ble_connected: matches!(*self.ble_status.borrow(), crate::ble_bridge::BleStatus::Connected(_)),
             lan_ips,
             discovered_lan,
             last_updated,
@@ -366,12 +375,28 @@ impl AppController {
                 let mut task = core.tasks.remove(pos);
                 if task.status.is_terminal() && !new_status.is_terminal() {
                     task.started_at = now;
+                    // A new turn: last turn's sentence, action and checklist no longer apply.
+                    task.headline.clear();
+                    task.action.clear();
+                    task.steps = None;
                 }
                 task.status = new_status;
                 task.title = title;
                 task.workspace = workspace;
                 if let Some(d) = ev.detail {
                     task.detail = d;
+                }
+                if let Some(h) = ev.headline {
+                    task.headline = h;
+                }
+                if let Some(a) = ev.action {
+                    task.action = a;
+                }
+                if ev.steps.is_some() {
+                    task.steps = ev.steps;
+                }
+                if new_status.is_terminal() {
+                    task.action.clear();
                 }
                 task.updated_at = now;
                 if ev.pid.is_some() {
@@ -393,6 +418,13 @@ impl AppController {
                         workspace,
                         title,
                         detail: ev.detail.unwrap_or_default(),
+                        headline: ev.headline.unwrap_or_default(),
+                        action: if new_status.is_terminal() {
+                            String::new()
+                        } else {
+                            ev.action.unwrap_or_default()
+                        },
+                        steps: ev.steps,
                         status: new_status,
                         started_at: now,
                         updated_at: now,
@@ -537,7 +569,11 @@ impl AppController {
         let mut changed = false;
         let mut core = self.core.write().await;
         for task in &mut core.tasks {
-            if task.status == AgentStatus::Working && now.saturating_sub(task.updated_at) > 30 * 60
+            // Watchers read the agent's own record of whether a turn is still open; only hook
+            // events (which can simply stop arriving) need the silence watchdog.
+            if task.status == AgentStatus::Working
+                && task.source == "hook"
+                && now.saturating_sub(task.updated_at) > 30 * 60
             {
                 let alive = task.pid.map(is_pid_alive).unwrap_or(false);
                 if !alive {
@@ -589,6 +625,13 @@ async fn save_settings(
 
     settings.migrate_buddy_theme();
     settings.save().map_err(|e| e.to_string())?;
+    crate::quota::WORKBUDDY_MONTHLY_CREDITS
+        .store(settings.workbuddy_monthly_credits, std::sync::atomic::Ordering::Relaxed);
+    ctrl.ble_enabled.send_if_modified(|on| {
+        let changed = *on != settings.lx04_bluetooth;
+        *on = settings.lx04_bluetooth;
+        changed
+    });
     crate::renderer::mascot::set_buddy(&settings.buddy);
     {
         let mut core = ctrl.core.write().await;
@@ -1524,6 +1567,7 @@ async fn set_demo_scenario(
                     acknowledged: false,
                     pid: None,
                     source: "demo".into(),
+                    ..Default::default()
                 }]);
                 core.demo_quotas = Some(sample_quotas[..2].to_vec());
             }
@@ -1542,6 +1586,7 @@ async fn set_demo_scenario(
                     acknowledged: false,
                     pid: None,
                     source: "demo".into(),
+                    ..Default::default()
                 }]);
                 core.demo_quotas = Some(sample_quotas);
             }
@@ -1560,6 +1605,7 @@ async fn set_demo_scenario(
                     acknowledged: false,
                     pid: None,
                     source: "demo".into(),
+                    ..Default::default()
                 }]);
                 core.demo_quotas = Some(sample_quotas[..1].to_vec());
             }
@@ -1578,6 +1624,7 @@ async fn set_demo_scenario(
                     acknowledged: true,
                     pid: None,
                     source: "demo".into(),
+                    ..Default::default()
                 }]);
                 core.demo_quotas = Some(vec![]);
             }
@@ -1597,6 +1644,7 @@ async fn set_demo_scenario(
                         acknowledged: false,
                         pid: None,
                         source: "demo".into(),
+                        ..Default::default()
                     },
                     AgentTask {
                         id: "demo-m2".into(),
@@ -1611,6 +1659,7 @@ async fn set_demo_scenario(
                         acknowledged: false,
                         pid: None,
                         source: "demo".into(),
+                        ..Default::default()
                     },
                 ]);
                 core.demo_quotas = Some(sample_quotas[..2].to_vec());
@@ -1719,6 +1768,7 @@ async fn get_theme_thumbnails(
             acknowledged: false,
             pid: None,
             source: "preview".into(),
+            ..Default::default()
         }];
         let sample_quotas = vec![
             ProviderQuota {
@@ -1834,6 +1884,8 @@ pub fn run() {
             ));
 
             let settings = Settings::load();
+            crate::quota::WORKBUDDY_MONTHLY_CREDITS
+                .store(settings.workbuddy_monthly_credits, std::sync::atomic::Ordering::Relaxed);
             let (dev_ev_tx, mut dev_ev_rx) = mpsc::unbounded_channel::<DeviceCallbackEvent>();
             let (render_tx, mut render_rx) = mpsc::unbounded_channel::<bool>();
 
@@ -1847,6 +1899,13 @@ pub fn run() {
                 dev_ev_tx,
             );
             let gallery = Arc::new(GalleryStore::default_system());
+
+            // Bluetooth bridge: tunnels the speaker's BLE link into the sync server.
+            let (ble_enabled, ble_enabled_rx) = tokio::sync::watch::channel(settings.lx04_bluetooth);
+            let (ble_status_tx, ble_status) =
+                tokio::sync::watch::channel(crate::ble_bridge::BleStatus::Off);
+            let ble_port = device.sync_port();
+            tauri::async_runtime::spawn(crate::ble_bridge::run(ble_port, ble_enabled_rx, ble_status_tx));
 
             let controller = Arc::new(AppController {
                 core: RwLock::new(CoreState {
@@ -1867,7 +1926,22 @@ pub fn run() {
                 quota_registry,
                 resource_dir,
                 render_trigger_tx: render_tx,
+                ble_enabled,
+                ble_status,
             });
+
+            // Let the window know when the Bluetooth link comes and goes.
+            {
+                let ctrl = controller.clone();
+                let handle = app.handle().clone();
+                let mut rx = controller.ble_status.clone();
+                tauri::async_runtime::spawn(async move {
+                    while rx.changed().await.is_ok() {
+                        let snap = ctrl.snapshot().await;
+                        let _ = handle.emit("state-updated", &snap);
+                    }
+                });
+            }
 
             app.manage(controller.clone());
 
@@ -2040,6 +2114,8 @@ pub fn run() {
 
             let app_handle = app.handle().clone();
 
+            crate::hooks::refresh_installed_scripts(&HookPaths::default_system());
+
             // 3a. Local Agent Hook HTTP Server (127.0.0.1:47890)
             let ctrl_http = controller.clone();
             let app_http = app_handle.clone();
@@ -2053,7 +2129,17 @@ pub fn run() {
                         tracing::error!("Failed to start local hook HTTP server: {}", err);
                     }
                 }
-                while let Some(ev) = rx.recv().await {
+                while let Some(mut ev) = rx.recv().await {
+                    // Reading a transcript is file I/O; keep it off the async workers.
+                    ev = tokio::task::spawn_blocking(move || {
+                        crate::agent_text::enrich_hook_event(&mut ev);
+                        ev
+                    })
+                    .await
+                    .unwrap_or_default();
+                    if ev.agent.is_empty() {
+                        continue;
+                    }
                     ctrl_http.ingest_agent_event(ev, "hook").await;
                     emit_state_update(&app_http, ctrl_http.clone());
                 }
@@ -2185,6 +2271,9 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let mut codex_watcher = CodexSessionWatcher::new(home.join(".codex"));
                 let mut cindy_watcher = CindySessionWatcher::new(home.clone());
+                let mut agy_watcher =
+                    crate::antigravity_watcher::AntigravityWatcher::new(home.join(".gemini/antigravity"));
+                let mut wb_watcher = crate::workbuddy_watcher::WorkBuddyWatcher::new(home.join(".workbuddy"));
                 let mut last_quota_poll = tokio::time::Instant::now();
                 let mut last_minute_tick = tokio::time::Instant::now();
                 let mut last_night_dim: Option<bool> = None;
@@ -2193,11 +2282,13 @@ pub fn run() {
                 loop {
                     tick.tick().await;
 
-                    let (follow_codex, follow_cindy, poll_secs, night_now) = {
+                    let (follow_codex, follow_cindy, follow_agy, follow_wb, poll_secs, night_now) = {
                         let core = ctrl_poll.core.read().await;
                         (
                             core.settings.codex_auto_follow,
                             core.settings.cindy_auto_follow,
+                            core.settings.antigravity_auto_follow,
+                            core.settings.workbuddy_auto_follow,
                             core.settings.poll_interval_secs.max(30),
                             is_in_night_dim(&core.settings),
                         )
@@ -2219,6 +2310,20 @@ pub fn run() {
                         let events = cindy_watcher.scan();
                         for ev in events {
                             ctrl_poll.ingest_agent_event(ev, "cindy_session").await;
+                        }
+                    }
+
+                    if follow_agy {
+                        let events = agy_watcher.scan();
+                        for ev in events {
+                            ctrl_poll.ingest_agent_event(ev, "antigravity_session").await;
+                        }
+                    }
+
+                    if follow_wb {
+                        let events = wb_watcher.scan();
+                        for ev in events {
+                            ctrl_poll.ingest_agent_event(ev, "workbuddy_session").await;
                         }
                     }
 

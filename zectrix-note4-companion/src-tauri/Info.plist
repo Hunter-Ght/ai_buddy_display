@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>打开「蓝牙连接」后，小爱 LX04 AI 伴侣用蓝牙把任务状态发给你的小爱音箱（不用 USB 或 Wi-Fi 时）。</string>
+</dict>
+</plist>

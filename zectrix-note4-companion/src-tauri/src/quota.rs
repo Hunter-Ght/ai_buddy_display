@@ -35,6 +35,7 @@ impl QuotaRegistry {
                     claude_home: home.join(".claude"),
                     cache_path: claude_cache,
                 }),
+                Box::new(WorkBuddyQuotaProvider { root: home.join(".workbuddy") }),
             ],
         }
     }
@@ -876,6 +877,85 @@ pub fn parse_cindy_usage_snapshot(v: &Value, now: i64) -> Option<ProviderQuota> 
         updated_at,
         status_reason: "来自本机 Cindy 实时额度快照".into(),
     })
+}
+
+// ---------------------------------------------------------------------------
+// WorkBuddy Provider
+// ---------------------------------------------------------------------------
+
+/// The plan's monthly credits the user entered (0 = unknown). Set from settings.
+pub static WORKBUDDY_MONTHLY_CREDITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// WorkBuddy keeps what each request cost locally, but not the account's balance (that is only
+/// on Tencent's servers, behind the app's encrypted sign-in). So: usage is always shown; the
+/// remaining ring only once the user enters the plan's monthly credits.
+pub struct WorkBuddyQuotaProvider {
+    pub root: PathBuf,
+}
+
+fn fmt_credits(c: f64) -> String {
+    if c >= 100.0 {
+        format!("{c:.0}")
+    } else {
+        let s = format!("{c:.1}");
+        s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+    }
+}
+
+impl QuotaProvider for WorkBuddyQuotaProvider {
+    fn id(&self) -> &'static str {
+        "workbuddy"
+    }
+
+    fn probe(&self) -> ProviderQuota {
+        let now = Utc::now().timestamp();
+        if !self.root.join("workbuddy.db").is_file() {
+            return inactive_quota("workbuddy", "WorkBuddy", "WB", false, false, "未检测到 WorkBuddy");
+        }
+        let Some(u) = crate::workbuddy_watcher::credit_usage(&self.root) else {
+            return inactive_quota("workbuddy", "WorkBuddy", "WB", true, true, "读不到 WorkBuddy 本机用量");
+        };
+        let limit = WORKBUDDY_MONTHLY_CREDITS.load(std::sync::atomic::Ordering::Relaxed) as f64;
+        let usage = format!(
+            "今日 {} · 近 7 天 {} · 本月 {} 积分",
+            fmt_credits(u.today),
+            fmt_credits(u.week),
+            fmt_credits(u.month)
+        );
+        if limit <= 0.0 {
+            // No allowance known: nothing honest to draw as a ring.
+            let mut q = inactive_quota(
+                "workbuddy",
+                "WorkBuddy",
+                "WB",
+                true,
+                true,
+                &format!("{usage}（填上套餐每月积分后在音箱上显示剩余）"),
+            );
+            q.plan = Some(format!("本月 {} 积分", fmt_credits(u.month)));
+            q.extra_note = Some(usage);
+            return q;
+        }
+        let left = ((limit - u.month) / limit * 100.0).clamp(0.0, 100.0) as f32;
+        ProviderQuota {
+            id: "workbuddy".into(),
+            name: "WorkBuddy".into(),
+            short_name: "WB".into(),
+            active: true,
+            installed: true,
+            logged_in: true,
+            plan: Some(format!("本月 {}/{} 积分", fmt_credits(u.month), fmt_credits(limit))),
+            primary: Some(QuotaWindow {
+                label: "本月积分".into(),
+                remaining_percent: left,
+                resets_at: Some(crate::workbuddy_watcher::next_month_start()),
+            }),
+            secondary: None,
+            extra_note: Some(usage.clone()),
+            updated_at: now,
+            status_reason: format!("{usage} · 按自然月和你填的每月积分估算"),
+        }
+    }
 }
 
 fn inactive_quota(

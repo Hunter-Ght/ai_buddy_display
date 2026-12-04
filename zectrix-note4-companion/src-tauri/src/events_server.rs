@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tokio::sync::mpsc;
 
-use crate::models::AgentStatus;
+use crate::models::{AgentStatus, TaskSteps};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct IncomingAgentEvent {
     pub agent: String,
     pub event: String,
@@ -21,6 +21,27 @@ pub struct IncomingAgentEvent {
     pub detail: Option<String>,
     pub timestamp: Option<i64>,
     pub pid: Option<u32>,
+    /// See `AgentTask::headline` / `action` / `steps`. `None` keeps what the task already has.
+    #[serde(default)]
+    pub headline: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub steps: Option<TaskSteps>,
+    /// Raw hook payload bits (Claude Code / Codex / Antigravity hooks); turned into the three
+    /// lines above by `agent_text::enrich_hook_event` and never stored.
+    #[serde(default, skip_serializing)]
+    pub transcript_path: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub last_assistant_message: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub tool_input: Option<serde_json::Value>,
 }
 
 impl IncomingAgentEvent {

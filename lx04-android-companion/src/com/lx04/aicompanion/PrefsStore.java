@@ -133,6 +133,19 @@ public final class PrefsStore {
         prefs.edit().putBoolean(KEY_NIGHT_DIM, nightDim).apply();
     }
 
+    /** Buddy picked on the speaker while no computer was connected (sent on next connect). */
+    public String getOfflineBuddy() {
+        return prefs.getString("offline_buddy", null);
+    }
+
+    public void setOfflineBuddy(String id) {
+        if (id == null || id.isEmpty()) {
+            prefs.edit().remove("offline_buddy").apply();
+        } else {
+            prefs.edit().putString("offline_buddy", id).apply();
+        }
+    }
+
     public String getStandbyMode() {
         return prefs.getString(KEY_STANDBY_MODE, "clock");
     }

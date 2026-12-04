@@ -86,6 +86,38 @@ final class AssetStore {
         return fileFor(name).isFile();
     }
 
+    /**
+     * Makes sure the file is on disk without decoding it (so a later offline start still has
+     * it). Returns true when it is there. Background thread only.
+     */
+    boolean ensureFile(String name) {
+        File f = fileFor(name);
+        if (f.isFile()) {
+            return true;
+        }
+        Fetcher ft = fetcher;
+        byte[] bytes = ft == null ? null : ft.fetch(name);
+        return bytes != null && bytes.length > 0 && write(f, bytes);
+    }
+
+    /** Fetches every listed file in the background, one at a time, skipping ones on disk. */
+    void prefetch(final java.util.List<String> names) {
+        io.execute(new Runnable() {
+            @Override
+            public void run() {
+                for (String n : names) {
+                    try {
+                        if (!ensureFile(n)) {
+                            return; // link gone or too slow: try again with the next scene
+                        }
+                    } catch (Throwable t) {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
     /** Downloads (if needed) and decodes now. Call from a background thread only. */
     Bitmap loadBlocking(String name) {
         Bitmap cached = memory.get(name);

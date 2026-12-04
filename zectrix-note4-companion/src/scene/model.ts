@@ -95,6 +95,12 @@ export interface Job {
   ws: string;
   title: string;
   detail: string;
+  /** Latest sentence worth reading (question / error / what it last said). */
+  say: string;
+  /** What it is doing right now ("运行 cargo test"). */
+  act: string;
+  /** Its own checklist, null when it has none. */
+  steps: { done: number; total: number; cur: string } | null;
   state: string;
   /** wait, fail, fresh, run or seen. */
   lane: string;
@@ -104,6 +110,9 @@ export interface Job {
 }
 
 export const jobWho = (j: Job) => (j.ws ? `${j.agent} · ${j.ws}` : j.agent);
+
+/** The line to show first: what it said, else the legacy detail, else the title. */
+export const jobHeadline = (j: Job) => j.say?.trim() || j.detail?.trim() || j.title.trim();
 
 export interface Scene {
   now: number;
@@ -141,6 +150,14 @@ export interface Scene {
   };
   heroB64: string | null;
   galleryB64: string | null;
+  /** Shown from the copy the speaker keeps while no computer is connected. */
+  offline?: boolean;
+  /** Mac time the kept data is from (offline only). */
+  syncedAt?: number;
+  /** Offline on a sealed gift: only the buddy. */
+  giftOffline?: boolean;
+  /** "没连上电脑" / "电脑睡着了". */
+  offlineNote?: string;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -170,7 +187,7 @@ export function parseScene(payload: any): Scene {
     companion: s.companion ?? "lulu",
     buddy: s.buddy ?? s.companion ?? "lulu",
     heroKind: s.hero_kind ?? "picture",
-    jobs: (s.jobs ?? []).map((j: any) => ({ ...j, ws: j.ws ?? "", detail: j.detail ?? "", end: j.end ?? null })),
+    jobs: (s.jobs ?? []).map((j: any) => ({ ...j, ws: j.ws ?? "", detail: j.detail ?? "", say: j.say ?? "", act: j.act ?? "", steps: j.steps ?? null, end: j.end ?? null })),
     dense: !!s.dense,
     characters,
     today: s.today,
@@ -186,6 +203,43 @@ export function parseScene(payload: any): Scene {
     heroB64: payload.layers?.hero ?? null,
     galleryB64: payload.layers?.gallery ?? null,
   };
+}
+
+/**
+ * The offline scene the speaker shows when no computer is connected (same rules as
+ * Scene.goOffline on the speaker): jobs and their status go, pictures from the Mac go, Today /
+ * Quota stay as "data as of" pages, a sealed gift keeps only the buddy.
+ */
+export function goOffline(s: Scene, gift = false, note = "没连上电脑"): Scene {
+  const keep = s.pages.filter(
+    (k, i, all) => all.indexOf(k) === i && (k === "hero" || k === "companion" || (!gift && (k === "today" || k === "quota"))),
+  );
+  if (!keep.includes("hero")) keep.unshift("hero");
+  return {
+    ...s,
+    offline: true,
+    giftOffline: gift,
+    offlineNote: note,
+    syncedAt: s.now,
+    heroKind: "focus",
+    character: null,
+    heroB64: null,
+    galleryB64: null,
+    jobs: [],
+    dense: false,
+    status: { state: "idle", active: 0 },
+    pages: keep,
+    quotas: gift ? [] : s.quotas,
+    today: gift ? { day_start: 0, done: 0, count: 0, work_secs: 0, longest_secs: 0, segments: [], recent: [] } : s.today,
+  };
+}
+
+/** "14:20", or "12/3 14:20" when the kept data is from another day (same clock as the rest). */
+export function syncedLabel(s: Scene): string {
+  const a = new Date((s.syncedAt ?? s.now) * 1000);
+  const b = new Date(sceneNowSec(s) * 1000);
+  const hm = `${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")}`;
+  return a.toDateString() === b.toDateString() ? hm : `${a.getMonth() + 1}/${a.getDate()} ${hm}`;
 }
 
 export const sceneNowSec = (s: Scene) => s.now + Math.floor((performance.now() - s.receivedAt) / 1000);

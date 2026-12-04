@@ -27,6 +27,7 @@ import {
   Volume2,
   VolumeX,
   Wifi,
+  WifiOff,
   Wrench,
   Zap,
 } from "lucide-react";
@@ -408,6 +409,7 @@ export default function App() {
     keys: [],
     current: "hero",
   });
+  const [previewOffline, setPreviewOffline] = useState(false);
   const [hooks, setHooks] = useState<HookStatusReport | null>(null);
   const [usbProbe, setUsbProbe] = useState<Lx04UsbProbeReport | null>(null);
   const [themeThumbs, setThemeThumbs] = useState<Record<string, string>>({});
@@ -667,6 +669,10 @@ export default function App() {
   const [sceneRefreshRevision, setSceneRefreshRevision] = useState(0);
 
   const handlePreviewAction = (action: string) => {
+    if (action === "local:connect") {
+      showToast("音箱上会打开「连接与设置」，可以选 Wi-Fi 里的 Mac 或输入 IP");
+      return;
+    }
     if (action.startsWith("buddy:")) {
       void handleBuddy(action.slice(6) as Buddy, true);
     } else if (action.startsWith("ack:")) {
@@ -1229,7 +1235,11 @@ export default function App() {
   const statusText = (s: AppSnapshot["device"]["status"]) => {
     switch (s) {
       case "connected":
-        return snap.device.transport === "usb" ? "USB 专线已连接" : "Wi-Fi 无线已连接";
+        return snap.device.transport === "usb"
+          ? "USB 专线已连接"
+          : snap.device.transport === "ble"
+            ? "蓝牙已连接"
+            : "Wi-Fi 无线已连接";
       case "connecting":
         return "正在握手…";
       case "listening":
@@ -1509,7 +1519,8 @@ export default function App() {
                         return (
                           <ScenePreview
                             ref={scenePreviewRef}
-                            refreshKey={`${snap.last_updated}|${snap.settings.theme}|${snap.settings.buddy}|${snap.settings.color_scheme}|${snap.gallery_count}|${snap.demo_active}|${sceneRefreshRevision}`}
+                            refreshKey={`${snap.last_updated}|${snap.settings.theme}|${snap.settings.buddy}|${snap.settings.color_scheme}|${snap.gallery_count}|${snap.demo_active}|${sceneRefreshRevision}|${previewOffline}`}
+                            offline={previewOffline}
                             onDoubleTap={handleConfirmKey}
                             onVerticalSwipe={(dir) => handleCycleTheme(dir)}
                             onPageChange={handleScenePageChange}
@@ -1549,6 +1560,14 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <button
+              className={`icon-btn ${previewOffline ? "active" : ""}`}
+              title="看看音箱没连上电脑时显示什么（伙伴照常能玩，数据标注截至时间）"
+              onClick={() => setPreviewOffline((v) => !v)}
+            >
+              {previewOffline ? <Wifi size={12} /> : <WifiOff size={12} />}
+              {previewOffline ? "回到联机" : "断开时"}
+            </button>
             <button
               className="icon-btn"
               title="立即刷新额度与画面"
@@ -1629,6 +1648,8 @@ export default function App() {
                 {snap.device.status === "connected"
                   ? snap.device.transport === "usb"
                     ? "USB ADB 专线"
+                    : snap.device.transport === "ble"
+                      ? "蓝牙（只传文字）"
                     : snap.device.wifi_rssi_dbm != null
                       ? `Wi-Fi ${snap.device.wifi_rssi_dbm} dBm`
                       : "Wi-Fi 无线"
@@ -1785,11 +1806,36 @@ export default function App() {
                     <span>
                       <strong>已实时联机！</strong>{" "}
                       {snap.device.device_name ?? "小爱触屏音箱 LX04"} ·{" "}
-                      {snap.device.transport === "usb" ? "USB 极速专线" : `Wi-Fi (${snap.device.address ?? ""})`}
+                      {snap.device.transport === "usb"
+                        ? "USB 极速专线"
+                        : snap.device.transport === "ble"
+                          ? "蓝牙"
+                          : `Wi-Fi (${snap.device.address ?? ""})`}
                       {snap.device.app_version ? ` · 伴侣 v${snap.device.app_version}` : ""}
                     </span>
                   </div>
                 )}
+
+                {/* Bluetooth link */}
+                <div className="toggle-row" style={{ marginTop: 8 }}>
+                  <div className="toggle-label">
+                    <span className="toggle-title">蓝牙连接</span>
+                    <span className="toggle-sub">
+                      不方便插 USB、也连不上同一个 Wi-Fi 时用：蓝牙只传任务文字和额度数字，音箱自己画任务卡，大图不传。
+                      有 USB 或 Wi-Fi 时会自动换回去。
+                      {snap.settings.lx04_bluetooth && snap.ble_status ? ` 当前：${snap.ble_status}` : ""}
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.lx04_bluetooth ? "on" : ""}`}
+                    onClick={() =>
+                      updateSettings(
+                        { lx04_bluetooth: !snap.settings.lx04_bluetooth },
+                        snap.settings.lx04_bluetooth ? "已关闭蓝牙连接" : "已打开蓝牙连接，正在寻找音箱",
+                      )
+                    }
+                  />
+                </div>
 
                 {/* Mac Host Name & LAN Info */}
                 <div className="field-row" style={{ marginTop: 8 }}>
@@ -2152,7 +2198,7 @@ export default function App() {
                 <div className="toggle-row">
                   <div className="toggle-label">
                     <span className="toggle-title">本机 Codex 自动跟随</span>
-                    <span className="toggle-sub">自动感知 Codex 任务开始、等你确认与完成时刻</span>
+                    <span className="toggle-sub">感知 Codex 任务开始、等你确认与完成，并显示它最新说的话、正在跑的命令和计划步骤</span>
                   </div>
                   <button
                     className={`switch ${snap.settings.codex_auto_follow ? "on" : ""}`}
@@ -2166,13 +2212,47 @@ export default function App() {
                   <div className="toggle-label">
                     <span className="toggle-title">本机 Cindy 自动跟随（状态 + 最新消息）</span>
                     <span className="toggle-sub">
-                      只读同步 Cindy 活跃任务状态、子任务进度与最新回复摘要
+                      只读同步 Cindy 活跃任务：最新说的话、正在做的动作和任务清单步骤
                     </span>
                   </div>
                   <button
                     className={`switch ${snap.settings.cindy_auto_follow ? "on" : ""}`}
                     onClick={() =>
                       updateSettings({ cindy_auto_follow: !snap.settings.cindy_auto_follow })
+                    }
+                  />
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label">
+                    <span className="toggle-title">本机 Antigravity 自动跟随</span>
+                    <span className="toggle-sub">
+                      只读读取 Antigravity 本机对话：最新说的话、正在做的动作和步骤清单，不用装钩子
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.antigravity_auto_follow ? "on" : ""}`}
+                    onClick={() =>
+                      updateSettings({
+                        antigravity_auto_follow: !snap.settings.antigravity_auto_follow,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label">
+                    <span className="toggle-title">本机 WorkBuddy 自动跟随</span>
+                    <span className="toggle-sub">
+                      只读读取 WorkBuddy 本机会话：进行中 / 等你批准 / 已完成、最新说的话、正在做的动作和步骤清单
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.workbuddy_auto_follow ? "on" : ""}`}
+                    onClick={() =>
+                      updateSettings({
+                        workbuddy_auto_follow: !snap.settings.workbuddy_auto_follow,
+                      })
                     }
                   />
                 </div>
@@ -2295,6 +2375,28 @@ export default function App() {
                           </div>
                         </div>
                         {q.id === "antigravity" && !q.active && renderAgyAssistant()}
+                        {q.id === "workbuddy" && q.installed && (
+                          <div className="field-row" style={{ margin: "4px 0 10px", alignItems: "center" }}>
+                            <span style={{ fontSize: 11.5, color: "var(--ink-muted)", whiteSpace: "nowrap" }}>
+                              套餐每月积分
+                            </span>
+                            <input
+                              className="input"
+                              type="number"
+                              min={0}
+                              placeholder="在 WorkBuddy 账户页查看，0 = 只显示用量"
+                              defaultValue={snap.settings.workbuddy_monthly_credits || ""}
+                              onBlur={(e) => {
+                                const v = Math.max(0, Math.round(Number(e.target.value) || 0));
+                                if (v !== snap.settings.workbuddy_monthly_credits)
+                                  updateSettings(
+                                    { workbuddy_monthly_credits: v },
+                                    v ? "已按每月积分估算 WorkBuddy 剩余额度" : "WorkBuddy 只显示积分用量",
+                                  );
+                              }}
+                            />
+                          </div>
+                        )}
                       </React.Fragment>
                     );
                   })}

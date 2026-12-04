@@ -376,6 +376,12 @@ body,
   color: var(--ink);
 }
 
+.icon-btn.active {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+
 /* Interactive Key Gesture Strip (teaches friend in 5 seconds) */
 .key-guide-strip {
   width: 100%;

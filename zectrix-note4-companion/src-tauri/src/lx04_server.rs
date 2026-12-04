@@ -915,6 +915,10 @@ async fn handle_action(
 
 fn resolve_transport(requested: Option<&str>, peer: SocketAddr) -> String {
     if let Some(t) = requested {
+        // Bluetooth arrives through the Mac's own BLE bridge, so it looks local: trust the tag.
+        if t.eq_ignore_ascii_case("ble") && peer.ip().is_loopback() {
+            return "ble".into();
+        }
         if t.eq_ignore_ascii_case("usb") || peer.ip().is_loopback() {
             return "usb".into();
         }
@@ -932,6 +936,9 @@ fn resolve_transport(requested: Option<&str>, peer: SocketAddr) -> String {
 fn resolve_client_ip(reported: Option<&str>, peer: SocketAddr, transport: &str) -> String {
     if transport == "usb" {
         return "USB 专线 (127.0.0.1)".into();
+    }
+    if transport == "ble" {
+        return "蓝牙".into();
     }
     if let Some(ip) = reported.filter(|s| !s.trim().is_empty() && !s.starts_with("127.")) {
         return ip.to_string();

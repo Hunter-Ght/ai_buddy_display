@@ -121,6 +121,7 @@ async fn live_android_emulator_e2e_and_gallery_render() {
             acknowledged: false,
             pid: None,
             source: "e2e".into(),
+            ..Default::default()
         }],
         active_quotas: quotas[..2].to_vec(),
         gift_card: GiftCardConfig::default(),
@@ -321,6 +322,7 @@ fn render_lx04_showcase_previews() {
         acknowledged: false,
         pid: None,
         source: "preview".into(),
+        ..Default::default()
     };
 
     let shots: Vec<(&str, EInkTheme, AgentTask, usize)> = vec![

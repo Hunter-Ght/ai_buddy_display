@@ -10,7 +10,7 @@ use zectrix_note4_companion_lib::renderer::EInkRenderer;
 fn task(id: &str, agent: &str, title: &str, status: AgentStatus, start: i64, end: Option<i64>) -> AgentTask {
     AgentTask { id: id.into(), agent: agent.into(), workspace: "ai_display".into(), title: title.into(),
         detail: "".into(), status, started_at: start, updated_at: end.unwrap_or(start), finished_at: end,
-        acknowledged: false, pid: None, source: "demo".into() }
+        acknowledged: false, pid: None, source: "demo".into(), ..Default::default() }
 }
 
 #[tokio::main]
@@ -68,20 +68,34 @@ async fn main() {
                 t
             };
             let step = i % 7;
+            // Realistic shape: the title is the first prompt (long), the headline what it said last.
+            let three = |mut t: AgentTask, say: &str, act: &str, steps: Option<(u32, u32, &str)>| {
+                t.headline = say.into();
+                t.action = act.into();
+                t.steps = steps.map(|(done, total, cur)| TaskSteps { done, total, current: cur.into() });
+                t
+            };
             tasks = vec![
-                f("scene", "Codex", "ai_display", "重构 scene 渲染", "", AgentStatus::Working, 1260, false),
-                f("api", "Codex", "api", "补单元测试", "", AgentStatus::Working, 420, false),
-                f("report", "Cindy", "", "整理周报", "", AgentStatus::Done, 3600, true),
+                three(f("scene", "Cindy", "ai_display", "请你帮我研究一下 scene 渲染为什么这么慢，顺便重构一下", "", AgentStatus::Working, 1260, false),
+                    "找到原因了：每帧都在重新解析 SVG，我改成只解析一次。", "$ cargo test --lib scene", Some((2, 5, "缓存解析结果"))),
+                three(f("api", "Codex", "api", "补单元测试", "", AgentStatus::Working, 420, false),
+                    "已补 12 个测试，还差登录模块。", "修改 login_test.rs", None),
+                three(f("report", "Cindy", "", "整理周报", "", AgentStatus::Done, 3600, true), "周报已整理好，放在 docs/weekly.md。", "", None),
             ];
             match step {
-                1 => tasks.insert(0, f("blog", "Codex", "blog", "登录跳转要改成新路由吗？", "已改 3 个文件，等你决定", AgentStatus::Waiting, 300, false)),
+                1 => tasks.insert(0, three(f("blog", "Codex", "blog", "帮我把博客的登录流程改一下", "", AgentStatus::Waiting, 300, false),
+                    "登录跳转要改成新路由吗？旧链接会失效。", "", Some((1, 3, "改登录跳转")))),
                 2 => {
-                    tasks.insert(0, f("blog", "Codex", "blog", "登录跳转要改成新路由吗？", "已改 3 个文件，等你决定", AgentStatus::Waiting, 300, false));
-                    tasks.insert(0, f("ask", "Claude Code", "cindy", "可以执行 npm install 吗？", "", AgentStatus::Waiting, 200, false));
+                    tasks.insert(0, three(f("blog", "Codex", "blog", "帮我把博客的登录流程改一下", "", AgentStatus::Waiting, 300, false),
+                        "登录跳转要改成新路由吗？旧链接会失效。", "", None));
+                    tasks.insert(0, three(f("ask", "Claude Code", "cindy", "cindy", "", AgentStatus::Waiting, 200, false),
+                        "等你批准：$ npm install", "$ npm install", None));
                 }
-                3 => tasks.insert(0, f("e2e", "Antigravity", "", "跑 e2e 测试", "checkout.spec 超时，login.spec 断言失败", AgentStatus::Error, 900, false)),
+                3 => tasks.insert(0, three(f("e2e", "Antigravity", "", "跑一遍 e2e 测试，看看结账流程", "", AgentStatus::Error, 900, false),
+                    "checkout.spec 超时：等待支付按钮 30 秒没出现。", "", None)),
                 4 => low = 6.0,
-                5 => tasks[2] = f("report2", "Cindy", "", "周报整理好啦", "", AgentStatus::Done, 360, false),
+                5 => tasks[2] = three(f("report2", "Cindy", "", "整理这周的工作周报，按项目分组", "", AgentStatus::Done, 360, false),
+                    "周报整理好啦，一共 14 项，放在 docs/weekly.md。", "", Some((4, 4, ""))),
                 6 => tasks.truncate(0),
                 _ => {}
             }

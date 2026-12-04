@@ -2,7 +2,7 @@
 // physics and character animation, drawn on a canvas inside the Mac app's device mockup.
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { parseScene, Scene } from "./model";
+import { goOffline, parseScene, Scene, syncedLabel } from "./model";
 import { clamp, isLight, rgba, Spring } from "./motion";
 import { CompanionPage, H, HeroPage, ImagePage, Page, QuotaPage, TodayPage, touchState, W } from "./pages";
 import { FocusPage } from "./focus";
@@ -28,6 +28,8 @@ interface Props {
   onPageChange?: (key: string, keys: string[]) => void;
   /** A page asks the Mac to do something ("buddy:<id>", "ack:<state>:<time>:<id>"), like the speaker would. */
   onAction?: (action: string) => void;
+  /** Show what the speaker shows when no computer is connected. */
+  offline?: boolean;
 }
 
 const DOUBLE_TAP_MS = 280;
@@ -37,7 +39,7 @@ const WRAP_GLOW_MS = 650;
 const DOTS_HOLD_MS = 1600;
 
 export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function ScenePreview(
-  { refreshKey, onDoubleTap, onVerticalSwipe, onPageChange, onAction },
+  { refreshKey, onDoubleTap, onVerticalSwipe, onPageChange, onAction, offline = false },
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -75,7 +77,11 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     singleTapAt: -1,
     dotsShownAt: -1,
     lastStep: 0,
+    /** Connection pill (offline), in design coordinates; null when not shown. */
+    linkRect: null as null | { x: number; y: number; w: number; h: number },
   });
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
   const cbs = useRef({ onDoubleTap, onVerticalSwipe, onPageChange, onAction });
   cbs.current = { onDoubleTap, onVerticalSwipe, onPageChange, onAction };
   useEffect(() => {
@@ -157,7 +163,8 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     invoke<unknown>("get_scene_preview")
       .then((payload) => {
         if (cancelled) return;
-        const scene = parseScene(payload);
+        const live = parseScene(payload);
+        const scene = offlineRef.current ? goOffline(live) : live;
         const s = st.current;
         const first = !s.scene;
         // The hero slot is the Mac picture, or the focus card the speaker draws itself.
@@ -273,6 +280,32 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
             ctx.fillRect(x0, 0, band, H);
           }
         }
+      }
+
+      // Connection pill while offline (the focus card explains it on the first page).
+      s.linkRect = null;
+      const curKey = s.keys[s.settled];
+      if (s.scene.offline && !(curKey === "hero" && Math.abs(s.position - s.settled) < 0.5)) {
+        const label = `${s.scene.offlineNote ?? "没连上电脑"} · 数据截至 ${syncedLabel(s.scene)}`;
+        ctx.font = "14px -apple-system, 'PingFang SC', sans-serif";
+        const tw = ctx.measureText(label).width;
+        const w = 24 + 8 + 8 + tw;
+        const h = 26;
+        const x = (W - w) / 2;
+        const y = 8;
+        const light = isLight(s.pages[curKey].background());
+        ctx.fillStyle = light ? "rgba(26,26,24,0.9)" : "rgba(255,255,255,0.9)";
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, h / 2);
+        ctx.fill();
+        ctx.fillStyle = "#9AA0A6";
+        ctx.beginPath();
+        ctx.arc(x + 16, y + h / 2, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = light ? "#fff" : "#1A1A18";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText(label, x + 28, y + h / 2 + 5);
+        s.linkRect = { x, y, w, h };
       }
 
       // Page dots
@@ -449,6 +482,13 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     } else if (s.mode === "pending" && !s.longPressFired) {
       const v = toVirtual(e);
       const now = performance.now();
+      const lr = s.linkRect;
+      if (lr && v.x >= lr.x - 10 && v.x <= lr.x + lr.w + 10 && v.y >= lr.y - 10 && v.y <= lr.y + lr.h + 10) {
+        cbs.current.onAction?.("local:connect");
+        endPress();
+        s.mode = "idle";
+        return;
+      }
       if (s.pages[s.keys[s.settled]].onTap(v.x, v.y)) {
         s.singleTapAt = -1;
       } else if (s.singleTapAt >= 0 && now - s.singleTapAt < DOUBLE_TAP_MS) {

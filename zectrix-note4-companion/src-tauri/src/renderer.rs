@@ -1939,6 +1939,7 @@ mod tests {
                         acknowledged: false,
                         pid: None,
                         source: "hook".into(),
+                        ..Default::default()
                     }],
                     active_quotas: vec![ProviderQuota {
                         id: "codex".into(),

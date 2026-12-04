@@ -51,7 +51,7 @@ abstract class ScenePage extends View {
 
     /** What a page can ask of its host. */
     interface Host {
-        void requestConfirm();
+        void requestRefresh();
     }
 
     protected Host host;
@@ -171,9 +171,11 @@ abstract class ScenePage extends View {
         if (scene == null) {
             return;
         }
-        int vol = scene.uiVolume(android.os.SystemClock.elapsedRealtime());
         // UI sounds sit well under the task chimes.
-        Sfx.get().play(kind, pitch, Math.round(vol * 0.55f));
+        int vol = Math.round(scene.uiVolume(SystemClock.elapsedRealtime()) * 0.55f);
+        if (vol > 0) {
+            Sfx.get().play(kind, pitch, vol);
+        }
     }
 
     /** Night window and nobody has touched the screen for a while. */

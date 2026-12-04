@@ -98,11 +98,20 @@ final class Sfx {
                         .setBufferSizeInBytes(pcm.length * 2)
                         .setTransferMode(AudioTrack.MODE_STATIC)
                         .build();
-                if (t.getState() != AudioTrack.STATE_INITIALIZED) {
-                    t.release();
+                // MODE_STATIC starts in STATE_NO_STATIC_DATA until the first successful write.
+                boolean ready = false;
+                try {
+                    ready = t.getState() != AudioTrack.STATE_UNINITIALIZED
+                            && t.write(pcm, 0, pcm.length) == pcm.length
+                            && t.getState() == AudioTrack.STATE_INITIALIZED;
+                } finally {
+                    if (!ready) {
+                        t.release();
+                    }
+                }
+                if (!ready) {
                     return;
                 }
-                t.write(pcm, 0, pcm.length);
                 tracks.put(key, t);
             } else {
                 t.stop();

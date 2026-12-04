@@ -48,6 +48,7 @@ final class ScenePager extends FrameLayout {
     private static final long DOUBLE_TAP_MS = 280L;
     private static final long LONG_PRESS_MS = 520L;
     private static final long DOTS_HOLD_MS = 1600L;
+    private static final long DOTS_FADE_MS = 420L;
 
     private final List<ScenePage> pages = new ArrayList<>();
     private final List<String> keys = new ArrayList<>();
@@ -73,6 +74,15 @@ final class ScenePager extends FrameLayout {
     private int wrapSide;
     private final Paint glowPaint = new Paint();
     private boolean pressed;
+
+    private final Runnable startDotsFade = new Runnable() {
+        @Override
+        public void run() {
+            if (running) {
+                invalidate();
+            }
+        }
+    };
 
     private final Runnable stepper = new Runnable() {
         @Override
@@ -136,7 +146,7 @@ final class ScenePager extends FrameLayout {
 
     private final ScenePage.Host host = new ScenePage.Host() {
         @Override
-        public void requestConfirm() {
+        public void requestRefresh() {
             if (callbacks != null) {
                 callbacks.onDoubleTap();
             }
@@ -189,7 +199,10 @@ final class ScenePager extends FrameLayout {
 
     /** Pauses all page animation loops (screen hidden / app paused). */
     void setRunning(boolean on) {
-        running = on;
+        if (running != on) {
+            running = on;
+            scheduleDotsFade();
+        }
         applyTransforms();
     }
 
@@ -269,6 +282,7 @@ final class ScenePager extends FrameLayout {
 
     private void startStepping() {
         removeCallbacks(stepper);
+        removeCallbacks(startDotsFade);
         lastStep = 0L;
         dotsShownAt = SystemClock.uptimeMillis();
         postOnAnimation(stepper);
@@ -291,12 +305,24 @@ final class ScenePager extends FrameLayout {
         settledIndex = idx;
         applyTransforms();
         dotsShownAt = SystemClock.uptimeMillis();
+        scheduleDotsFade();
         if (changed) {
             pages.get(idx).sfx(Sfx.TICK, 1f);
             pages.get(idx).onEnter();
             if (callbacks != null) {
                 callbacks.onPageSettled(keys.get(idx));
             }
+        }
+    }
+
+    private void scheduleDotsFade() {
+        removeCallbacks(startDotsFade);
+        if (!running || pages.size() <= 1 || dotsShownAt < 0L || !spring.atRest()) {
+            return;
+        }
+        long delay = DOTS_HOLD_MS - (SystemClock.uptimeMillis() - dotsShownAt);
+        if (delay > 0L) {
+            postDelayed(startDotsFade, delay);
         }
     }
 
@@ -390,6 +416,7 @@ final class ScenePager extends FrameLayout {
                     position = Motion.clamp(raw, dragStartPos - 1f, dragStartPos + 1f);
                     spring.snap(position);
                     dotsShownAt = SystemClock.uptimeMillis();
+                    removeCallbacks(startDotsFade);
                     applyTransforms();
                 }
                 return true;
@@ -505,7 +532,7 @@ final class ScenePager extends FrameLayout {
         long now = SystemClock.uptimeMillis();
         long since = now - dotsShownAt;
         boolean dragging = mode == MODE_DRAG_H || !spring.atRest();
-        float alpha = dragging ? 1f : 1f - Motion.clamp((since - DOTS_HOLD_MS) / 420f, 0f, 1f);
+        float alpha = dragging ? 1f : 1f - Motion.clamp((since - DOTS_HOLD_MS) / (float) DOTS_FADE_MS, 0f, 1f);
         if (alpha <= 0f) {
             return;
         }
@@ -514,11 +541,9 @@ final class ScenePager extends FrameLayout {
         float gap = 12f * unit;
         float pill = 20f * unit;
         float total = 0f;
-        float[] widths = new float[n];
         for (int i = 0; i < n; i++) {
             float closeness = Math.max(0f, 1f - Math.abs(delta(i)));
-            widths[i] = r * 2f + (pill - r * 2f) * closeness;
-            total += widths[i];
+            total += r * 2f + (pill - r * 2f) * closeness;
         }
         total += gap * (n - 1);
         float x = (getWidth() - total) / 2f;
@@ -530,11 +555,12 @@ final class ScenePager extends FrameLayout {
         for (int i = 0; i < n; i++) {
             float closeness = Math.max(0f, 1f - Math.abs(delta(i)));
             dotPaint.setColor(Motion.withAlpha(closeness > 0.5f ? ink : base, alpha * (0.28f + 0.6f * closeness)));
-            dotRect.set(x, y - r, x + widths[i], y + r);
+            float width = r * 2f + (pill - r * 2f) * closeness;
+            dotRect.set(x, y - r, x + width, y + r);
             canvas.drawRoundRect(dotRect, r, r, dotPaint);
-            x += widths[i] + gap;
+            x += width + gap;
         }
-        if (!dragging) {
+        if (running && !dragging && since >= DOTS_HOLD_MS) {
             postInvalidateOnAnimation();
         }
     }
@@ -564,6 +590,7 @@ final class ScenePager extends FrameLayout {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        removeCallbacks(startDotsFade);
         removeCallbacks(stepper);
         removeCallbacks(longPress);
         removeCallbacks(hold);

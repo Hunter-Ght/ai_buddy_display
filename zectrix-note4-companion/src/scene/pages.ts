@@ -202,7 +202,7 @@ export class HeroPage extends Page {
   private pill = { x: 0, y: 0, w: 0, h: 0 };
   private pillPress = new Spring(0, 600, 22);
   private pillPressed = false;
-  private confirmedAt = -1;
+  private waitingEndedAt = -1;
   private waitingSince = -1;
   private saying: string | null = null;
   private sayAt = -1;
@@ -254,9 +254,12 @@ export class HeroPage extends Page {
     if (st === "waiting") {
       if (this.lastState !== "waiting") {
         this.waitingSince = now;
-        this.confirmedAt = -1;
+        this.waitingEndedAt = -1;
+        this.pill.w = 0;
       }
-    } else this.waitingSince = -1;
+    } else if (this.lastState === "waiting") {
+      this.waitingEndedAt = now;
+    }
     this.lastState = st;
   }
 
@@ -370,10 +373,15 @@ export class HeroPage extends Page {
     const p = this.pal;
     this.pillPress.step(0.016);
     const inn = easeOutBack(progress(now, this.waitingSince, 250, 480));
-    const gone = this.confirmedAt < 0 ? 0 : easeOutCubic(progress(now, this.confirmedAt, 0, 360));
+    const gone = this.waitingEndedAt < 0 ? 0 : easeOutCubic(progress(now, this.waitingEndedAt, 0, 360));
+    if (gone >= 1) {
+      this.waitingSince = -1;
+      this.pill.w = 0;
+      return;
+    }
     const a = inn * (1 - gone);
     if (a <= 0.01) return;
-    const label = "等你确认 · 点这里";
+    const label = "刷新状态";
     font(ctx, 20, 700, "#fff");
     const w = ctx.measureText(label).width + 52;
     const h = 46;
@@ -412,7 +420,7 @@ export class HeroPage extends Page {
     const pl = this.pill;
     return (
       this.waitingSince >= 0 &&
-      this.confirmedAt < 0 &&
+      this.waitingEndedAt < 0 &&
       pl.w > 0 &&
       x >= pl.x - 12 &&
       x <= pl.x + pl.w + 12 &&
@@ -439,7 +447,6 @@ export class HeroPage extends Page {
 
   onTap(x: number, y: number) {
     if (this.onPill(x, y)) {
-      this.confirmedAt = performance.now();
       this.sfx("pop", 1);
       this.host?.confirm();
       return true;

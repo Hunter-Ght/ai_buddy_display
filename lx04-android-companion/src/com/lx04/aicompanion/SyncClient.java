@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class SyncClient {
     private static final String TAG = "LX04SyncClient";
-    public static final String APP_VERSION = "2.3.0";
+    public static final String APP_VERSION = "2.3.1";
     public static final int DEFAULT_PORT = 47891;
 
     private static final int USB_HELLO_CONNECT_TIMEOUT_MS = 800;
@@ -276,23 +276,34 @@ public final class SyncClient {
         return activeHostIp;
     }
 
-    public void sendAction(final String action, final Integer value) {
-        if (action == null || action.isEmpty()) {
-            return;
-        }
+    interface ActionResult {
+        void onResult(boolean sent);
+    }
+
+    public void sendAction(String action, Integer value) {
+        sendAction(action, value, null);
+    }
+
+    void sendAction(String action, Integer value, ActionResult result) {
         final String host = activeHostIp;
         final int port = activeHostPort;
-        if (!connected || host == null || host.isEmpty()) {
+        if (action == null || action.isEmpty() || !connected || host == null || host.isEmpty()) {
+            if (result != null) {
+                result.onResult(false);
+            }
             return;
         }
         try {
-            actionExecutor.execute(new Runnable() {
-                @Override
-                public void run() {
-                    postActionSync(host, port, action, value);
+            actionExecutor.execute(() -> {
+                boolean sent = postActionSync(host, port, action, value);
+                if (result != null) {
+                    result.onResult(sent);
                 }
             });
-        } catch (Exception ignored) {
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            if (result != null) {
+                result.onResult(false);
+            }
         }
     }
 
@@ -788,7 +799,7 @@ public final class SyncClient {
         }
     }
 
-    private void postActionSync(String host, int port, String action, Integer value) {
+    private boolean postActionSync(String host, int port, String action, Integer value) {
         HttpURLConnection conn = null;
         try {
             JSONObject payload = new JSONObject();
@@ -821,17 +832,10 @@ public final class SyncClient {
             os.close();
 
             int code = conn.getResponseCode();
-            if (code >= 200 && code < 300) {
-                try (InputStream is = conn.getInputStream()) {
-                    byte[] drain = new byte[512];
-                    while (is.read(drain) != -1) {
-                        // drain
-                    }
-                } catch (Exception ignored) {
-                }
-            }
+            return code >= 200 && code < 300;
         } catch (Exception e) {
             Log.d(TAG, "Action post failed (" + action + "): " + e.getMessage());
+            return false;
         } finally {
             if (conn != null) {
                 conn.disconnect();

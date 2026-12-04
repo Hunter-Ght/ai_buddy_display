@@ -41,7 +41,7 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
 
     private final Motion.Spring pillPress = new Motion.Spring(0f, 600f, 22f);
     private boolean pillPressed;
-    private long confirmedAt = -1L;
+    private long waitingEndedAt = -1L;
     private long waitingSince = -1L;
 
     private String saying;
@@ -110,10 +110,11 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
         if ("waiting".equals(st)) {
             if (!"waiting".equals(lastState)) {
                 waitingSince = now;
-                confirmedAt = -1L;
+                waitingEndedAt = -1L;
+                pill.setEmpty();
             }
-        } else {
-            waitingSince = -1L;
+        } else if ("waiting".equals(lastState)) {
+            waitingEndedAt = now;
         }
         lastState = st;
     }
@@ -238,19 +239,24 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
         return true; // short-lived; its status dot pulses
     }
 
-    /** Pulsing confirm button while an agent waits for you. */
+    /** Pulsing refresh button while an agent waits for you. */
     private boolean drawWaitingPill(Canvas c, long now) {
         if (waitingSince < 0L) {
             return false;
         }
         boolean fast = pillPress.step(0.016f);
         float in = Motion.easeOutBack(Motion.progress(now, waitingSince, 250L, 480L));
-        float gone = confirmedAt < 0L ? 0f : Motion.easeOutCubic(Motion.progress(now, confirmedAt, 0L, 360L));
+        float gone = waitingEndedAt < 0L ? 0f : Motion.easeOutCubic(Motion.progress(now, waitingEndedAt, 0L, 360L));
+        if (gone >= 1f) {
+            waitingSince = -1L;
+            pill.setEmpty();
+            return false;
+        }
         float a = in * (1f - gone);
         if (a <= 0.01f) {
             return fast || in < 1f;
         }
-        String label = "等你确认 · 点这里";
+        String label = "刷新状态";
         setText(20f, BOLD, 0xFFFFFFFF);
         float tw = text.measureText(label);
         float w = tw + 52f, h = 46f;
@@ -285,7 +291,7 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
     }
 
     private boolean onPill(float vx, float vy) {
-        return waitingSince >= 0L && confirmedAt < 0L && pill.width() > 0f
+        return waitingSince >= 0L && waitingEndedAt < 0L && pill.width() > 0f
                 && vx >= pill.left - 12f && vx <= pill.right + 12f && vy >= pill.top - 12f && vy <= pill.bottom + 12f;
     }
 
@@ -317,10 +323,9 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
     @Override
     boolean onTap(float vx, float vy) {
         if (onPill(vx, vy)) {
-            confirmedAt = SystemClock.uptimeMillis();
             sfx(Sfx.POP, 1f);
             if (host != null) {
-                host.requestConfirm();
+                host.requestRefresh();
             }
             invalidate();
             return true;

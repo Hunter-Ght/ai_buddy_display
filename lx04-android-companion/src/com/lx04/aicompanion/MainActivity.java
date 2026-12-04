@@ -347,7 +347,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             @Override
             public void onDoubleTap() {
                 if (!isDrawerOpen()) {
-                    triggerAction("confirm", null, "已确认 · 刷新画面");
+                    requestStatusRefresh();
                 }
             }
 
@@ -570,7 +570,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             @Override
             public void onClick(View v) {
                 resetDockAutoHide();
-                triggerAction("confirm", null, "已确认 · 刷新画面");
+                requestStatusRefresh();
             }
         }));
 
@@ -908,7 +908,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             @Override
             public boolean onDoubleTap(MotionEvent e) {
                 if (!swipeConsumed && !isDrawerOpen()) {
-                    triggerAction("confirm", null, "已确认 · 刷新画面");
+                    requestStatusRefresh();
                     return true;
                 }
                 return false;
@@ -1668,6 +1668,26 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (notifyHost && syncClient.isConnected()) {
             syncClient.sendAction("brightness", level);
         }
+    }
+
+    private boolean refreshRequestPending;
+
+    private void requestStatusRefresh() {
+        if (refreshRequestPending) {
+            return;
+        }
+        if (!syncClient.isConnected()) {
+            showFeedback("未连接 Mac · 轻触设置配对");
+            return;
+        }
+        refreshRequestPending = true;
+        showFeedback("正在请求刷新…");
+        syncClient.sendAction("confirm", null, sent -> uiHandler.post(() -> {
+            refreshRequestPending = false;
+            if (!isFinishing() && !isDestroyed()) {
+                showFeedback(sent ? "已发送刷新请求" : "刷新请求失败 · 请重试");
+            }
+        }));
     }
 
     private void triggerAction(String action, Integer value, String label) {

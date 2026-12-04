@@ -369,7 +369,11 @@ export class HeroPage extends Page {
   }
 
   private drawWaitingPill(ctx: Ctx, now: number) {
-    if (this.waitingSince < 0) return;
+    // 纸墨 boards already show who is waiting, and the pill would cover their bottom row.
+    if (this.waitingSince < 0 || (!this.scene.character && this.scene.theme.startsWith("ink_"))) {
+      this.pill = { x: 0, y: 0, w: 0, h: 0 };
+      return;
+    }
     const p = this.pal;
     this.pillPress.step(0.016);
     const inn = easeOutBack(progress(now, this.waitingSince, 250, 480));

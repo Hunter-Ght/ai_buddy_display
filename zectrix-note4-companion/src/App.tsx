@@ -105,6 +105,34 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
+    id: "ink_kanban",
+    title: "纸墨·三栏看板",
+    en: "Ink Kanban",
+    sub: "并行任务分三栏：需要你 / 进行中 / 已完成，一眼知道该回去看哪个",
+    color: true,
+  },
+  {
+    id: "ink_lanes",
+    title: "纸墨·泳道卷轴",
+    en: "Ink Lanes",
+    sub: "每个任务一条泳道，近 3 小时时间轴，谁和谁在同时跑一目了然",
+    color: true,
+  },
+  {
+    id: "ink_roster",
+    title: "纸墨·印章名册",
+    en: "Ink Roster",
+    sub: "顶部四个大数字 + 印章清单 + 一行额度，信息最密",
+    color: true,
+  },
+  {
+    id: "ink_tiles",
+    title: "纸墨·方格茶席",
+    en: "Ink Tiles",
+    sub: "六个大方格，隔着桌子也看得清哪个好了、哪个卡住",
+    color: true,
+  },
+  {
     id: "tamagotchi",
     title: "像素宠物机",
     en: "Pocket Pet",
@@ -269,8 +297,8 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
   },
 ];
 
-/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (12 curated flagship themes). */
-const FEATURED_THEME_COUNT = 12;
+/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (16 curated flagship themes). */
+const FEATURED_THEME_COUNT = 16;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },

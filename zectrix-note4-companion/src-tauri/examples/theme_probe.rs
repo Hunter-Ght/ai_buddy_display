@@ -1,0 +1,49 @@
+//! Renders one theme's overview with a busy, parallel-agent demo state to a PNG.
+//!   cargo run --example theme_probe -- <theme_key> <out.png> [scenario: busy|calm|one]
+use zectrix_note4_companion_lib::models::*;
+use zectrix_note4_companion_lib::renderer::EInkRenderer;
+
+fn task(id: &str, agent: &str, ws: &str, title: &str, detail: &str, status: AgentStatus, start: i64, end: Option<i64>, ack: bool) -> AgentTask {
+    AgentTask { id: id.into(), agent: agent.into(), workspace: ws.into(), title: title.into(),
+        detail: detail.into(), status, started_at: start, updated_at: end.unwrap_or(start + 60), finished_at: end,
+        acknowledged: ack, pid: None, source: "demo".into() }
+}
+
+pub fn demo_tasks(now: i64, scenario: &str) -> Vec<AgentTask> {
+    use AgentStatus::*;
+    let mut v = vec![
+        task("a", "Codex", "ai_display", "重做 LX04 并行任务看板", "正在改 renderer/parallel.rs", Working, now - 1260, None, false),
+        task("b", "Claude Code", "cindy", "修复插件市场分页", "需要允许执行 npm install", Waiting, now - 2280, None, false),
+        task("c", "Codex", "billing-api", "补齐退款接口测试", "运行 cargo test", Working, now - 540, None, false),
+        task("d", "Antigravity", "landing", "首页首屏改版", "已生成 3 个方案", Done, now - 3900, Some(now - 240), false),
+        task("e", "Cindy", "周报", "整理本周会议纪要", "飞书文档读取失败 403", Error, now - 1500, Some(now - 600), false),
+        task("f", "Codex", "ai_display", "压缩 APK 体积", "", Done, now - 9000, Some(now - 6000), true),
+    ];
+    match scenario {
+        "calm" => { v.retain(|t| t.status == Done); }
+        "one" => { v.truncate(1); }
+        "many" => {
+            v.push(task("g", "Claude Code", "docs", "翻译 API 文档", "第 4/9 节", Working, now - 300, None, false));
+            v.push(task("h", "Cindy", "邮件", "回复客户报价", "", Working, now - 120, None, false));
+        }
+        _ => {}
+    }
+    v
+}
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let theme = EInkTheme::ALL.iter().copied().find(|t| t.key() == args[1]).expect("theme key");
+    let scenario = args.get(3).map(|s| s.as_str()).unwrap_or("busy");
+    let page = match args.get(4).map(|s| s.as_str()) { Some("timeline") => PageKind::Timeline, Some("quota") => PageKind::QuotaDetail, _ => PageKind::Overview };
+    let now = chrono::Utc::now().timestamp();
+    let q = |id: &str, name: &str, pct: f32, sec: Option<f32>| ProviderQuota { id: id.into(), name: name.into(), short_name: name[..2].into(), active: true, installed: true, logged_in: true, plan: None,
+        primary: Some(QuotaWindow { label: "5h".into(), remaining_percent: pct, resets_at: Some(now + 5400) }),
+        secondary: sec.map(|s| QuotaWindow { label: "7d".into(), remaining_percent: s, resets_at: Some(now + 300000) }), extra_note: None, updated_at: now, status_reason: "".into() };
+    let ctx = RenderContext { page, theme, anim_frame: 0, now_ts: now, device: DeviceState::default(),
+        tasks: demo_tasks(now, scenario), active_quotas: vec![q("codex", "Codex", 62.0, Some(71.0)), q("claude_code", "Claude Code", 12.0, Some(64.0)), q("antigravity", "Antigravity", 100.0, None)],
+        gift_card: GiftCardConfig::default(), demo_mode: false };
+    let r = EInkRenderer::default_with_bundled_fonts(None);
+    std::fs::write(&args[2], r.render_png(&ctx)?)?;
+    Ok(())
+}

@@ -49,6 +49,14 @@ pub enum EInkTheme {
     EditorialSwiss,
     BraunHardware,
     PaperZen,
+    /// 纸墨·三栏看板: parallel jobs in 需要你 / 进行中 / 已完成 columns.
+    InkKanban,
+    /// 纸墨·泳道卷轴: one swimlane per job over the last hours, so overlap is visible.
+    InkLanes,
+    /// 纸墨·印章名册: big counters on top, a dense list of seals, quotas on one line.
+    InkRoster,
+    /// 纸墨·方格茶席: six large tiles, readable from across the desk.
+    InkTiles,
     /// iPhone lock-screen layout: big time, quota rings, one notification card.
     LockScreen,
     /// Live-Activity layout: one big verb, 4-step progress, quotas as batteries.
@@ -115,7 +123,7 @@ pub enum EInkTheme {
 
 impl EInkTheme {
     /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 34] = [
+    pub const ALL: [EInkTheme; 38] = [
         EInkTheme::Lulu,
         EInkTheme::Doujie,
         EInkTheme::Capybara,
@@ -123,6 +131,10 @@ impl EInkTheme {
         EInkTheme::EditorialSwiss,
         EInkTheme::BraunHardware,
         EInkTheme::PaperZen,
+        EInkTheme::InkKanban,
+        EInkTheme::InkLanes,
+        EInkTheme::InkRoster,
+        EInkTheme::InkTiles,
         EInkTheme::Tamagotchi,
         EInkTheme::LockScreen,
         EInkTheme::EditorialLock,
@@ -151,7 +163,7 @@ impl EInkTheme {
         EInkTheme::DotMatrix,
         EInkTheme::Broadsheet,
     ];
-    pub const FEATURED_COUNT: usize = 12;
+    pub const FEATURED_COUNT: usize = 16;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -180,7 +192,11 @@ impl EInkTheme {
             EInkTheme::Capybara => (0xFA, 0xF6, 0xEC),
             EInkTheme::EditorialSwiss => (0xF9, 0xF8, 0xF4),
             EInkTheme::BraunHardware => (0xF3, 0xF1, 0xEB),
-            EInkTheme::PaperZen => (0xFA, 0xF6, 0xEE),
+            EInkTheme::PaperZen
+            | EInkTheme::InkKanban
+            | EInkTheme::InkLanes
+            | EInkTheme::InkRoster
+            | EInkTheme::InkTiles => (0xFA, 0xF6, 0xEE),
             EInkTheme::Tamagotchi => (0xF4, 0xEF, 0xE4),
             EInkTheme::LockScreen
             | EInkTheme::EditorialLock
@@ -212,6 +228,10 @@ impl EInkTheme {
             EInkTheme::EditorialSwiss => "瑞士极简杂志",
             EInkTheme::BraunHardware => "博朗工业仪表",
             EInkTheme::PaperZen => "和风纸墨治愈",
+            EInkTheme::InkKanban => "纸墨·三栏看板",
+            EInkTheme::InkLanes => "纸墨·泳道卷轴",
+            EInkTheme::InkRoster => "纸墨·印章名册",
+            EInkTheme::InkTiles => "纸墨·方格茶席",
             EInkTheme::Rhythm => "节奏",
             EInkTheme::Grid => "构成",
             EInkTheme::Maison => "MAISON 香氛海报",
@@ -251,6 +271,10 @@ impl EInkTheme {
             EInkTheme::EditorialSwiss => "editorial_swiss",
             EInkTheme::BraunHardware => "braun_hardware",
             EInkTheme::PaperZen => "paper_zen",
+            EInkTheme::InkKanban => "ink_kanban",
+            EInkTheme::InkLanes => "ink_lanes",
+            EInkTheme::InkRoster => "ink_roster",
+            EInkTheme::InkTiles => "ink_tiles",
             EInkTheme::Rhythm => "rhythm",
             EInkTheme::Grid => "grid",
             EInkTheme::Maison => "maison",

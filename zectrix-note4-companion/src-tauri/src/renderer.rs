@@ -11,6 +11,7 @@ use crate::models::{
 };
 
 mod apple;
+pub mod ink;
 pub mod mascot;
 mod tamagotchi;
 mod artsy;
@@ -222,7 +223,11 @@ fn theme_palette(theme: EInkTheme) -> Palette {
             radius: 4,
             title_font: "Noto Sans CJK SC",
         },
-        EInkTheme::PaperZen => Palette {
+        EInkTheme::PaperZen
+        | EInkTheme::InkKanban
+        | EInkTheme::InkLanes
+        | EInkTheme::InkRoster
+        | EInkTheme::InkTiles => Palette {
             bg: "#FAF6EE",
             surface: "#FFFDF9",
             surface_alt: "#EFE8DA",
@@ -296,7 +301,8 @@ fn build_svg(ctx: &RenderContext) -> String {
     }
 
     // Literary / luxury / mascot themes own every page (overview, journal, allowance).
-    if let Some(svg) = mascot::render(ctx)
+    if let Some(svg) = ink::render(ctx)
+        .or_else(|| mascot::render(ctx))
         .or_else(|| tamagotchi::render(ctx))
         .or_else(|| apple::render(ctx))
         .or_else(|| modern::render(ctx))
@@ -1392,6 +1398,10 @@ fn draw_progress_bar(
             }
         }
         EInkTheme::PaperZen
+        | EInkTheme::InkKanban
+        | EInkTheme::InkLanes
+        | EInkTheme::InkRoster
+        | EInkTheme::InkTiles
         | EInkTheme::Maison
         | EInkTheme::Noir
         | EInkTheme::Cover

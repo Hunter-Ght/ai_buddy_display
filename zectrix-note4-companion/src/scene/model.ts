@@ -89,6 +89,22 @@ export interface Quota {
   secondary: Window | null;
 }
 
+export interface Job {
+  id: string;
+  agent: string;
+  ws: string;
+  title: string;
+  detail: string;
+  state: string;
+  /** wait, fail, fresh, run or seen. */
+  lane: string;
+  start: number;
+  upd: number;
+  end: number | null;
+}
+
+export const jobWho = (j: Job) => (j.ws ? `${j.agent} · ${j.ws}` : j.agent);
+
 export interface Scene {
   now: number;
   receivedAt: number; // performance.now() when parsed
@@ -98,6 +114,11 @@ export interface Scene {
   status: { state: string; agent?: string; title?: string; detail?: string; since?: number; active: number };
   character: { id: string; state: string; sprite: string; line: string } | null;
   companion: string;
+  /** The buddy every layout uses. */
+  buddy: string;
+  /** "focus" = the speaker draws the 焦点卡 itself instead of the hero picture. */
+  heroKind: string;
+  jobs: Job[];
   dense: boolean;
   characters: Record<string, CharacterDef>;
   today: {
@@ -110,7 +131,14 @@ export interface Scene {
     recent: { agent: string; title: string; state: string; ts: number }[];
   };
   quotas: Quota[];
-  prefs: { sound: boolean; volume: number; dnd: [number, number] | null; night: [number, number] | null; tz: number };
+  prefs: {
+    sound: boolean;
+    volume: number;
+    dnd: [number, number] | null;
+    night: [number, number] | null;
+    tz: number;
+    scheme: string;
+  };
   heroB64: string | null;
   galleryB64: string | null;
 }
@@ -140,6 +168,9 @@ export function parseScene(payload: any): Scene {
     status: { active: 0, ...s.status },
     character: s.character ?? null,
     companion: s.companion ?? "lulu",
+    buddy: s.buddy ?? s.companion ?? "lulu",
+    heroKind: s.hero_kind ?? "picture",
+    jobs: (s.jobs ?? []).map((j: any) => ({ ...j, ws: j.ws ?? "", detail: j.detail ?? "", end: j.end ?? null })),
     dense: !!s.dense,
     characters,
     today: s.today,
@@ -150,6 +181,7 @@ export function parseScene(payload: any): Scene {
       dnd: s.prefs?.dnd ?? null,
       night: s.prefs?.night ?? null,
       tz: s.prefs?.tz ?? -new Date().getTimezoneOffset() * 60,
+      scheme: s.prefs?.scheme ?? "auto",
     },
     heroB64: payload.layers?.hero ?? null,
     galleryB64: payload.layers?.gallery ?? null,

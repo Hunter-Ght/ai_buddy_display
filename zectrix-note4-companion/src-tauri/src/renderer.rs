@@ -11,6 +11,7 @@ use crate::models::{
 };
 
 mod apple;
+pub mod focus;
 pub mod ink;
 pub mod tech;
 pub mod mascot;
@@ -161,6 +162,7 @@ fn theme_palette(theme: EInkTheme) -> Palette {
         | EInkTheme::LiveActivity
         | EInkTheme::EditorialLock
         | EInkTheme::Note
+        | EInkTheme::FocusCard
         | EInkTheme::Lulu
         | EInkTheme::Doujie
         | EInkTheme::MochiCat
@@ -306,7 +308,8 @@ fn build_svg(ctx: &RenderContext) -> String {
     }
 
     // Literary / luxury / mascot themes own every page (overview, journal, allowance).
-    if let Some(svg) = tech::render(ctx)
+    if let Some(svg) = focus::render(ctx)
+        .or_else(|| tech::render(ctx))
         .or_else(|| ink::render(ctx))
         .or_else(|| mascot::render(ctx))
         .or_else(|| tamagotchi::render(ctx))
@@ -1421,6 +1424,7 @@ fn draw_progress_bar(
         | EInkTheme::LiveActivity
         | EInkTheme::EditorialLock
         | EInkTheme::Note
+        | EInkTheme::FocusCard
         | EInkTheme::Lulu
         | EInkTheme::Doujie
         | EInkTheme::MochiCat

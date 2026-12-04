@@ -68,8 +68,8 @@ echo "==> [3/7] Compiling & linking resources with aapt2..."
     --java "$GEN_DIR" \
     --min-sdk-version 24 \
     --target-sdk-version 27 \
-    --version-code 7 \
-    --version-name 2.3.2 \
+    --version-code 8 \
+    --version-name 2.4.0 \
     --auto-add-overlay \
     "$BUILD_DIR/compiled_res.zip"
 

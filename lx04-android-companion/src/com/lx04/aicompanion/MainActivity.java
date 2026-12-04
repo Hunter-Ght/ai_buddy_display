@@ -101,6 +101,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     // Layer 2b: Layered animated scene (new Mac versions); replaces the flat frame when present
     private ScenePager scenePager;
     private HeroPage heroPage;
+    private FocusPage focusPage;
+    private boolean currentHeroKindFocus;
     private TodayPage todayPage;
     private QuotaPage quotaPage;
     private CompanionPage companionPage;
@@ -362,6 +364,13 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
             @Override
             public void onPageSettled(String key) {
+            }
+
+            @Override
+            public void onPageAction(String action) {
+                if (syncClient.isConnected()) {
+                    syncClient.sendAction(action, null);
+                }
             }
         });
         root.addView(scenePager, new FrameLayout.LayoutParams(
@@ -1453,6 +1462,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (heroPage == null) {
             AssetStore store = syncClient.assets();
             heroPage = new HeroPage(this, store);
+            focusPage = new FocusPage(this, store);
             todayPage = new TodayPage(this, store);
             quotaPage = new QuotaPage(this, store);
             companionPage = new CompanionPage(this, store);
@@ -1479,6 +1489,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             syncClient.resetSceneCache();
         }
 
+        currentHeroKindFocus = "focus".equals(scene.heroKind);
         List<String> keys = new ArrayList<>();
         List<ScenePage> pages = new ArrayList<>();
         for (String k : scene.pages) {
@@ -1490,7 +1501,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
         if (keys.isEmpty()) {
             keys.add("hero");
-            pages.add(heroPage);
+            pages.add(pageFor("hero"));
         }
         for (ScenePage p : pages) {
             p.bind(scene, !first);
@@ -1515,7 +1526,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
     private ScenePage pageFor(String key) {
         if ("hero".equals(key)) {
-            return heroPage;
+            return currentHeroKindFocus ? focusPage : heroPage;
         } else if ("today".equals(key)) {
             return todayPage;
         } else if ("quota".equals(key)) {

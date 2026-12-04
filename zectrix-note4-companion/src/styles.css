@@ -1967,3 +1967,76 @@ body,
     transform: rotate(360deg);
   }
 }
+
+/* 伙伴 + 配色 picker */
+.buddy-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.buddy-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.buddy-chip {
+  border: 1.5px solid var(--border);
+  background: var(--card-soft);
+  border-radius: 12px;
+  padding: 10px 8px 9px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transition: all 0.16s ease;
+}
+
+.buddy-chip:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.buddy-chip.active {
+  border-color: var(--accent);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.buddy-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--bg-deep);
+  margin-bottom: 4px;
+}
+
+.buddy-avatar img {
+  width: 100%;
+  height: 128%;
+  object-fit: cover;
+  object-position: 50% 0;
+}
+
+.buddy-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.buddy-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.card-subtitle-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 10px;
+}

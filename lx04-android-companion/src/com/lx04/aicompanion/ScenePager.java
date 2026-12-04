@@ -35,6 +35,9 @@ final class ScenePager extends FrameLayout {
         void onVerticalSwipe(int direction);
 
         void onPageSettled(String key);
+
+        /** A page wants the Mac to do something ("ack:<state>:<time>:<id>", "buddy:<id>"). */
+        void onPageAction(String action);
     }
 
     private static final int MODE_IDLE = 0;
@@ -151,6 +154,13 @@ final class ScenePager extends FrameLayout {
                 callbacks.onDoubleTap();
             }
         }
+
+        @Override
+        public void sendAction(String action) {
+            if (callbacks != null) {
+                callbacks.onPageAction(action);
+            }
+        }
     };
 
     ScenePager(Context context) {
@@ -169,7 +179,8 @@ final class ScenePager extends FrameLayout {
     /** Installs the page list, keeping the current page if it still exists. */
     void setPages(List<String> newKeys, List<ScenePage> newPages) {
         String currentKey = keys.isEmpty() ? null : keys.get(settledIndex);
-        boolean same = newKeys.equals(keys);
+        // The hero slot can switch between the picture page and the focus card under one key.
+        boolean same = newKeys.equals(keys) && newPages.equals(pages);
         if (!same) {
             removeAllViews();
             pages.clear();

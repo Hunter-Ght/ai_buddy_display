@@ -27,6 +27,7 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
 
     private Scene.CharacterDef def;
     private String override;
+    private long overrideAt;
     private String line = "";
     private long lineAt;
     private long nextLineAt;
@@ -38,15 +39,20 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
         actor.setBounds(new RectF(76f, 28f, 436f, 446f));
         actor.setListener(this);
         prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-        override = prefs.getString("companion", null);
+        // The buddy is a Mac setting now; drop the old speaker-only choice.
+        prefs.edit().remove("companion").apply();
         hintSeen = prefs.getBoolean("companion_hint_seen", false);
     }
 
     private String characterId(Scene s) {
+        if (override != null && (override.equals(s.buddy)
+                || SystemClock.uptimeMillis() - overrideAt > 10000L)) {
+            override = null; // the Mac caught up (or didn't take it)
+        }
         if (override != null && s.characters.containsKey(override)) {
             return override;
         }
-        return s.companion;
+        return s.characters.containsKey(s.buddy) ? s.buddy : s.companion;
     }
 
     @Override
@@ -280,7 +286,10 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
             String next = ORDER[(idx + k) % ORDER.length];
             if (scene.characters.containsKey(next)) {
                 override = next;
-                prefs.edit().putString("companion", next).apply();
+                overrideAt = SystemClock.uptimeMillis();
+                if (host != null) {
+                    host.sendAction("buddy:" + next);
+                }
                 break;
             }
         }

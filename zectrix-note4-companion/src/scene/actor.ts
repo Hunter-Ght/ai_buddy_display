@@ -172,14 +172,15 @@ export class CharacterActor {
     if (line) this.listener?.say(line);
   }
 
-  setCharacter(d: CharacterDef | null, newState: string, animate: boolean) {
+  /** `spriteState` picks the sticker when it should differ from the behaviour state. */
+  setCharacter(d: CharacterDef | null, newState: string, animate: boolean, spriteState = newState) {
     if (!d) {
       this.def = null;
       this.sprite = null;
       return;
     }
     const charChanged = !this.def || this.def.id !== d.id;
-    const next = spriteFor(d, newState);
+    const next = spriteFor(d, spriteState);
     this.groundShadow = d.id !== "doujie";
     this.def = d;
     if (next) {
@@ -204,6 +205,20 @@ export class CharacterActor {
       if (newState !== "idle") this.wakeQuietly();
       if (animate) this.react(newState);
     }
+  }
+
+  /** Drops any carry / fall / pet in progress (e.g. when the character is swapped). */
+  resetPose() {
+    this.carrying = false;
+    this.falling = false;
+    this.petting = false;
+    this.fallVy = 0;
+    [this.offX, this.offY, this.held, this.dangle, this.press, this.hop, this.squash].forEach((sp) => sp.snap(0));
+    this.particles = [];
+  }
+
+  isCarrying() {
+    return this.carrying;
   }
 
   entrance() {

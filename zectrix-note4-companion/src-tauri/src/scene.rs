@@ -33,6 +33,8 @@ pub fn prefs_value(settings: &crate::models::Settings) -> serde_json::Value {
         // The Mac's UTC offset, so quiet hours follow the Mac's clock even if the speaker's
         // time zone is set differently.
         "tz": chrono::Local::now().offset().local_minus_utc(),
+        // Light / dark / auto for layouts the speaker draws itself.
+        "scheme": settings.color_scheme.key(),
     })
 }
 
@@ -64,11 +66,14 @@ pub fn build(
         }
     };
 
-    let palette = mascot::theme_palette_value(ctx.theme)
+    let dark = prefs.get("scheme").and_then(|v| v.as_str()) == Some("dark");
+    let palette = crate::renderer::focus::palette_value(ctx.theme, dark)
+        .or_else(|| mascot::theme_palette_value(ctx.theme))
         .or_else(|| crate::renderer::ink::palette_value(ctx.theme))
         .or_else(|| crate::renderer::tech::palette_value(ctx.theme))
         .unwrap_or_else(|| derive_palette(&hero_png));
-    let companion = mascot::theme_character(ctx.theme).unwrap_or("lulu");
+    // One buddy for every layout; the old per-character themes only decide the overview art.
+    let companion = mascot::theme_character(ctx.theme).unwrap_or_else(mascot::buddy_key);
 
     let mut pages = vec!["hero", "today", "quota", "companion"];
     if gallery.is_some() {
@@ -85,6 +90,10 @@ pub fn build(
         "status": status_value(ctx),
         "character": character,
         "companion": companion,
+        "buddy": mascot::buddy_key(),
+        // Which page the speaker draws for "hero": the Mac picture, or its own focus card.
+        "hero_kind": if crate::renderer::focus::is_focus(ctx.theme) { "focus" } else { "picture" },
+        "jobs": crate::renderer::focus::jobs_value(ctx),
         // Dense job boards: the speaker keeps its overlay pill off them.
         "dense": crate::renderer::ink::is_ink(ctx.theme) || crate::renderer::tech::is_tech(ctx.theme),
         "characters": mascot::character_catalog(),

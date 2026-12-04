@@ -2,10 +2,8 @@ export type ConnectionMode = "auto" | "usb_adb" | "wifi_lan";
 export type DisplayColorMode = "vivid_color" | "warm_paper" | "e_ink_mono";
 export type AppEdition = "lx04";
 export type EInkTheme =
+  | "focus_card"
   | "lulu"
-  | "doujie"
-  | "capybara"
-  | "mochi_cat"
   | "editorial_swiss"
   | "braun_hardware"
   | "paper_zen"
@@ -44,6 +42,8 @@ export type EInkTheme =
   | "lab_panel"
   | "dot_matrix"
   | "broadsheet";
+export type Buddy = "lulu" | "doujie" | "mochi" | "capy";
+export type ColorScheme = "auto" | "light" | "dark";
 export type EInkImageFormat = "mono" | "gray4" | "gray16";
 export type PageKind = "overview" | "timeline" | "quota_detail" | "gallery" | "gift_card";
 export type GalleryFit = "contain" | "cover";
@@ -173,6 +173,10 @@ export interface Settings {
   connection_mode: ConnectionMode;
   auto_connect: boolean;
   theme: EInkTheme;
+  /** Companion character used by every layout: lulu, doujie, mochi, capy. */
+  buddy: Buddy;
+  /** Light / dark for layouts the speaker draws itself. */
+  color_scheme: ColorScheme;
   display_color_mode: DisplayColorMode;
   image_format: EInkImageFormat;
   lx04_brightness: number;

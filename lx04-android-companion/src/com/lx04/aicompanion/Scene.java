@@ -25,6 +25,12 @@ final class Scene {
     /** Character drawn over the hero picture (character themes only). */
     HeroCharacter heroCharacter;
     String companion = "lulu";
+    /** The buddy every layout uses (Mac setting, also changed from the speaker's buddy wheel). */
+    String buddy = "lulu";
+    /** "focus" = the speaker draws the 焦点卡 itself instead of showing the hero picture. */
+    String heroKind = "picture";
+    /** Jobs, most urgent first (wait → fail → fresh → run → seen). */
+    final List<Job> jobs = new ArrayList<>();
     /** The overview is a dense job board (no overlay pill). */
     boolean dense;
     final Map<String, CharacterDef> characters = new HashMap<>();
@@ -87,6 +93,8 @@ final class Scene {
         int[] dnd;
         int[] night;
         int tzOffsetSec = java.util.TimeZone.getDefault().getRawOffset() / 1000;
+        /** "auto" (dark in the night window), "light" or "dark". */
+        String scheme = "auto";
 
         static int[] window(JSONArray a) {
             return a == null || a.length() < 2 ? null : new int[]{a.optInt(0), a.optInt(1)};
@@ -157,6 +165,24 @@ final class Scene {
         String[] linesFor(String state) {
             String[] l = lines.get(state);
             return l != null && l.length > 0 ? l : new String[]{""};
+        }
+    }
+
+    static final class Job {
+        String id = "";
+        String agent = "";
+        String ws = "";
+        String title = "";
+        String detail = "";
+        String state = "idle";
+        /** wait, fail, fresh, run or seen. */
+        String lane = "seen";
+        long start;
+        long upd;
+        long end = -1L;
+
+        String who() {
+            return ws == null || ws.isEmpty() ? agent : agent + " · " + ws;
         }
     }
 
@@ -251,6 +277,24 @@ final class Scene {
         }
         s.companion = o.optString("companion", "lulu");
         s.dense = o.optBoolean("dense", false);
+        s.buddy = o.optString("buddy", s.companion);
+        s.heroKind = o.optString("hero_kind", "picture");
+        JSONArray jobs = o.optJSONArray("jobs");
+        for (int i = 0; jobs != null && i < jobs.length(); i++) {
+            JSONObject j = jobs.getJSONObject(i);
+            Job job = new Job();
+            job.id = j.optString("id");
+            job.agent = j.optString("agent");
+            job.ws = j.optString("ws");
+            job.title = j.optString("title");
+            job.detail = j.optString("detail");
+            job.state = j.optString("state", "idle");
+            job.lane = j.optString("lane", "seen");
+            job.start = j.optLong("start");
+            job.upd = j.optLong("upd");
+            job.end = j.isNull("end") ? -1L : j.optLong("end", -1L);
+            s.jobs.add(job);
+        }
         JSONObject pr = o.optJSONObject("prefs");
         if (pr != null) {
             s.prefs.sound = pr.optBoolean("sound", true);
@@ -258,6 +302,7 @@ final class Scene {
             s.prefs.dnd = Prefs.window(pr.optJSONArray("dnd"));
             s.prefs.night = Prefs.window(pr.optJSONArray("night"));
             s.prefs.tzOffsetSec = pr.optInt("tz", s.prefs.tzOffsetSec);
+            s.prefs.scheme = pr.optString("scheme", "auto");
         }
 
         JSONObject chars = o.optJSONObject("characters");

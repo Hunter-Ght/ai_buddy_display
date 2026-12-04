@@ -87,6 +87,7 @@ impl AppController {
         } else {
             filter_active_quotas(&core.quotas, &core.settings)
         };
+        crate::renderer::mascot::set_buddy(&core.settings.buddy);
 
         RenderContext {
             page: core.current_page,
@@ -444,6 +445,44 @@ impl AppController {
         let _ = self.render_trigger_tx.send(false);
     }
 
+    /// Marks one finished / failed task as seen (the speaker's "收下" / "知道了").
+    pub async fn acknowledge_task(&self, id: &str, state: &str, updated_at: i64) -> bool {
+        {
+            let mut core = self.core.write().await;
+            let core = &mut *core;
+            let tasks = core.demo_tasks.as_mut().unwrap_or(&mut core.tasks);
+            let Some(task) = tasks.iter_mut().find(|task| {
+                task.id == id
+                    && task.updated_at == updated_at
+                    && matches!(task.status, AgentStatus::Done | AgentStatus::Error)
+                    && crate::renderer::mascot::status_key(task.status) == state
+            }) else {
+                return false;
+            };
+            task.acknowledged = true;
+        }
+        let _ = self.render_and_push(true).await;
+        true
+    }
+
+    /// Picks the buddy shown by every layout (from the speaker's buddy wheel or the Mac app).
+    pub async fn set_buddy(&self, key: &str) -> bool {
+        if !crate::models::BUDDIES.contains(&key) {
+            return false;
+        }
+        {
+            let mut core = self.core.write().await;
+            if core.settings.buddy == key {
+                return false;
+            }
+            core.settings.buddy = key.to_string();
+            let _ = core.settings.save();
+        }
+        crate::renderer::mascot::set_buddy(key);
+        let _ = self.render_and_push(true).await;
+        true
+    }
+
     pub async fn acknowledge_and_refresh(&self) {
         let on_gallery = self.core.read().await.current_page == PageKind::Gallery;
         if on_gallery {
@@ -548,7 +587,9 @@ async fn save_settings(
     let serial = settings.usb_serial.clone();
     let auto_launch = settings.usb_auto_launch;
 
+    settings.migrate_buddy_theme();
     settings.save().map_err(|e| e.to_string())?;
+    crate::renderer::mascot::set_buddy(&settings.buddy);
     {
         let mut core = ctrl.core.write().await;
         core.settings = settings;
@@ -1623,12 +1664,46 @@ async fn cycle_theme(
     Ok(snap)
 }
 
+/// Picks the buddy every layout uses (also reachable from the speaker's buddy wheel).
+#[tauri::command]
+async fn set_buddy(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    buddy: String,
+) -> Result<AppSnapshot, String> {
+    if !crate::models::BUDDIES.contains(&buddy.as_str()) {
+        return Err(format!("unknown buddy {buddy}"));
+    }
+    ctrl.set_buddy(&buddy).await;
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+/// Marks one finished / failed task as seen (the focus card's "收下" / "知道了").
+#[tauri::command]
+async fn acknowledge_task(
+    app: AppHandle,
+    ctrl: State<'_, Arc<AppController>>,
+    id: String,
+    state: String,
+    updated_at: i64,
+) -> Result<AppSnapshot, String> {
+    if !ctrl.acknowledge_task(&id, &state, updated_at).await {
+        return Err("任务已更新，请重新查看".into());
+    }
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
 #[tauri::command]
 async fn get_theme_thumbnails(
     ctrl: State<'_, Arc<AppController>>,
 ) -> Result<std::collections::HashMap<String, String>, String> {
     let renderer = ctrl.renderer.clone();
     let now = Utc::now().timestamp();
+    crate::renderer::mascot::set_buddy(&ctrl.core.read().await.settings.buddy);
     let result = tokio::task::spawn_blocking(move || {
         let mut map = std::collections::HashMap::new();
         let sample_tasks = vec![AgentTask {
@@ -2073,6 +2148,19 @@ pub fn run() {
                                         let _ = core.settings.save();
                                     }
                                 }
+                                a if a.starts_with("buddy:") => {
+                                    ctrl_dev.set_buddy(&a["buddy:".len()..]).await;
+                                }
+                                a if a.starts_with("ack:") => {
+                                    let mut parts = a["ack:".len()..].splitn(3, ':');
+                                    if let (Some(state), Some(updated_at), Some(id)) =
+                                        (parts.next(), parts.next(), parts.next())
+                                    {
+                                        if let Ok(updated_at) = updated_at.parse() {
+                                            ctrl_dev.acknowledge_task(id, state, updated_at).await;
+                                        }
+                                    }
+                                }
                                 "unbox_dismissed" => {
                                     {
                                         let mut core = ctrl_dev.core.write().await;
@@ -2270,6 +2358,8 @@ pub fn run() {
         set_demo_scenario,
         cycle_theme,
         get_theme_thumbnails,
+        set_buddy,
+        acknowledge_task,
         quit_app,
     ]);
 

@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { parseScene, Scene } from "./model";
 import { clamp, isLight, rgba, Spring } from "./motion";
 import { CompanionPage, H, HeroPage, ImagePage, Page, QuotaPage, TodayPage, touchState, W } from "./pages";
+import { FocusPage } from "./focus";
 
 export const PAGE_LABELS: Record<string, string> = {
   hero: "总览",
@@ -25,6 +26,8 @@ interface Props {
   onDoubleTap?: () => void;
   onVerticalSwipe?: (direction: number) => void;
   onPageChange?: (key: string, keys: string[]) => void;
+  /** A page asks the Mac to do something ("buddy:<id>", "ack:<state>:<time>:<id>"), like the speaker would. */
+  onAction?: (action: string) => void;
 }
 
 const DOUBLE_TAP_MS = 280;
@@ -34,7 +37,7 @@ const WRAP_GLOW_MS = 650;
 const DOTS_HOLD_MS = 1600;
 
 export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function ScenePreview(
-  { refreshKey, onDoubleTap, onVerticalSwipe, onPageChange },
+  { refreshKey, onDoubleTap, onVerticalSwipe, onPageChange, onAction },
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -43,6 +46,8 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
 
   // Everything the animation loop touches lives in a mutable ref (no React re-renders per frame).
   const st = useRef({
+    picture: null as HeroPage | null,
+    focus: new FocusPage(),
     pages: {
       hero: new HeroPage(),
       today: new TodayPage(),
@@ -71,11 +76,13 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     dotsShownAt: -1,
     lastStep: 0,
   });
-  const cbs = useRef({ onDoubleTap, onVerticalSwipe, onPageChange });
-  cbs.current = { onDoubleTap, onVerticalSwipe, onPageChange };
+  const cbs = useRef({ onDoubleTap, onVerticalSwipe, onPageChange, onAction });
+  cbs.current = { onDoubleTap, onVerticalSwipe, onPageChange, onAction };
   useEffect(() => {
-    const host = { confirm: () => cbs.current.onDoubleTap?.() };
-    Object.values(st.current.pages).forEach((pg) => (pg.host = host));
+    const host = { confirm: () => cbs.current.onDoubleTap?.(), action: (a: string) => cbs.current.onAction?.(a) };
+    const s = st.current;
+    s.picture = s.pages.hero as HeroPage;
+    [...Object.values(s.pages), s.focus].forEach((pg) => (pg.host = host));
   }, []);
 
   const n = () => st.current.keys.length;
@@ -153,6 +160,12 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
         const scene = parseScene(payload);
         const s = st.current;
         const first = !s.scene;
+        // The hero slot is the Mac picture, or the focus card the speaker draws itself.
+        const heroPage = scene.heroKind === "focus" ? s.focus : (s.picture ?? s.pages.hero);
+        if (s.pages.hero !== heroPage) {
+          s.pages.hero = heroPage;
+          if (s.scene) heroPage.onEnter();
+        }
         const keys = scene.pages.filter((k) => s.pages[k]);
         const currentKey = s.keys[s.settled];
         if (keys.join() !== s.keys.join()) {
@@ -218,7 +231,7 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
         .map((k, i) => ({ k, d: n() === 1 ? 0 : delta(i) }))
         .filter((e) => Math.abs(e.d) < 0.999)
         .sort((a, b) => a.d - b.d);
-      const hero = s.pages.hero as HeroPage;
+      const hero = s.pages.hero as HeroPage | FocusPage;
       const comp = s.pages.companion as CompanionPage;
       hero.setActive(order.some((e) => e.k === "hero"));
       comp.setActive(order.some((e) => e.k === "companion"));

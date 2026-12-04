@@ -224,9 +224,44 @@ const SPEC_CAPY: CharacterSpec = CharacterSpec {
     idle: &["佛系发呆中…", "顶着橘子放空", "一切都会好的", "泡汤休息中…"],
 };
 
+// ---------------------------------------------------------------------------
+// Buddy: which character every layout uses (independent of the layout)
+// ---------------------------------------------------------------------------
+
+static BUDDY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Sets the buddy from settings (`lulu`, `doujie`, `mochi`, `capy`); unknown keys fall back to lulu.
+pub fn set_buddy(key: &str) {
+    let i = ALL_SPECS.iter().position(|s| char_key(s.id) == key).unwrap_or(0);
+    BUDDY.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn buddy_spec() -> &'static CharacterSpec {
+    ALL_SPECS[(BUDDY.load(std::sync::atomic::Ordering::Relaxed) as usize).min(ALL_SPECS.len() - 1)]
+}
+
+pub fn buddy_key() -> &'static str {
+    char_key(buddy_spec().id)
+}
+
+pub fn buddy_name() -> &'static str {
+    char_name(buddy_spec().id)
+}
+
+/// Sticker of the buddy in a state, as a data URI for SVG layouts.
+pub fn buddy_sticker(status: AgentStatus) -> &'static str {
+    sticker_uri(buddy_spec().id, status)
+}
+
+/// The buddy's own accent colour and its deeper "needs you" shade.
+pub fn buddy_accent() -> (&'static str, &'static str) {
+    let p = &buddy_spec().palette;
+    (p.accent, p.waiting_bg)
+}
+
 fn spec_for(theme: EInkTheme) -> Option<&'static CharacterSpec> {
     match theme {
-        EInkTheme::Lulu => Some(&SPEC_LULU),
+        EInkTheme::Lulu => Some(buddy_spec()),
         EInkTheme::Doujie => Some(&SPEC_DOUJIE),
         EInkTheme::MochiCat => Some(&SPEC_MOCHI),
         EInkTheme::Capybara => Some(&SPEC_CAPY),

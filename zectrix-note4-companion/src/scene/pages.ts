@@ -29,18 +29,18 @@ import {
 
 export const W = 800;
 export const H = 480;
-const FONT = `-apple-system, "PingFang SC", "Helvetica Neue", "Noto Sans CJK SC", sans-serif`;
+export const FONT = `-apple-system, "PingFang SC", "Helvetica Neue", "Noto Sans CJK SC", sans-serif`;
 
-type Ctx = CanvasRenderingContext2D;
+export type Ctx = CanvasRenderingContext2D;
 
-function font(ctx: Ctx, size: number, weight: 400 | 500 | 700, color: string) {
+export function font(ctx: Ctx, size: number, weight: 400 | 500 | 700, color: string) {
   ctx.font = `${weight} ${size}px ${FONT}`;
   ctx.fillStyle = color;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
 }
 
-function fit(ctx: Ctx, s: string, max: number) {
+export function fit(ctx: Ctx, s: string, max: number) {
   if (!s) return "";
   if (ctx.measureText(s).width <= max) return s;
   let lo = 0;
@@ -53,13 +53,13 @@ function fit(ctx: Ctx, s: string, max: number) {
   return s.slice(0, lo) + "…";
 }
 
-function text(ctx: Ctx, s: string, x: number, y: number, max: number, align: CanvasTextAlign = "left") {
+export function text(ctx: Ctx, s: string, x: number, y: number, max: number, align: CanvasTextAlign = "left") {
   ctx.textAlign = align;
   ctx.fillText(fit(ctx, s, max), x, y);
   ctx.textAlign = "left";
 }
 
-function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
+export function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
@@ -71,7 +71,7 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 }
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
-function hhmm(unix: number) {
+export function hhmm(unix: number) {
   const d = new Date(unix * 1000);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
@@ -104,7 +104,7 @@ function agentColor(agent: string, p: Palette): RGBA {
 }
 
 /** Odometer number centred on cx (current ctx.font): digits roll as the value glides. */
-function odometer(ctx: Ctx, value: number, cx: number, baseline: number, size: number, color: RGBA, alpha: number) {
+export function odometer(ctx: Ctx, value: number, cx: number, baseline: number, size: number, color: RGBA, alpha: number) {
   const v = Math.max(0, value);
   const digits = Math.max(1, String(Math.max(Math.round(v), Math.ceil(v))).length);
   const dw = ctx.measureText("0").width;
@@ -145,7 +145,7 @@ export abstract class Page {
   scene!: Scene;
   pal!: Palette;
   enterAt = performance.now();
-  host: { confirm(): void } | null = null;
+  host: { confirm(): void; action(a: string): void } | null = null;
   onPress(_x: number, _y: number) {}
   onPressEnd() {}
   onHold(_x: number, _y: number) {
@@ -1024,12 +1024,13 @@ export class QuotaPage extends Page {
 // ---------------------------------------------------------------------------------------------
 
 const ORDER = ["lulu", "doujie", "mochi", "capy"];
-const COMPANION_KEY = "lx04-preview-companion";
 
 export class CompanionPage extends Page {
   private actor = new CharacterActor();
   private def: CharacterDef | null = null;
-  private override = localStorage.getItem(COMPANION_KEY);
+  /** Our own pick until the Mac echoes it back as the buddy. */
+  private override: string | null = null;
+  private overrideAt = 0;
   private line = "";
   private lineAt = 0;
   private nextLineAt = 0;
@@ -1057,7 +1058,8 @@ export class CompanionPage extends Page {
   }
 
   protected onBind(s: Scene, animate: boolean) {
-    const id = this.override && s.characters[this.override] ? this.override : s.companion;
+    if (this.override && (this.override === s.buddy || performance.now() - this.overrideAt > 10000)) this.override = null;
+    const id = this.override && s.characters[this.override] ? this.override : s.characters[s.buddy] ? s.buddy : s.companion;
     const next = s.characters[id];
     if (!next) {
       this.def = null;
@@ -1195,7 +1197,8 @@ export class CompanionPage extends Page {
       const next = ORDER[(idx + k) % ORDER.length];
       if (this.scene.characters[next]) {
         this.override = next;
-        localStorage.setItem(COMPANION_KEY, next);
+        this.overrideAt = performance.now();
+        this.host?.action(`buddy:${next}`);
         break;
       }
     }

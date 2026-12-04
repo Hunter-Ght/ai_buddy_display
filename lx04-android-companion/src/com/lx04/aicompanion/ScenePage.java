@@ -52,6 +52,8 @@ abstract class ScenePage extends View {
     /** What a page can ask of its host. */
     interface Host {
         void requestRefresh();
+
+        void sendAction(String action);
     }
 
     protected Host host;

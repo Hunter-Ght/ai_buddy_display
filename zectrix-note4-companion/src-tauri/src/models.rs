@@ -73,7 +73,13 @@ pub enum EInkTheme {
     EditorialLock,
     /// Handwritten note from the agent: one plain sentence with greeting and signature.
     Note,
-    /// 噜噜 keeps you company: full-color character sticker + speech bubble + quota bars.
+    /// 焦点卡: the speaker draws it natively — one big card for whatever matters most right now
+    /// (waiting / failed / low quota / just done / running / idle), the buddy living on the card,
+    /// other jobs on the side and quota rings below. Scene changes are animations, not layouts.
+    FocusCard,
+    /// 伙伴舞台: the chosen buddy (`Settings::buddy`) as a full-color sticker + speech bubble +
+    /// quota bars. Kept under the old `lulu` key; the three variants below are legacy keys that
+    /// migrate to this theme plus a buddy on load.
     Lulu,
     /// 豆姐 keeps you company: full-color character sticker + speech bubble + quota bars.
     Doujie,
@@ -131,11 +137,9 @@ pub enum EInkTheme {
 
 impl EInkTheme {
     /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 42] = [
+    pub const ALL: [EInkTheme; 40] = [
+        EInkTheme::FocusCard,
         EInkTheme::Lulu,
-        EInkTheme::Doujie,
-        EInkTheme::Capybara,
-        EInkTheme::MochiCat,
         EInkTheme::EditorialSwiss,
         EInkTheme::BraunHardware,
         EInkTheme::PaperZen,
@@ -175,7 +179,7 @@ impl EInkTheme {
         EInkTheme::DotMatrix,
         EInkTheme::Broadsheet,
     ];
-    pub const FEATURED_COUNT: usize = 16;
+    pub const FEATURED_COUNT: usize = 14;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -198,6 +202,7 @@ impl EInkTheme {
     /// Background color used to seamlessly match every theme onto the 800x480 IPS canvas.
     pub fn backdrop_rgb(self) -> (u8, u8, u8) {
         match self {
+            EInkTheme::FocusCard => (0xF2, 0xF4, 0xF8),
             EInkTheme::Lulu => (0xFF, 0xFB, 0xF2),
             EInkTheme::Doujie => (0xFC, 0xF8, 0xF6),
             EInkTheme::MochiCat => (0xFB, 0xF8, 0xF0),
@@ -234,7 +239,8 @@ impl EInkTheme {
             EInkTheme::LiveActivity => "实时活动",
             EInkTheme::EditorialLock => "杂志锁屏",
             EInkTheme::Note => "便签",
-            EInkTheme::Lulu => "噜噜",
+            EInkTheme::FocusCard => "焦点卡",
+            EInkTheme::Lulu => "伙伴舞台",
             EInkTheme::Doujie => "豆姐",
             EInkTheme::MochiCat => "奶牛猫团子",
             EInkTheme::Capybara => "佛系水豚",
@@ -281,6 +287,7 @@ impl EInkTheme {
             EInkTheme::LiveActivity => "live_activity",
             EInkTheme::EditorialLock => "editorial_lock",
             EInkTheme::Note => "note",
+            EInkTheme::FocusCard => "focus_card",
             EInkTheme::Lulu => "lulu",
             EInkTheme::Doujie => "doujie",
             EInkTheme::MochiCat => "mochi_cat",
@@ -829,6 +836,13 @@ pub struct Settings {
     pub connection_mode: ConnectionMode,
     pub auto_connect: bool,
     pub theme: EInkTheme,
+    /// The companion character shown by every layout that has one (`lulu`, `doujie`, `mochi`,
+    /// `capy`). Independent of the layout so any layout can host any buddy.
+    #[serde(default = "default_buddy")]
+    pub buddy: String,
+    /// Light / dark for layouts the speaker draws itself; `auto` darkens during the night window.
+    #[serde(default)]
+    pub color_scheme: ColorScheme,
     #[serde(default)]
     pub display_color_mode: DisplayColorMode,
     pub image_format: EInkImageFormat,
@@ -859,6 +873,33 @@ pub struct Settings {
     pub gallery: GallerySettings,
 }
 
+/// Buddy keys in picker order.
+pub const BUDDIES: [&str; 4] = ["lulu", "doujie", "mochi", "capy"];
+
+fn default_buddy() -> String {
+    "lulu".into()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorScheme {
+    /// Light by day, dark during the night window.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+impl ColorScheme {
+    pub fn key(self) -> &'static str {
+        match self {
+            ColorScheme::Auto => "auto",
+            ColorScheme::Light => "light",
+            ColorScheme::Dark => "dark",
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -869,7 +910,9 @@ impl Default for Settings {
             usb_auto_launch: true,
             connection_mode: ConnectionMode::Auto,
             auto_connect: true,
-            theme: EInkTheme::Lulu,
+            theme: EInkTheme::FocusCard,
+            buddy: default_buddy(),
+            color_scheme: ColorScheme::Auto,
             display_color_mode: DisplayColorMode::VividColor,
             image_format: EInkImageFormat::Gray16,
             lx04_brightness: 82,
@@ -921,6 +964,9 @@ impl Settings {
                 if parsed.host_name.trim().is_empty() {
                     parsed.host_name = default_mac_host_name();
                 }
+                if parsed.migrate_buddy_theme() {
+                    let _ = parsed.save();
+                }
                 return parsed;
             }
         }
@@ -937,6 +983,25 @@ impl Settings {
         std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
         std::fs::rename(tmp, path)?;
         Ok(())
+    }
+
+    /// The old per-character themes become 伙伴舞台 + that buddy. Returns true when changed.
+    pub fn migrate_buddy_theme(&mut self) -> bool {
+        let buddy = match self.theme {
+            EInkTheme::Doujie => "doujie",
+            EInkTheme::MochiCat => "mochi",
+            EInkTheme::Capybara => "capy",
+            _ => {
+                if !BUDDIES.contains(&self.buddy.as_str()) {
+                    self.buddy = default_buddy();
+                    return true;
+                }
+                return false;
+            }
+        };
+        self.theme = EInkTheme::Lulu;
+        self.buddy = buddy.into();
+        true
     }
 
     pub fn is_provider_enabled(&self, id: &str) -> bool {

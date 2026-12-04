@@ -43,6 +43,9 @@ fn main() -> anyhow::Result<()> {
     let ctx = RenderContext { page, theme, anim_frame: 0, now_ts: now, device: DeviceState::default(),
         tasks: demo_tasks(now, scenario), active_quotas: vec![q("codex", "Codex", 62.0, Some(71.0)), q("claude_code", "Claude Code", 12.0, Some(64.0)), q("antigravity", "Antigravity", 100.0, None)],
         gift_card: GiftCardConfig::default(), demo_mode: false };
+    if let Ok(b) = std::env::var("BUDDY") {
+        zectrix_note4_companion_lib::renderer::mascot::set_buddy(&b);
+    }
     let r = EInkRenderer::default_with_bundled_fonts(None);
     std::fs::write(&args[2], r.render_png(&ctx)?)?;
     Ok(())

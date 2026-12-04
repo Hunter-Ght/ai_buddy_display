@@ -29,9 +29,17 @@ async fn main() {
     tokio::spawn(async move {
         axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
     });
+    let kick = Arc::new(tokio::sync::Notify::new());
+    let kick_rx = kick.clone();
     tokio::spawn(async move {
         while let Some(ev) = rx.recv().await {
             println!("inbound: {ev:?}");
+            let s = format!("{ev:?}");
+            if let Some(i) = s.find("buddy:") {
+                let key: String = s[i + 6..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                zectrix_note4_companion_lib::renderer::mascot::set_buddy(&key);
+                kick.notify_one();
+            }
         }
     });
     println!("serving on {port}, theme {}", theme.key());
@@ -48,6 +56,36 @@ async fn main() {
             task("t3", "Antigravity", "读取 agy 额度 buckets", AgentStatus::Done, now - 12000, Some(now - 10100)),
         ];
         if st == AgentStatus::Idle { tasks.retain(|t| t.status != AgentStatus::Idle); }
+        // Focus card: walk through every scene of the card instead.
+        let mut low = 12.0;
+        if theme == EInkTheme::FocusCard {
+            let f = |id: &str, agent: &str, ws: &str, title: &str, detail: &str, st: AgentStatus, age: i64, ack: bool| {
+                let mut t = task(id, agent, title, st, now - age, matches!(st, AgentStatus::Done | AgentStatus::Error).then_some(now - 20));
+                t.workspace = ws.into();
+                t.detail = detail.into();
+                t.updated_at = if t.finished_at.is_some() { now - 20 } else { now - 90 };
+                t.acknowledged = ack;
+                t
+            };
+            let step = i % 7;
+            tasks = vec![
+                f("scene", "Codex", "ai_display", "重构 scene 渲染", "", AgentStatus::Working, 1260, false),
+                f("api", "Codex", "api", "补单元测试", "", AgentStatus::Working, 420, false),
+                f("report", "Cindy", "", "整理周报", "", AgentStatus::Done, 3600, true),
+            ];
+            match step {
+                1 => tasks.insert(0, f("blog", "Codex", "blog", "登录跳转要改成新路由吗？", "已改 3 个文件，等你决定", AgentStatus::Waiting, 300, false)),
+                2 => {
+                    tasks.insert(0, f("blog", "Codex", "blog", "登录跳转要改成新路由吗？", "已改 3 个文件，等你决定", AgentStatus::Waiting, 300, false));
+                    tasks.insert(0, f("ask", "Claude Code", "cindy", "可以执行 npm install 吗？", "", AgentStatus::Waiting, 200, false));
+                }
+                3 => tasks.insert(0, f("e2e", "Antigravity", "", "跑 e2e 测试", "checkout.spec 超时，login.spec 断言失败", AgentStatus::Error, 900, false)),
+                4 => low = 6.0,
+                5 => tasks[2] = f("report2", "Cindy", "", "周报整理好啦", "", AgentStatus::Done, 360, false),
+                6 => tasks.truncate(0),
+                _ => {}
+            }
+        }
         let quotas = vec![
             ProviderQuota { id: "codex".into(), name: "Codex".into(), short_name: "CDX".into(), active: true, installed: true, logged_in: true, plan: Some("PLUS".into()),
                 primary: Some(QuotaWindow { label: "5h".into(), remaining_percent: 84.0 - (i % 5) as f32 * 9.0, resets_at: Some(now + 7400) }),
@@ -55,20 +93,22 @@ async fn main() {
             ProviderQuota { id: "antigravity".into(), name: "Antigravity".into(), short_name: "AGY".into(), active: true, installed: true, logged_in: true, plan: None,
                 primary: Some(QuotaWindow { label: "Gemini".into(), remaining_percent: 100.0, resets_at: Some(now + 600000) }), secondary: None, extra_note: None, updated_at: now, status_reason: "".into() },
             ProviderQuota { id: "claude_code".into(), name: "Claude Code".into(), short_name: "CC".into(), active: true, installed: true, logged_in: true, plan: Some("MAX".into()),
-                primary: Some(QuotaWindow { label: "5h".into(), remaining_percent: 12.0, resets_at: Some(now + 2100) }),
+                primary: Some(QuotaWindow { label: "5h".into(), remaining_percent: low, resets_at: Some(now + 2100) }),
                 secondary: Some(QuotaWindow { label: "7d".into(), remaining_percent: 64.0, resets_at: Some(now + 200000) }), extra_note: None, updated_at: now, status_reason: "".into() },
         ];
         let ctx = RenderContext { page: PageKind::Overview, theme, anim_frame: 0, now_ts: now, device: DeviceState::default(),
             tasks, active_quotas: quotas, gift_card: GiftCardConfig::default(), demo_mode: true };
         let r = renderer.clone();
         let out = tokio::task::spawn_blocking(move || {
-            zectrix_note4_companion_lib::scene::build(&ctx, &r, DisplayColorMode::VividColor, None, None, serde_json::json!({"sound": true, "volume": 60, "dnd": null, "night": std::env::var("HARNESS_NIGHT").ok().map(|_| serde_json::json!([0, 24]))}))
+            zectrix_note4_companion_lib::scene::build(&ctx, &r, DisplayColorMode::VividColor, None, None, serde_json::json!({"sound": true, "volume": 60, "dnd": null, "night": std::env::var("HARNESS_NIGHT").ok().map(|_| serde_json::json!([0, 24])), "scheme": std::env::var("HARNESS_SCHEME").unwrap_or_else(|_| "auto".into())}))
         }).await.unwrap().unwrap();
         let hero = out.layers[0].1.clone();
         srv.publish_frame(hero, "overview", theme.key()).await;
         let changed = srv.publish_scene(out.json, out.layers, out.fingerprint).await;
         println!("state {:?} published (changed={changed})", st);
-        i += 1;
-        tokio::time::sleep(std::time::Duration::from_secs(cycle)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(cycle)) => { i += 1; }
+            _ = kick_rx.notified() => {}
+        }
     }
 }

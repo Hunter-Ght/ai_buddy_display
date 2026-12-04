@@ -320,13 +320,21 @@ final class CharacterActor {
 
     /** Sets character and state; a state change plays a transition (hop, burst or shake). */
     void setCharacter(Scene.CharacterDef d, String newState, boolean animateChange) {
+        setCharacter(d, newState, animateChange, newState);
+    }
+
+    /**
+     * Like {@link #setCharacter(Scene.CharacterDef, String, boolean)} but draws the sticker of
+     * {@code spriteState} (e.g. an awake face while behaving "idle" in daytime).
+     */
+    void setCharacter(Scene.CharacterDef d, String newState, boolean animateChange, String spriteState) {
         if (d == null) {
             def = null;
             sprite = null;
             return;
         }
         boolean charChanged = def == null || !def.id.equals(d.id);
-        String nextSprite = d.spriteFor(newState);
+        String nextSprite = d.spriteFor(spriteState);
         groundShadow = !"doujie".equals(d.id);
         def = d;
         if (nextSprite != null) {
@@ -364,6 +372,31 @@ final class CharacterActor {
                 react(newState);
             }
         }
+    }
+
+    /** Drops any carry / fall / pet in progress (e.g. when the character is swapped). */
+    void resetPose() {
+        carrying = false;
+        falling = false;
+        petting = false;
+        fallVy = 0f;
+        offX.snap(0f);
+        offY.snap(0f);
+        held.snap(0f);
+        dangle.snap(0f);
+        press.snap(0f);
+        hop.snap(0f);
+        squash.snap(0f);
+        particles.clear();
+    }
+
+    /** Offset of a carry in progress (virtual px), for throwing the character off the page. */
+    float carryX() {
+        return offX.value;
+    }
+
+    float carryY() {
+        return offY.value;
     }
 
     String currentState() {

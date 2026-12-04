@@ -32,8 +32,10 @@ import {
 } from "lucide-react";
 import { Lx04Toolbox } from "./Lx04Toolbox";
 import { PAGE_LABELS, ScenePreview, ScenePreviewHandle } from "./scene/ScenePreview";
+import { BUDDY_OPTIONS, BuddyPicker } from "./BuddyPicker";
 import type {
   AppSnapshot,
+  Buddy,
   ConnectionMode,
   DisplayColorMode,
   EInkTheme,
@@ -56,31 +58,17 @@ type StudioSubTab = "gallery" | "gift";
 
 const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; color?: boolean }[] = [
   {
+    id: "focus_card",
+    title: "焦点卡",
+    en: "Focus Card",
+    sub: "一张大卡讲清最要紧的事 · 伙伴住在卡上 · 等你/出错/完成都有专属动画",
+    color: true,
+  },
+  {
     id: "lulu",
-    title: "噜噜",
-    en: "Lulu",
-    sub: "全彩 5 态萌系表情 + 暖色手帐气泡陪你写代码",
-    color: true,
-  },
-  {
-    id: "doujie",
-    title: "豆姐",
-    en: "Doujie",
-    sub: "全彩 5 态灵动表情 · 盯屏确认样样稳",
-    color: true,
-  },
-  {
-    id: "capybara",
-    title: "佛系水豚",
-    en: "Capybara",
-    sub: "3D 黏土全彩顶橘子水豚 · 戴眼镜干活 · 治愈电量条",
-    color: true,
-  },
-  {
-    id: "mochi_cat",
-    title: "奶牛猫团子",
-    en: "Mochi Cat",
-    sub: "手帐粗线稿全彩小猫 · 5 态萌表情 + 霞鹜文楷气泡",
+    title: "伙伴舞台",
+    en: "Buddy Stage",
+    sub: "伙伴全彩大图 + 气泡 + 额度条 · 上面选谁就是谁",
     color: true,
   },
   {
@@ -325,8 +313,8 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
   },
 ];
 
-/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (16 curated flagship themes). */
-const FEATURED_THEME_COUNT = 16;
+/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (14 curated flagship themes). */
+const FEATURED_THEME_COUNT = 14;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },
@@ -656,6 +644,45 @@ export default function App() {
     giftDraft.signature,
     giftDraft.photo_base64,
   ]);
+
+  const currentBuddy = snap?.settings.buddy;
+  useEffect(() => {
+    // Thumbnails of buddy layouts follow the buddy (also when it was changed on the speaker).
+    if (!currentBuddy) return;
+    invoke<Record<string, string>>("get_theme_thumbnails")
+      .then(setThemeThumbs)
+      .catch(() => undefined);
+  }, [currentBuddy]);
+
+  const handleBuddy = async (buddy: Buddy, quiet = false) => {
+    try {
+      const updated = await invoke<AppSnapshot>("set_buddy", { buddy });
+      setSnap(updated);
+      if (!quiet) showToast(`伙伴换成「${BUDDY_OPTIONS.find((b) => b.id === buddy)?.name ?? buddy}」，所有版式一起换`);
+    } catch (e) {
+      showToast(`切换伙伴失败：${String(e)}`);
+    }
+  };
+
+  const [sceneRefreshRevision, setSceneRefreshRevision] = useState(0);
+
+  const handlePreviewAction = (action: string) => {
+    if (action.startsWith("buddy:")) {
+      void handleBuddy(action.slice(6) as Buddy, true);
+    } else if (action.startsWith("ack:")) {
+      const [, state, timestamp, ...idParts] = action.split(":");
+      invoke<AppSnapshot>("acknowledge_task", {
+        id: idParts.join(":"),
+        state,
+        updatedAt: Number(timestamp),
+      })
+        .then((updated) => {
+          setSnap(updated);
+          setSceneRefreshRevision((revision) => revision + 1);
+        })
+        .catch(() => showToast("标记已读失败，请重试"));
+    }
+  };
 
   const updateSettings = async (patch: Partial<Settings>, msg?: string) => {
     if (!snap) return;
@@ -1346,6 +1373,26 @@ export default function App() {
     );
   };
 
+  const renderBuddyPicker = () => (
+    <>
+      <div className="card-subtitle-row">
+        <span className="toggle-title">伙伴与配色</span>
+        <span className="toggle-sub">伙伴和版式分开选：任何带角色的版式都会换成你选的伙伴；在音箱上长按伙伴也能换</span>
+      </div>
+      <BuddyPicker
+        buddy={snap.settings.buddy ?? "lulu"}
+        scheme={snap.settings.color_scheme ?? "auto"}
+        onBuddy={(b) => void handleBuddy(b)}
+        onScheme={(sc) =>
+          updateSettings(
+            { color_scheme: sc },
+            sc === "auto" ? "配色：白天浅色，夜里自动变深" : sc === "light" ? "配色：一直浅色" : "配色：一直深色",
+          )
+        }
+      />
+    </>
+  );
+
   const renderThemeGallery = () => {
     const featured = THEME_OPTIONS.slice(0, FEATURED_THEME_COUNT);
     const more = THEME_OPTIONS.slice(FEATURED_THEME_COUNT);
@@ -1462,10 +1509,11 @@ export default function App() {
                         return (
                           <ScenePreview
                             ref={scenePreviewRef}
-                            refreshKey={`${snap.last_updated}|${snap.settings.theme}|${snap.gallery_count}|${snap.demo_active}`}
+                            refreshKey={`${snap.last_updated}|${snap.settings.theme}|${snap.settings.buddy}|${snap.settings.color_scheme}|${snap.gallery_count}|${snap.demo_active}|${sceneRefreshRevision}`}
                             onDoubleTap={handleConfirmKey}
                             onVerticalSwipe={(dir) => handleCycleTheme(dir)}
                             onPageChange={handleScenePageChange}
+                            onAction={handlePreviewAction}
                           />
                         );
                       }
@@ -1945,8 +1993,9 @@ export default function App() {
                   )}
                 </div>
                 <p className="card-desc">
-                  前 4 套为小爱 LX04 专属打造的 <strong>800×480 原生全彩版式</strong>，后面完整保留 34 套高审美经典版式。也可以直接<strong>在音箱屏幕上上下滑动</strong>随手换皮肤！
+                  前 2 套为小爱 LX04 专属打造的 <strong>800×480 原生全彩版式</strong>（焦点卡由音箱本地绘制动画），后面完整保留 38 套高审美经典版式。也可以直接<strong>在音箱屏幕上上下滑动</strong>随手换皮肤！
                 </p>
+                {renderBuddyPicker()}
                 {renderThemeGallery()}
               </div>
             </>
@@ -1956,14 +2005,15 @@ export default function App() {
             <>
               <div className="card">
                 <div className="card-header">
-                  <div className="card-title">LX04 彩屏审美画廊（38 套实时联动）</div>
+                  <div className="card-title">LX04 彩屏审美画廊（40 套实时联动）</div>
                   <button className="btn" onClick={() => handleCycleTheme(1)}>
                     轮换下一套
                   </button>
                 </div>
                 <p className="card-desc">
-                  4 套 LX04 原生全彩 IPS 主题 + 34 套经典高审美版式。Mac 软件、顶部菜单栏、小爱触屏上下滑动三端实时同步。
+                  焦点卡、伙伴舞台 2 套 LX04 原生全彩版式 + 38 套经典高审美版式。Mac 软件、顶部菜单栏、小爱触屏上下滑动三端实时同步。
                 </p>
+                {renderBuddyPicker()}
                 {renderThemeGallery()}
 
                 <div className="toggle-row" style={{ marginTop: 8 }}>

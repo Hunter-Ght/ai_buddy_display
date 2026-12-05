@@ -41,8 +41,22 @@ export function font(ctx: Ctx, size: number, weight: 400 | 500 | 700, color: str
   ctx.textBaseline = "alphabetic";
 }
 
+// Cut text is remembered per font / width: the same headline is drawn 30 times a second, and
+// measuring long Chinese lines every frame was most of a frame's cost.
+const fitCache = new Map<string, string>();
+
 export function fit(ctx: Ctx, s: string, max: number) {
   if (!s) return "";
+  const key = `${ctx.font}\u0001${max}\u0001${s}`;
+  const hit = fitCache.get(key);
+  if (hit !== undefined) return hit;
+  const out = fitUncached(ctx, s, max);
+  if (fitCache.size > 256) fitCache.clear();
+  fitCache.set(key, out);
+  return out;
+}
+
+function fitUncached(ctx: Ctx, s: string, max: number) {
   if (ctx.measureText(s).width <= max) return s;
   let lo = 0;
   let hi = s.length;
@@ -172,6 +186,27 @@ export abstract class Page {
     this.scene = s;
     this.pal = s.palette;
     this.onBind(s, animate);
+    this.staticMaybeAnimating();
+  }
+
+  // Layered drawing (same as the speaker's ScenePage): pages that support it draw their static
+  // parts once into a cached canvas (pass 1) and only the live parts every frame (pass 2);
+  // pass 0 draws everything, used whenever a static part is animating.
+  pass: 0 | 1 | 2 = 0;
+  /** Set by the page in pass 0 / 1: a static part is animating right now. */
+  staticBusy = true;
+  staticVersion = 1;
+  layered() {
+    return false;
+  }
+  /** Static content changed (a label, a minute): re-cache, no animation implied. */
+  staticDirty() {
+    this.staticVersion++;
+  }
+  /** Something may have started animating (new data, a touch): draw one full frame to see. */
+  staticMaybeAnimating() {
+    this.staticVersion++;
+    this.staticBusy = true;
   }
   protected onBind(_s: Scene, _animate: boolean) {}
   onEnter() {

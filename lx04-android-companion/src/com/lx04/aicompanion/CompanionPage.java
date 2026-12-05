@@ -91,8 +91,12 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
     }
 
     @Override
+    boolean layered() {
+        return true; // status text and hints are static; halo, buddy and bubble draw live
+    }
+
     long idleFrameMs() {
-        return 33L;
+        return 33L; // idle breathing at 30 fps (static parts are a GPU layer)
     }
 
     private String pick(String[] pool) {
@@ -126,6 +130,17 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
         }
         if (def != null && now > nextLineAt && !actor.isSleeping() && !actor.isPetting()) {
             say(pick(def.linesFor(scene.status.state)));
+        }
+
+        // The status strip (right, below the bubble) never overlaps the buddy or its bubble, so
+        // drawing it first, in the static layer, looks the same as drawing it last.
+        if (pass != PASS_DYNAMIC) {
+            float si = stagger(now, 2, 0L, 500L);
+            drawStatus(c, p, si);
+            staticBusy = si < 1f;
+        }
+        if (pass == PASS_STATIC) {
+            return false;
         }
 
         // Soft halo that breathes with the character.
@@ -173,10 +188,12 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
             c.restoreToCount(save);
         }
 
-        // Status strip
+        return fast;
+    }
+
+    private void drawStatus(Canvas c, Scene.Palette p, float si) {
         Scene.Status st = scene.status;
         float sy = 300f;
-        float si = stagger(now, 2, 0L, 500L);
         fill.setColor(Motion.withAlpha(p.forState(st.state), si));
         c.drawCircle(470f, sy - 7f, 8f, fill);
         setText(22f, BOLD, Motion.withAlpha(p.ink, si));
@@ -196,7 +213,6 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
             drawText(c, "轻点戳戳 · 按住摸摸 · 往上拖能拎起来", 470f, 420f, 310f);
             drawText(c, "长按空白处换一个角色", 470f, 446f, 310f);
         }
-        return fast;
     }
 
     private void markHintSeen() {

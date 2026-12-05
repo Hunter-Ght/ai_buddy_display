@@ -269,12 +269,15 @@ pub struct WorkBuddyWatcher {
     seen: HashMap<String, Seen>,
     seeded: bool,
     window: i64,
+    /// Database stamp at the last full read: unchanged → skip (a query is a sqlite3 process),
+    /// but read fully at least every 30 s so a quiet "working" session can time out.
+    last_read: Option<((u128, u64, u128, u64), std::time::Instant)>,
 }
 
 impl WorkBuddyWatcher {
     /// `root` is `~/.workbuddy`.
     pub fn new(root: PathBuf) -> Self {
-        Self { root, seen: HashMap::new(), seeded: false, window: 86_400 }
+        Self { root, seen: HashMap::new(), seeded: false, window: 86_400, last_read: None }
     }
 
     pub fn with_window(mut self, secs: i64) -> Self {
@@ -287,6 +290,15 @@ impl WorkBuddyWatcher {
         if !db.is_file() {
             return Vec::new();
         }
+        // WorkBuddy bumps the session row on every step, so an unchanged database means nothing
+        // new to read.
+        let db_stamp = crate::cindy_watcher::precise_stamp(&db);
+        if let Some((m, at)) = &self.last_read {
+            if *m == db_stamp && at.elapsed() < std::time::Duration::from_secs(30) {
+                return Vec::new();
+            }
+        }
+        self.last_read = Some((db_stamp, std::time::Instant::now()));
         let now = Utc::now().timestamp();
         let list = rows(&db, (now - self.window) * 1000);
         let keep: HashSet<&str> = list.iter().map(|r| r.id.as_str()).collect();

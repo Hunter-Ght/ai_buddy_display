@@ -548,7 +548,51 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
     }
 
     @Override
+    boolean layered() {
+        return true;
+    }
+
+    // Small live effects inside the (static) card, drawn on top in PASS_DYNAMIC from the geometry
+    // the last static draw recorded: the glint along the progress bar, the glint along the
+    // checklist bar, and the "just finished" countdown strip.
+    private boolean glintBarOn;
+    private float glintBarX;
+    private float glintBarW;
+    private int glintBarColor;
+    private boolean glintStepOn;
+    private float glintStepX;
+    private float glintStepY;
+    private float glintStepW;
+    private int glintStepColor;
+    private String countdownKey;
+
+    private void drawCardFx(Canvas c, long now) {
+        if (glintBarOn && !lowFx) {
+            float g = ((now % 2200L) / 2200f) * (glintBarW + 60f) - 30f;
+            if (g > 0f && g < glintBarW) {
+                fill.setColor(glintBarColor);
+                c.drawCircle(glintBarX + g, CARD.bottom - 29f, 4f, fill);
+            }
+        }
+        if (glintStepOn && !lowFx) {
+            float g = ((now % 2200L) / 2200f) * (glintStepW + 60f) - 30f;
+            if (g > 0f && g < glintStepW) {
+                fill.setColor(glintStepColor);
+                c.drawCircle(glintStepX + g, glintStepY, 3.5f, fill);
+            }
+        }
+        if (countdownKey != null) {
+            Long seen = freshSeenAt.get(countdownKey);
+            if (seen != null) {
+                float left = 1f - Motion.clamp((now - seen) / (float) DONE_SHOW_MS, 0f, 1f);
+                fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.6f));
+                c.drawRect(CARD.left + 22f, CARD.bottom - 4f, CARD.left + 22f + (CARD.width() - 44f) * left, CARD.bottom, fill);
+            }
+        }
+    }
+
     long idleFrameMs() {
+        // 30 fps idle: with the card in a static GPU layer a frame costs ~1 ms of main-thread work.
         return 33L;
     }
 
@@ -565,6 +609,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         if (pendingAck != null && now >= ackDeadline) {
             retryAck = pendingAck;
             pendingAck = null;
+            staticDirty();
         }
         boolean fast = false;
         float dt = lastTick == 0L ? 0.016f : Math.min(0.064f, (now - lastTick) / 1000f);
@@ -578,6 +623,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 waitShownAt = now;
             }
             refresh(isActivePage());
+            staticDirty(); // clock minutes, "waited 3 min", rotating waits
         }
 
         // Card (flip / slide / shake).
@@ -617,8 +663,13 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             fast = true;
         }
 
+        boolean cardMoving = fast;
+        if (pass == PASS_DYNAMIC && (cardMoving || btnPressed)) {
+            staticBusy = true; // started this frame: draw in full from the next one
+        }
+
         // Stacked cards behind when several jobs wait.
-        if ("wait".equals(card.scene) && card.dots > 1 && flipAt < 0L) {
+        if (pass != PASS_DYNAMIC && "wait".equals(card.scene) && card.dots > 1 && flipAt < 0L) {
             for (int i = Math.min(2, card.dots - 1); i >= 1; i--) {
                 fill.setShader(null);
                 fill.setColor(Motion.withAlpha(face.c2, i == 1 ? 0.45f : 0.22f));
@@ -630,27 +681,48 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         int save = c.save();
         c.translate(tx, 0f);
         c.scale(Math.max(0.001f, sx), 1f, CARD.centerX(), CARD.centerY());
-        drawCard(c, face, alpha, now);
+        if (pass == PASS_DYNAMIC) {
+            drawCardFx(c, now);
+        } else {
+            drawCard(c, face, alpha, now);
+        }
         drawnButton = flipAt < 0L && slideAt < 0L && shakeAt < 0L ? face.buttonKey() : null;
         // The buddy lives on the card (clipped to it), and flips with it.
-        clip.reset();
-        clip.addRoundRect(CARD, 22f, 22f, Path.Direction.CW);
-        int s2 = c.save();
-        c.clipPath(clip);
-        fast |= drawActor(c, now);
-        c.restoreToCount(s2);
+        if (pass != PASS_STATIC) {
+            clip.reset();
+            clip.addRoundRect(CARD, 22f, 22f, Path.Direction.CW);
+            int s2 = c.save();
+            c.clipPath(clip);
+            fast |= drawActor(c, now);
+            c.restoreToCount(s2);
+        }
         c.restoreToCount(save);
 
-        fast |= drawSide(c, now);
-        fast |= drawRings(c, now, dt);
-        fast |= drawSaying(c, now);
-        if (wheelOpen || holdPending) {
-            fast |= drawWheel(c, now);
+        // Side list and rings sit beside / below the card, clear of the buddy.
+        boolean sideMoving = false;
+        if (pass != PASS_DYNAMIC) {
+            sideMoving = drawSide(c, now);
+            sideMoving |= drawRings(c, now, dt);
+            fast |= sideMoving;
+        } else {
+            drawRingsFx(c, now);
+        }
+        if (pass != PASS_STATIC) {
+            fast |= drawSaying(c, now);
+            if (wheelOpen || holdPending) {
+                fast |= drawWheel(c, now);
+            }
+        }
+        if (pass != PASS_DYNAMIC) {
+            staticBusy = cardMoving || sideMoving || btnPressed;
         }
         return fast;
     }
 
     private void drawCard(Canvas c, Card k, float alpha, long now) {
+        glintBarOn = false;
+        glintStepOn = false;
+        countdownKey = null;
         if (shader == null || shaderC1 != k.c1 || shaderC2 != k.c2) {
             shader = new LinearGradient(CARD.left, CARD.top, CARD.right, CARD.bottom, k.c1, k.c2, Shader.TileMode.CLAMP);
             shaderC1 = k.c1;
@@ -731,9 +803,13 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             fill.setColor(Motion.withAlpha(0xFFFFFFFF, alpha));
             c.drawRoundRect(r, 5f, 5f, fill);
             // A soft glint travelling along the bar: it's alive.
+            glintBarOn = true;
+            glintBarX = x;
+            glintBarW = w;
+            glintBarColor = Motion.withAlpha(k.c1, 0.55f * alpha);
             float g = ((now % 2200L) / 2200f) * (w + 60f) - 30f;
-            if (!lowFx && g > 0f && g < w) {
-                fill.setColor(Motion.withAlpha(k.c1, 0.55f * alpha));
+            if (pass == PASS_ALL && !lowFx && g > 0f && g < w) {
+                fill.setColor(glintBarColor);
                 c.drawCircle(x + g, CARD.bottom - 29f, 4f, fill);
             }
         } else if (k.button != null) {
@@ -766,9 +842,12 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         if ("done".equals(k.scene) && k == card) {
             Long seen = freshSeenAt.get(k.action);
             if (seen != null) {
-                float left = 1f - Motion.clamp((now - seen) / (float) DONE_SHOW_MS, 0f, 1f);
-                fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.6f * alpha));
-                c.drawRect(CARD.left + 22f, CARD.bottom - 4f, CARD.left + 22f + (CARD.width() - 44f) * left, CARD.bottom, fill);
+                countdownKey = k.action;
+                if (pass == PASS_ALL) {
+                    float left = 1f - Motion.clamp((now - seen) / (float) DONE_SHOW_MS, 0f, 1f);
+                    fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.6f * alpha));
+                    c.drawRect(CARD.left + 22f, CARD.bottom - 4f, CARD.left + 22f + (CARD.width() - 44f) * left, CARD.bottom, fill);
+                }
             }
         }
     }
@@ -810,11 +889,16 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 fill.setColor(Motion.withAlpha(0xFFFFFFFF, alpha));
                 c.drawRoundRect(r, 3f, 3f, fill);
             }
-            if ("run".equals(k.scene) && !lowFx && w > 0f) {
+            if ("run".equals(k.scene) && w > 0f) {
                 // A soft glint travelling along the finished part: it's alive.
+                glintStepOn = true;
+                glintStepX = x;
+                glintStepY = y + 3f;
+                glintStepW = w;
+                glintStepColor = Motion.withAlpha(k.c1, 0.6f * alpha);
                 float g = ((now % 2200L) / 2200f) * (w + 60f) - 30f;
-                if (g > 0f && g < w) {
-                    fill.setColor(Motion.withAlpha(k.c1, 0.6f * alpha));
+                if (pass == PASS_ALL && !lowFx && g > 0f && g < w) {
+                    fill.setColor(glintStepColor);
                     c.drawCircle(x + g, y + 3f, 3.5f, fill);
                 }
             }
@@ -956,7 +1040,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             float x = 18f + i * (cw + gap);
             boolean low = ring.pct <= LOW_QUOTA;
             r.set(x, top, x + cw, top + 100f);
-            if (low) {
+            if (low && pass == PASS_ALL) {
                 float pulse = 0.5f + 0.5f * (float) Math.sin(now / 1600f * 2 * Math.PI);
                 stroke.setStrokeWidth(4f);
                 stroke.setColor(Motion.withAlpha(kErr, 0.35f * pulse));
@@ -983,6 +1067,27 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             drawText(c, ring.sub, x + 82f, top + 66f, cw - 92f);
         }
         return fast;
+    }
+
+    /** The low-quota glow around a ring (outside the ring's panel, so drawing it on top is the same). */
+    private void drawRingsFx(Canvas c, long now) {
+        int n = rings.size();
+        if (n == 0) {
+            return;
+        }
+        float gap = 10f;
+        float cw = (764f - gap * (n - 1)) / n;
+        float top = 364f;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(now / 1600f * 2 * Math.PI);
+        for (int i = 0; i < n; i++) {
+            if (rings.get(i).pct > LOW_QUOTA) {
+                continue;
+            }
+            float x = 18f + i * (cw + gap);
+            stroke.setStrokeWidth(4f);
+            stroke.setColor(Motion.withAlpha(kErr, 0.35f * pulse));
+            c.drawRoundRect(x - 2f, top - 2f, x + cw + 2f, top + 102f, 18f, 18f, stroke);
+        }
     }
 
     private boolean drawSaying(Canvas c, long now) {
@@ -1356,11 +1461,29 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
 
     // ---- text helpers -----------------------------------------------------------------------
 
+    /** Line breaks, remembered per text / width / font (the card redraws 20 times a second). */
+    private final java.util.HashMap<String, List<String>> wrapCache = new java.util.HashMap<>();
+
     private List<String> wrap(String s, float maxW, int maxLines) {
-        List<String> out = new ArrayList<>();
         if (s == null || maxLines <= 0) {
-            return out;
+            return new ArrayList<>();
         }
+        String key = s + '\u0001' + maxW + '\u0001' + maxLines + '\u0001' + text.getTextSize()
+                + '\u0001' + System.identityHashCode(text.getTypeface());
+        List<String> hit = wrapCache.get(key);
+        if (hit != null) {
+            return hit;
+        }
+        List<String> out = wrapUncached(s, maxW, maxLines);
+        if (wrapCache.size() > 48) {
+            wrapCache.clear();
+        }
+        wrapCache.put(key, out);
+        return out;
+    }
+
+    private List<String> wrapUncached(String s, float maxW, int maxLines) {
+        List<String> out = new ArrayList<>();
         String rest = s.trim();
         while (!rest.isEmpty() && out.size() < maxLines) {
             int n = text.breakText(rest, true, maxW, null);

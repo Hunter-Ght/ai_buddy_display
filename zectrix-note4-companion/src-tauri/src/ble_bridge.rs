@@ -149,6 +149,10 @@ impl Tunnel {
 pub enum BleStatus {
     Off,
     Searching,
+    /// No speaker has connected over USB / Wi-Fi yet, so there is nothing to look for.
+    NotPaired,
+    /// Speakers are nearby, but none this Mac has paired with.
+    OnlyStrangers,
     Connected(String),
     Unavailable(String),
 }
@@ -157,16 +161,39 @@ impl BleStatus {
     pub fn label(&self) -> String {
         match self {
             BleStatus::Off => "未开启".into(),
-            BleStatus::Searching => "正在寻找音箱…".into(),
+            BleStatus::Searching => "正在寻找配对过的音箱…".into(),
+            BleStatus::NotPaired => "还没配对音箱：先用 USB 或 Wi-Fi 连一次，就会自动配对".into(),
+            BleStatus::OnlyStrangers => "附近只有没配对过的音箱（不会连别人的音箱）".into(),
             BleStatus::Connected(name) => format!("已连上 {name}"),
             BleStatus::Unavailable(why) => format!("不可用：{why}"),
         }
     }
 }
 
-/// Runs the bridge while `enabled` is true: find the speaker, connect, tunnel, and start over
-/// when the link drops. Turning `enabled` off disconnects.
-pub async fn run(port: u16, mut enabled: watch::Receiver<bool>, status: watch::Sender<BleStatus>) {
+/// Company id of the manufacturer data that carries a speaker's pairing tag.
+pub const TAG_COMPANY_ID: u16 = 0xFFFF;
+
+/// A speaker's pairing tag: FNV-1a 64 of `"lx04-ble:" + device_id`, big-endian. The speaker
+/// advertises it (BleLink.pairingTag); this Mac learns the device id when the speaker connects
+/// over USB / Wi-Fi, so it can tell its own speaker from a colleague's before connecting.
+pub fn pairing_tag(device_id: &str) -> [u8; 8] {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in "lx04-ble:".bytes().chain(device_id.bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h.to_be_bytes()
+}
+
+/// Runs the bridge while `enabled` is true: find a paired speaker, connect, tunnel, and start
+/// over when the link drops. Turning `enabled` off disconnects. `paired` holds the pairing tags
+/// of speakers that connected over USB / Wi-Fi; any other speaker is left alone.
+pub async fn run(
+    port: u16,
+    mut enabled: watch::Receiver<bool>,
+    paired: watch::Receiver<Vec<[u8; 8]>>,
+    status: watch::Sender<BleStatus>,
+) {
     loop {
         if !*enabled.borrow() {
             let _ = status.send(BleStatus::Off);
@@ -175,9 +202,19 @@ pub async fn run(port: u16, mut enabled: watch::Receiver<bool>, status: watch::S
             }
             continue;
         }
+        if paired.borrow().is_empty() {
+            let _ = status.send(BleStatus::NotPaired);
+            let mut p = paired.clone();
+            tokio::select! {
+                _ = p.changed() => {}
+                _ = wait_disabled(&mut enabled) => {}
+            }
+            continue;
+        }
         let _ = status.send(BleStatus::Searching);
+        let started = std::time::Instant::now();
         let result = tokio::select! {
-            r = session(port, &status) => r,
+            r = session(port, &paired, &status) => r,
             _ = wait_disabled(&mut enabled) => Ok(()),
         };
         if let Err(e) = result {
@@ -189,9 +226,12 @@ pub async fn run(port: u16, mut enabled: watch::Receiver<bool>, status: watch::S
                 let _ = status.send(BleStatus::Searching);
             }
         }
-        // Don't spin: a short pause before scanning again (or when the radio is off).
+        // Don't spin: a short pause before scanning again (or when the radio is off). A link that
+        // ended within seconds usually means the speaker has since been bound to another Mac and
+        // turned us away: back off so that Mac can connect.
+        let pause = if started.elapsed() < Duration::from_secs(20) { 30 } else { 3 };
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+            _ = tokio::time::sleep(Duration::from_secs(pause)) => {}
             _ = wait_disabled(&mut enabled) => {}
         }
     }
@@ -209,7 +249,11 @@ async fn wait_disabled(enabled: &mut watch::Receiver<bool>) {
 }
 
 /// One connection: scan, connect, subscribe, then pump frames until the link drops.
-async fn session(port: u16, status: &watch::Sender<BleStatus>) -> anyhow::Result<()> {
+async fn session(
+    port: u16,
+    paired: &watch::Receiver<Vec<[u8; 8]>>,
+    status: &watch::Sender<BleStatus>,
+) -> anyhow::Result<()> {
     use anyhow::{anyhow, Context};
     use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter, WriteType};
     use btleplug::platform::Manager;
@@ -230,17 +274,30 @@ async fn session(port: u16, status: &watch::Sender<BleStatus>) -> anyhow::Result
         .context("蓝牙扫描失败（蓝牙是否已打开？）")?;
     let peripheral = loop {
         let mut found = None;
+        let mut strangers = false;
+        let tags = paired.borrow().clone();
+        if tags.is_empty() {
+            return Ok(()); // unpaired meanwhile: back to waiting
+        }
         for p in adapter.peripherals().await.unwrap_or_default() {
             if let Ok(Some(props)) = p.properties().await {
                 if props.services.contains(&SERVICE) {
-                    found = Some(p);
-                    break;
+                    let ours = props
+                        .manufacturer_data
+                        .get(&TAG_COMPANY_ID)
+                        .is_some_and(|d| tags.iter().any(|t| d.as_slice() == t));
+                    if ours {
+                        found = Some(p);
+                        break;
+                    }
+                    strangers = true;
                 }
             }
         }
         if let Some(p) = found {
             break p;
         }
+        let _ = status.send(if strangers { BleStatus::OnlyStrangers } else { BleStatus::Searching });
         tokio::time::sleep(Duration::from_millis(1500)).await;
     };
     let _ = adapter.stop_scan().await;
@@ -311,6 +368,16 @@ async fn session(port: u16, status: &watch::Sender<BleStatus>) -> anyhow::Result
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn pairing_tag_matches_the_speaker() {
+        // Same FNV-1a 64 as BleLink.pairingTag on the speaker (reference value from Python).
+        let t = pairing_tag("lx04-b9ud74135");
+        let hex: String = t.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "06b12b2410b7f85e");
+        assert_ne!(pairing_tag("lx04-a"), pairing_tag("lx04-b"));
+    }
+
     use super::*;
     use tokio::net::TcpListener;
 

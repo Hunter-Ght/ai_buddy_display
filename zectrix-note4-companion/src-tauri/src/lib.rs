@@ -54,6 +54,9 @@ use crate::sound::{is_in_dnd, is_in_night_dim, ChimeKind};
 pub struct CoreState {
     pub settings: Settings,
     pub current_page: PageKind,
+    /// The scene page both the speaker and the Mac preview show (`hero`, `today`, …): whoever
+    /// turned the page last wins, and the other side follows.
+    pub scene_page: String,
     pub anim_frame: usize,
     pub tasks: Vec<AgentTask>,
     pub quotas: Vec<ProviderQuota>,
@@ -75,9 +78,35 @@ pub struct AppController {
     pub quota_registry: Arc<QuotaRegistry>,
     pub resource_dir: Option<PathBuf>,
     pub render_trigger_tx: mpsc::UnboundedSender<bool>,
+    /// Bumped by every render; the preview's scene is reused until it changes.
+    pub render_gen: std::sync::atomic::AtomicU64,
+    /// The last scene handed to the preview, with the render generation it was built from.
+    pub preview_cache: std::sync::Mutex<Option<(u64, serde_json::Value)>>,
     /// Bluetooth link to the speaker: switched by the setting, status shown in the app.
     pub ble_enabled: tokio::sync::watch::Sender<bool>,
     pub ble_status: tokio::sync::watch::Receiver<crate::ble_bridge::BleStatus>,
+    /// Pairing tags of the speakers Bluetooth may connect to.
+    pub ble_paired: tokio::sync::watch::Sender<Vec<[u8; 8]>>,
+}
+
+fn ble_tags(ids: &[String]) -> Vec<[u8; 8]> {
+    ids.iter().map(|id| crate::ble_bridge::pairing_tag(id)).collect()
+}
+
+impl AppController {
+    /// A speaker connected over USB or Wi-Fi: Bluetooth may connect to it from now on.
+    async fn remember_ble_speaker(&self, device_id: &str) {
+        let mut core = self.core.write().await;
+        let list = &mut core.settings.lx04_ble_speakers;
+        if list.first().map(String::as_str) == Some(device_id) {
+            return;
+        }
+        list.retain(|d| d != device_id);
+        list.insert(0, device_id.to_string());
+        list.truncate(8);
+        let _ = core.settings.save();
+        let _ = self.ble_paired.send(ble_tags(&core.settings.lx04_ble_speakers));
+    }
 }
 
 impl AppController {
@@ -173,6 +202,7 @@ impl AppController {
             core.last_preview_png = png.clone();
             core.last_updated = Utc::now().timestamp();
         }
+        self.render_gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         let frame_is_hero = scene_ctx.page == PageKind::Overview;
         self.device
@@ -230,16 +260,35 @@ impl AppController {
 
     /// The same scene the speaker gets, for the Mac app's live preview.
     pub async fn scene_preview(&self) -> anyhow::Result<serde_json::Value> {
+        // Nothing was rendered since the last call: the scene is the same, hand it back.
+        let gen = self.render_gen.load(std::sync::atomic::Ordering::Relaxed);
+        if let Ok(cache) = self.preview_cache.lock() {
+            if let Some((g, v)) = cache.as_ref() {
+                if *g == gen {
+                    return Ok(v.clone());
+                }
+            }
+        }
         let ctx = self.build_render_context().await;
-        let color_mode = self.core.read().await.settings.display_color_mode;
-        let out = self.build_scene(ctx, color_mode, None).await?;
+        let (color_mode, hero_hint) = {
+            let core = self.core.read().await;
+            // The last render already drew the overview picture; don't draw it again.
+            let hint = (ctx.page == PageKind::Overview && !core.last_preview_png.is_empty())
+                .then(|| core.last_preview_png.clone());
+            (core.settings.display_color_mode, hint)
+        };
+        let out = self.build_scene(ctx, color_mode, hero_hint).await?;
         let scene: serde_json::Value = serde_json::from_slice(&out.json)?;
         let layers: serde_json::Map<String, serde_json::Value> = out
             .layers
             .into_iter()
             .map(|(k, png)| (k, serde_json::Value::String(png_to_base64(&png))))
             .collect();
-        Ok(serde_json::json!({ "scene": scene, "layers": layers }))
+        let value = serde_json::json!({ "scene": scene, "layers": layers });
+        if let Ok(mut cache) = self.preview_cache.lock() {
+            *cache = Some((gen, value.clone()));
+        }
+        Ok(value)
     }
 
     /// Active gallery picture for the scene's photo page, re-rendered only when it changes.
@@ -310,8 +359,11 @@ impl AppController {
         let mut settings = core.settings.clone();
         settings.gift_card = settings.gift_card.without_custom_audio_payload();
         let current_page = core.current_page;
+        let scene_page = core.scene_page.clone();
         let quotas = core.quotas.clone();
-        let preview_png_base64 = png_to_base64(&core.last_preview_png);
+        // The window's preview draws the scene itself (ScenePreview); shipping the 800×480 frame
+        // as base64 with every state update was pure overhead.
+        let preview_png_base64 = String::new();
         let hook_port = core.hook_port;
         let last_updated = core.last_updated;
         drop(core);
@@ -326,6 +378,7 @@ impl AppController {
             settings,
             device,
             current_page,
+            scene_page,
             tasks,
             quotas,
             active_quota_count,
@@ -616,6 +669,9 @@ async fn save_settings(
         settings
             .gift_card
             .restore_custom_audio_from(&core.settings.gift_card);
+        // Paired speakers are kept by the Mac itself (learned on USB / Wi-Fi links, cleared with
+        // forget_ble_speakers); a stale window must not overwrite them.
+        settings.lx04_ble_speakers = core.settings.lx04_ble_speakers.clone();
     }
     let autostart_desired = settings.launch_at_login;
     let host_name = settings.host_name.clone();
@@ -864,6 +920,55 @@ async fn set_page(
     let snap = ctrl.snapshot().await;
     let _ = app.emit("state-updated", &snap);
     Ok(snap)
+}
+
+/// The legacy page a scene page corresponds to (pages the old flat-frame mode knows).
+fn legacy_page(key: &str) -> Option<PageKind> {
+    match key {
+        "hero" => Some(PageKind::Overview),
+        "today" => Some(PageKind::Timeline),
+        "quota" => Some(PageKind::QuotaDetail),
+        "gallery" => Some(PageKind::Gallery),
+        _ => None,
+    }
+}
+
+fn valid_scene_page(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 24 && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+}
+
+/// Forget the speakers Bluetooth may connect to (each pairs again on its next USB / Wi-Fi link).
+#[tauri::command]
+async fn forget_ble_speakers(app: AppHandle, ctrl: State<'_, Arc<AppController>>) -> Result<AppSnapshot, String> {
+    {
+        let mut core = ctrl.core.write().await;
+        core.settings.lx04_ble_speakers.clear();
+        core.settings.save().map_err(|e| e.to_string())?;
+    }
+    let _ = ctrl.ble_paired.send(Vec::new());
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+/// The Mac preview was turned to `key`: remember it and turn the speaker there too.
+#[tauri::command]
+async fn set_scene_page(ctrl: State<'_, Arc<AppController>>, key: String) -> Result<(), String> {
+    if !valid_scene_page(&key) {
+        return Err("unknown page".into());
+    }
+    {
+        let mut core = ctrl.core.write().await;
+        if core.scene_page == key {
+            return Ok(());
+        }
+        core.scene_page = key.clone();
+        if let Some(p) = legacy_page(&key) {
+            core.current_page = p;
+        }
+    }
+    ctrl.device.send(DeviceCommand::ShowPage(key)).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1904,13 +2009,21 @@ pub fn run() {
             let (ble_enabled, ble_enabled_rx) = tokio::sync::watch::channel(settings.lx04_bluetooth);
             let (ble_status_tx, ble_status) =
                 tokio::sync::watch::channel(crate::ble_bridge::BleStatus::Off);
+            let (ble_paired, ble_paired_rx) =
+                tokio::sync::watch::channel(ble_tags(&settings.lx04_ble_speakers));
             let ble_port = device.sync_port();
-            tauri::async_runtime::spawn(crate::ble_bridge::run(ble_port, ble_enabled_rx, ble_status_tx));
+            tauri::async_runtime::spawn(crate::ble_bridge::run(
+                ble_port,
+                ble_enabled_rx,
+                ble_paired_rx,
+                ble_status_tx,
+            ));
 
             let controller = Arc::new(AppController {
                 core: RwLock::new(CoreState {
                     settings: settings.clone(),
                     current_page: PageKind::Overview,
+                    scene_page: "hero".into(),
                     anim_frame: 0,
                     tasks: Vec::new(),
                     quotas: Vec::new(),
@@ -1926,8 +2039,11 @@ pub fn run() {
                 quota_registry,
                 resource_dir,
                 render_trigger_tx: render_tx,
+                render_gen: std::sync::atomic::AtomicU64::new(0),
+                preview_cache: std::sync::Mutex::new(None),
                 ble_enabled,
                 ble_status,
+                ble_paired,
             });
 
             // Let the window know when the Bluetooth link comes and goes.
@@ -2181,6 +2297,11 @@ pub fn run() {
                     match ev {
                         DeviceCallbackEvent::StateChanged(st) => {
                             let is_conn = st.status == DeviceLinkStatus::Connected;
+                            if is_conn && st.transport.as_deref().is_some_and(|t| t != "ble") {
+                                if let Some(id) = st.device_id.as_deref().filter(|d| !d.is_empty()) {
+                                    ctrl_dev.remember_ble_speaker(id).await;
+                                }
+                            }
                             if is_conn && !was_connected {
                                 ctrl_dev.push_runtime_config().await;
                                 let _ = ctrl_dev.render_and_push(true).await;
@@ -2236,6 +2357,20 @@ pub fn run() {
                                 }
                                 a if a.starts_with("buddy:") => {
                                     ctrl_dev.set_buddy(&a["buddy:".len()..]).await;
+                                }
+                                a if a.starts_with("page:") => {
+                                    // The speaker was turned to a page: the preview follows; no echo back.
+                                    let key = a["page:".len()..].to_string();
+                                    if valid_scene_page(&key) {
+                                        {
+                                            let mut core = ctrl_dev.core.write().await;
+                                            core.scene_page = key.clone();
+                                            if let Some(p) = legacy_page(&key) {
+                                                core.current_page = p;
+                                            }
+                                        }
+                                        let _ = app_dev.emit("lx04-page", &key);
+                                    }
                                 }
                                 a if a.starts_with("ack:") => {
                                     let mut parts = a["ack:".len()..].splitn(3, ':');
@@ -2347,37 +2482,9 @@ pub fn run() {
                 }
             });
 
-            // 3e. Smooth LCD Working Micro-Animation Loop (950ms cadence while WORKING)
-            let ctrl_anim = controller.clone();
-            let app_anim = app_handle.clone();
-            tauri::async_runtime::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_millis(950));
-                loop {
-                    tick.tick().await;
-                    let should_animate = {
-                        let mut core = ctrl_anim.core.write().await;
-                        let is_working = core
-                            .demo_tasks
-                            .as_ref()
-                            .unwrap_or(&core.tasks)
-                            .iter()
-                            .any(|t| t.status == AgentStatus::Working);
-                        if core.settings.animation_enabled
-                            && core.current_page == PageKind::Overview
-                            && is_working
-                        {
-                            core.anim_frame = (core.anim_frame + 1) % 6;
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if should_animate {
-                        let _ = ctrl_anim.render_and_push(false).await;
-                        emit_state_update(&app_anim, ctrl_anim.clone());
-                    }
-                }
-            });
+            // (3e. The per-second "working" re-render loop is gone: the speaker and the window's
+            // preview animate on their own, so the Mac only redraws when the data changes, plus
+            // the 30 s clock tick below.)
 
             // 3f. Photo Wall Slideshow Loop
             let ctrl_slide = controller.clone();
@@ -2434,6 +2541,8 @@ pub fn run() {
         uninstall_lx04_usb,
         refresh_now,
         set_page,
+        set_scene_page,
+        forget_ble_speakers,
         get_scene_preview,
         get_scene_asset,
         cycle_page,

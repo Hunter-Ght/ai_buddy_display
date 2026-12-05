@@ -85,7 +85,106 @@ abstract class ScenePage extends View {
         scene = s;
         pal = s.palette;
         onBind(s, animate);
+        staticMaybeAnimating();
         invalidate();
+    }
+
+    // ---- Layered drawing -------------------------------------------------------------------
+    // A page that supports it draws in two passes: PASS_STATIC (card, text, lists: recorded once
+    // into a GPU layer) and PASS_DYNAMIC (buddy, glints, bubbles: every frame, on top). PASS_ALL
+    // is the classic single pass, used whenever a static part is animating (a card sliding in,
+    // rows appearing, rings filling), so every animation looks exactly as before.
+
+    static final int PASS_ALL = 0;
+    static final int PASS_STATIC = 1;
+    static final int PASS_DYNAMIC = 2;
+    /** Which pass {@link #drawPage} is drawing. */
+    protected int pass = PASS_ALL;
+    /** Set by the page in PASS_ALL / PASS_STATIC: some static part is animating right now. */
+    protected boolean staticBusy = true;
+    private int staticVersion = 1;
+    private int recordedVersion;
+    private StaticLayer layer;
+
+    /** Whether this page draws in two passes (it overrides {@link #drawPage} accordingly). */
+    boolean layered() {
+        return false;
+    }
+
+    /** Static content changed (a label, a minute ticked): re-record, no animation implied. */
+    protected final void staticDirty() {
+        staticVersion++;
+    }
+
+    /** Something may have started animating (new data, a touch): draw one full frame to see. */
+    final void staticMaybeAnimating() {
+        staticVersion++;
+        staticBusy = true;
+    }
+
+    private void recordStatic(int w, int h, long now) {
+        Canvas rc = layer.begin(w, h);
+        if (rc == null) {
+            return;
+        }
+        int save = rc.save();
+        rc.translate(offX, offY);
+        rc.scale(scale, scale);
+        pass = PASS_STATIC;
+        try {
+            drawPage(rc, now);
+        } finally {
+            pass = PASS_ALL;
+            rc.restoreToCount(save);
+            layer.finish(rc);
+        }
+        recordedVersion = staticVersion;
+    }
+
+    /**
+     * Draws the page, through the static layer when it can. Returns the page's "fast" flag.
+     * Falls back to one full pass whenever layers are unavailable or a static part animates.
+     */
+    private boolean drawLayered(Canvas c, long now, int w, int h) {
+        boolean can = layered() && !staticBusy && StaticLayer.available() && c.isHardwareAccelerated();
+        if (can) {
+            if (layer == null) {
+                layer = new StaticLayer(this);
+            }
+            if (recordedVersion != staticVersion || !layer.ready(w, h)) {
+                recordStatic(w, h, now);
+            }
+            if (!staticBusy && layer.ready(w, h) && layer.draw(c)) {
+                int save = c.save();
+                c.translate(offX, offY);
+                c.scale(scale, scale);
+                pass = PASS_DYNAMIC;
+                boolean fast;
+                try {
+                    fast = drawPage(c, now);
+                } finally {
+                    pass = PASS_ALL;
+                    c.restoreToCount(save);
+                }
+                // Timers in the dynamic pass may have changed static content: record it now, in
+                // the same frame (the layer is composited after this frame's recording ends).
+                if (recordedVersion != staticVersion) {
+                    recordStatic(w, h, now);
+                }
+                return fast;
+            }
+        }
+        recordedVersion = 0;
+        int save = c.save();
+        c.translate(offX, offY);
+        c.scale(scale, scale);
+        boolean fast;
+        try {
+            fast = drawPage(c, now);
+        } finally {
+            c.restoreToCount(save);
+        }
+        return fast;
     }
 
     abstract void onBind(Scene s, boolean animate);
@@ -262,11 +361,7 @@ abstract class ScenePage extends View {
             return;
         }
         long now = SystemClock.uptimeMillis();
-        int save = c.save();
-        c.translate(offX, offY);
-        c.scale(scale, scale);
-        boolean fast = drawPage(c, now);
-        c.restoreToCount(save);
+        boolean fast = drawLayered(c, now, w, h);
         trackFrame(now, fast);
         if (dim > 0.001f) {
             c.drawColor(Motion.withAlpha(0xFF000000, dim));
@@ -279,8 +374,10 @@ abstract class ScenePage extends View {
         } else {
             long idle = idleFrameMs();
             if (idle > 0L) {
-                // At night with nobody around, half the idle frame rate.
-                postInvalidateDelayed(drowsy(now) ? idle * 2L : idle);
+                // At night with nobody around, half the idle frame rate. Scheduled on the
+                // display's frame clock (not a plain timer) so idle frames land evenly on vsync.
+                removeCallbacks(idleFrame);
+                postOnAnimationDelayed(idleFrame, Math.max(0L, (drowsy(now) ? idle * 2L : idle) - 8L));
             }
         }
     }
@@ -301,6 +398,13 @@ abstract class ScenePage extends View {
         lastFastDrawAt = fast ? now : 0L;
     }
 
+    private final Runnable idleFrame = new Runnable() {
+        @Override
+        public void run() {
+            invalidate();
+        }
+    };
+
     // ---- text helpers -------------------------------------------------------------------
 
     protected void setText(float size, Typeface face, int color) {
@@ -310,15 +414,30 @@ abstract class ScenePage extends View {
         text.setTextAlign(Paint.Align.LEFT);
     }
 
+    /**
+     * Text cut to fit, remembered: the same headline is drawn up to 20 times a second, and
+     * measuring / ellipsizing long Chinese lines every frame was a large share of a frame.
+     */
+    private final java.util.HashMap<String, String> fitCache = new java.util.HashMap<>();
+
     protected String fit(String s, float maxWidth) {
         if (s == null) {
             return "";
         }
-        if (text.measureText(s) <= maxWidth) {
-            return s;
+        String key = s + '\u0001' + maxWidth + '\u0001' + text.getTextSize() + '\u0001'
+                + System.identityHashCode(text.getTypeface()) + '\u0001' + text.getLetterSpacing();
+        String hit = fitCache.get(key);
+        if (hit != null) {
+            return hit;
         }
-        return TextUtils.ellipsize(s, new android.text.TextPaint(text), maxWidth,
-                TextUtils.TruncateAt.END).toString();
+        String out = text.measureText(s) <= maxWidth ? s
+                : TextUtils.ellipsize(s, new android.text.TextPaint(text), maxWidth,
+                        TextUtils.TruncateAt.END).toString();
+        if (fitCache.size() > 96) {
+            fitCache.clear();
+        }
+        fitCache.put(key, out);
+        return out;
     }
 
     protected void drawText(Canvas c, String s, float x, float y, float maxWidth) {

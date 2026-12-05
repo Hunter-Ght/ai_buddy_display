@@ -68,6 +68,9 @@ public final class SyncClient {
         void onSleep(String reason);
         void onChime(String kind, int volume);
 
+        /** The Mac preview was turned to a scene page: show the same page. */
+        void onPage(String key);
+
         /**
          * A new layered scene. {@code hero}/{@code gallery} are freshly downloaded pictures, or
          * null when unchanged since the previous scene (keep showing the current one).
@@ -460,6 +463,20 @@ public final class SyncClient {
             String theme = obj.optString("theme", "");
             boolean hostGiftSealed = obj.optBoolean("gift_sealed", false);
 
+            if (isBle) {
+                // Bluetooth only serves Macs that once connected over USB or Wi-Fi.
+                if (!prefs.isTrustedHost(hostId)) {
+                    BleLink link = ble;
+                    if (link != null) {
+                        link.dropUntrusted();
+                    }
+                    return false;
+                }
+            } else if (!hostId.isEmpty()) {
+                // USB / Wi-Fi: this Mac is now the one Bluetooth is bound to.
+                prefs.addTrustedHost(hostId);
+            }
+
             if (target.persistPairing && !"usb".equals(target.transport)) {
                 prefs.setPairedHost(hostId, hostName, target.ip, target.port);
             }
@@ -580,6 +597,11 @@ public final class SyncClient {
             } else if ("scene".equals(type)) {
                 if (!prefs.isGiftSealed()) {
                     fetchAndDeliverScene(target);
+                }
+            } else if ("page".equals(type)) {
+                String key = ev.optString("key", "");
+                if (!key.isEmpty() && !prefs.isGiftSealed()) {
+                    listener.onPage(key);
                 }
             } else if ("chime".equals(type)) {
                 String kind = ev.optString("kind", "done");

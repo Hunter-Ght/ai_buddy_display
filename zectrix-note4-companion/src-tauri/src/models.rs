@@ -900,9 +900,13 @@ pub struct Settings {
     /// WorkBuddy plan's monthly credits (0 = unknown: only usage is shown, no remaining ring).
     #[serde(default)]
     pub workbuddy_monthly_credits: u32,
-    /// Also reach the speaker over Bluetooth (for when USB / Wi-Fi aren't available).
-    #[serde(default)]
+    /// Also reach the speaker over Bluetooth (for when USB / Wi-Fi aren't available). On by
+    /// default: the speaker only falls back to it when USB and Wi-Fi are both unavailable.
+    #[serde(default = "default_true")]
     pub lx04_bluetooth: bool,
+    /// Speakers (device ids) that connected over USB or Wi-Fi: the only ones Bluetooth connects to.
+    #[serde(default)]
+    pub lx04_ble_speakers: Vec<String>,
     pub provider_visibility: ProviderVisibility,
     pub onboarding_completed: bool,
     pub gift_card: GiftCardConfig,
@@ -968,7 +972,8 @@ impl Default for Settings {
             codex_auto_follow: true,
             cindy_auto_follow: true,
             antigravity_auto_follow: true,
-            lx04_bluetooth: false,
+            lx04_bluetooth: true,
+            lx04_ble_speakers: Vec::new(),
             workbuddy_auto_follow: true,
             workbuddy_monthly_credits: 0,
             provider_visibility: ProviderVisibility::default(),
@@ -1125,6 +1130,9 @@ pub struct AppSnapshot {
     pub settings: Settings,
     pub device: DeviceState,
     pub current_page: PageKind,
+    /// Scene page shared by the speaker and the Mac preview (`hero`, `today`, …).
+    #[serde(default)]
+    pub scene_page: String,
     pub tasks: Vec<AgentTask>,
     pub quotas: Vec<ProviderQuota>,
     pub active_quota_count: usize,
@@ -1149,6 +1157,7 @@ impl Default for AppSnapshot {
             settings: Settings::default(),
             device: DeviceState::default(),
             current_page: PageKind::Overview,
+            scene_page: "hero".into(),
             tasks: Vec::new(),
             quotas: Vec::new(),
             active_quota_count: 0,

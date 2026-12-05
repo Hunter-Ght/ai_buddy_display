@@ -405,6 +405,8 @@ const GIFT_PRESETS: { label: string; title: string; message: string; signature: 
 export default function App() {
   const [snap, setSnap] = useState<AppSnapshot | null>(null);
   const scenePreviewRef = useRef<ScenePreviewHandle>(null);
+  /** The page the speaker and the preview share (last turned on either side). */
+  const scenePageRef = useRef<string>("hero");
   const [scenePages, setScenePages] = useState<{ keys: string[]; current: string }>({
     keys: [],
     current: "hero",
@@ -469,6 +471,7 @@ export default function App() {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let unlistenPage: (() => void) | undefined;
     (async () => {
       try {
         const [s, h, thumbs, gal, probe, musicList] = await Promise.all([
@@ -480,6 +483,7 @@ export default function App() {
           invoke<GiftMusicTrackInfo[]>("list_gift_music_cmd").catch(() => []),
         ]);
         setSnap(s);
+        if (s.scene_page) scenePageRef.current = s.scene_page;
         setHostNameDraft(s.settings.host_name ?? "");
         setModeDraft(s.settings.connection_mode);
         setGiftDraft({
@@ -511,6 +515,11 @@ export default function App() {
       unlisten = await listen<AppSnapshot>("state-updated", (event) => {
         setSnap(event.payload);
       });
+      // The speaker was turned to a page: the preview follows (without echoing it back).
+      unlistenPage = await listen<string>("lx04-page", (event) => {
+        scenePageRef.current = event.payload;
+        scenePreviewRef.current?.goTo(event.payload);
+      });
     })();
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -528,6 +537,7 @@ export default function App() {
         audioPreviewRef.current = null;
       }
       if (unlisten) unlisten();
+      if (unlistenPage) unlistenPage();
     };
   }, []);
 
@@ -859,20 +869,20 @@ export default function App() {
   };
 
   /** Keeps the Mac's page (used by older speaker apps and the tray) in step with the preview. */
-  const handleScenePageChange = (key: string, keys: string[]) => {
+  // Page sync with the speaker: whoever turned the page last wins, the other side follows.
+  // Only pages the user turned here are sent; pages turned because the speaker did are not
+  // echoed back. The offline preview is just a look at the Mac, so it never moves the speaker.
+  const handleScenePageChange = (key: string, keys: string[], byUser: boolean) => {
+    const firstKeys = scenePages.keys.length === 0 && keys.length > 0;
     setScenePages({ keys, current: key });
-    const legacy: Record<string, PageKind> = {
-      hero: "overview",
-      today: "timeline",
-      quota: "quota_detail",
-      gallery: "gallery",
-    };
-    const page = legacy[key];
-    if (page && snap && page !== snap.current_page) {
-      invoke<AppSnapshot>("set_page", { page })
-        .then(setSnap)
-        .catch(() => undefined);
+    if (firstKeys && scenePageRef.current !== key && keys.includes(scenePageRef.current)) {
+      // The preview was just built: start on the page the speaker shows.
+      scenePreviewRef.current?.goTo(scenePageRef.current, false);
+      return;
     }
+    if (!byUser || previewOffline) return;
+    scenePageRef.current = key;
+    invoke("set_scene_page", { key }).catch(() => undefined);
   };
 
   const handleCyclePage = async (direction: number) => {
@@ -1822,8 +1832,27 @@ export default function App() {
                     <span className="toggle-title">蓝牙连接</span>
                     <span className="toggle-sub">
                       不方便插 USB、也连不上同一个 Wi-Fi 时用：蓝牙只传任务文字和额度数字，音箱自己画任务卡，大图不传。
-                      有 USB 或 Wi-Fi 时会自动换回去。
+                      有 USB 或 Wi-Fi 时会自动换回去。只连用 USB 或 Wi-Fi 连过的音箱，不会连到同事的音箱；音箱插到别的电脑上后，蓝牙会改绑那台电脑。
                       {snap.settings.lx04_bluetooth && snap.ble_status ? ` 当前：${snap.ble_status}` : ""}
+                      {(snap.settings.lx04_ble_speakers?.length ?? 0) > 0 && (
+                        <>
+                          {` · 已配对 ${snap.settings.lx04_ble_speakers?.length} 台音箱 `}
+                          <button
+                            className="btn"
+                            style={{ fontSize: 11, padding: "1px 8px", marginLeft: 4 }}
+                            onClick={() =>
+                              invoke<AppSnapshot>("forget_ble_speakers")
+                                .then((s) => {
+                                  setSnap(s);
+                                  showToast("已清除蓝牙配对：音箱下次用 USB 或 Wi-Fi 连上时会重新配对");
+                                })
+                                .catch((e) => showToast(`清除失败：${String(e)}`))
+                            }
+                          >
+                            清除配对
+                          </button>
+                        </>
+                      )}
                     </span>
                   </div>
                   <button

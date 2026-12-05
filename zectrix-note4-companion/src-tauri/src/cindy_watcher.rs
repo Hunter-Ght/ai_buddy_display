@@ -129,6 +129,33 @@ pub fn is_cindy_installed(home: &Path) -> bool {
 
 /// Execute a strictly read-only SQLite query via macOS `/usr/bin/sqlite3 -readonly -json`
 /// with a tight timeout so we never lock or interfere with Cindy's WAL database.
+/// (mtime ns, size) of the database and of its -wal file: changes with every write, even two
+/// writes within the same second.
+pub(crate) fn precise_stamp(db: &Path) -> (u128, u64, u128, u64) {
+    let one = |p: &Path| -> (u128, u64) {
+        std::fs::metadata(p)
+            .ok()
+            .map(|m| {
+                let t = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                (t, m.len())
+            })
+            .unwrap_or((0, 0))
+    };
+    let mut wal = db.as_os_str().to_os_string();
+    wal.push("-wal");
+    let (a, b) = one(db);
+    let (c, d) = one(Path::new(&wal));
+    (a, b, c, d)
+}
+
+/// Longest an unchanged database goes without a full read.
+const FULL_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub fn query_sqlite_json(db_path: &Path, sql: &str) -> Option<Vec<Value>> {
     let mut cmd = Command::new("/usr/bin/sqlite3");
     cmd.arg("-readonly")
@@ -236,6 +263,10 @@ pub struct CindySessionWatcher {
     /// `SCHEMA_TTL`, so a database that Cindy creates/migrates after this app started
     /// (e.g. first launch) is picked up without restarting the companion.
     schema_cache: HashMap<PathBuf, (Instant, CindySchemaCaps)>,
+    /// Database stamp (path, mtime incl. -wal) at the last full read, and when that was: an
+    /// unchanged database is not queried again (each query is a sqlite3 process), except a full
+    /// read every `FULL_READ_EVERY` so time-based states (quiet → done) still move on.
+    last_read: Option<(PathBuf, (u128, u64, u128, u64), Instant)>,
     seeded: bool,
 }
 
@@ -359,6 +390,7 @@ impl CindySessionWatcher {
             seen: HashMap::new(),
             schema_cache: HashMap::new(),
             seeded: false,
+            last_read: None,
         }
     }
 
@@ -395,6 +427,13 @@ impl CindySessionWatcher {
         let Some((db_path, caps)) = chosen else {
             return Vec::new();
         };
+        let stamp = precise_stamp(&db_path);
+        if let Some((p, m, at)) = &self.last_read {
+            if *p == db_path && *m == stamp && at.elapsed() < FULL_READ_EVERY {
+                return Vec::new();
+            }
+        }
+        self.last_read = Some((db_path.clone(), stamp, Instant::now()));
 
         let rewind_filter = if caps.messages_has_rewind_at {
             "AND m.rewind_at IS NULL"

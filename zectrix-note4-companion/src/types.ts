@@ -211,6 +211,8 @@ export interface Settings {
   workbuddy_auto_follow: boolean;
   workbuddy_monthly_credits: number;
   lx04_bluetooth: boolean;
+  /** Speakers paired over USB / Wi-Fi: the only ones Bluetooth connects to. */
+  lx04_ble_speakers?: string[];
   provider_visibility: ProviderVisibility;
   onboarding_completed: boolean;
   gift_card: GiftCardConfig;
@@ -248,6 +250,8 @@ export interface AppSnapshot {
   settings: Settings;
   device: DeviceState;
   current_page: PageKind;
+  /** Scene page shared by the speaker and the Mac preview. */
+  scene_page?: string;
   tasks: AgentTask[];
   quotas: ProviderQuota[];
   active_quota_count: number;

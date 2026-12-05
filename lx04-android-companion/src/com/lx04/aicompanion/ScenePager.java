@@ -359,6 +359,12 @@ final class ScenePager extends FrameLayout {
         if (pages.isEmpty()) {
             return false;
         }
+        // A touch can start an animation in a page's static parts (a pressed button, the
+        // wheel): draw it in full until the page reports it settled again.
+        ScenePage touched = current();
+        if (touched != null) {
+            touched.staticMaybeAnimating();
+        }
         if (velocity == null) {
             velocity = VelocityTracker.obtain();
         }

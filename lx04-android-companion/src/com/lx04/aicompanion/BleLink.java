@@ -101,9 +101,57 @@ final class BleLink {
     private final Semaphore sent = new Semaphore(0);
     private boolean receiverRegistered;
 
+    /** Company id for "no company" (test use); carries this speaker's pairing tag. */
+    static final int TAG_COMPANY_ID = 0xFFFF;
+    private volatile byte[] pairingTag;
+    private volatile long rejectedAt;
+
     BleLink(Context context, Listener listener) {
         this.context = context.getApplicationContext();
         this.listener = listener;
+    }
+
+    /**
+     * Advertised so a Mac can tell its own speaker from a colleague's before connecting: the Mac
+     * learned this speaker's device id over USB / Wi-Fi and computes the same tag.
+     * FNV-1a 64 of {@code "lx04-ble:" + deviceId}, big-endian (same as the Mac's ble_bridge).
+     */
+    static byte[] pairingTag(String deviceId) {
+        long h = 0xcbf29ce484222325L;
+        byte[] in;
+        try {
+            in = ("lx04-ble:" + deviceId).getBytes("UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            in = new byte[0];
+        }
+        for (byte b : in) {
+            h ^= (b & 0xff);
+            h *= 0x100000001b3L;
+        }
+        byte[] out = new byte[8];
+        for (int i = 7; i >= 0; i--) {
+            out[i] = (byte) (h & 0xff);
+            h >>>= 8;
+        }
+        return out;
+    }
+
+    void setDeviceId(String deviceId) {
+        pairingTag = pairingTag(deviceId == null ? "" : deviceId);
+    }
+
+    /** The connected Mac never paired over USB / Wi-Fi: let it go so the right one can connect. */
+    void dropUntrusted() {
+        BluetoothDevice dev = central;
+        BluetoothGattServer srv = server;
+        rejectedAt = System.currentTimeMillis();
+        Log.w(TAG, "dropping a Mac that never paired over USB / Wi-Fi");
+        if (dev != null && srv != null) {
+            try {
+                srv.cancelConnection(dev);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     State state() {
@@ -123,7 +171,10 @@ final class BleLink {
             case OFF:
                 return "蓝牙：已关闭，无法打开";
             case ADVERTISING:
-                return "蓝牙：等待 Mac 连接（Mac 端打开「蓝牙连接」）";
+                if (System.currentTimeMillis() - rejectedAt < 10L * 60L * 1000L) {
+                    return "蓝牙：拒绝了一台别的 Mac（蓝牙只连最近一次用 USB 或 Wi-Fi 连上的那台）";
+                }
+                return "蓝牙：等待 Mac 连接（只连最近一次用 USB 或 Wi-Fi 连上的那台）";
             case LINKED:
                 return "蓝牙：已与 Mac 连上 · MTU " + mtu;
             default:
@@ -279,8 +330,15 @@ final class BleLink {
                 .setIncludeDeviceName(false)
                 .addServiceUuid(new ParcelUuid(SERVICE))
                 .build();
+        // The 128-bit service id fills most of the advert, so the pairing tag rides in the scan
+        // response (Macs scan actively and see both).
+        AdvertiseData.Builder resp = new AdvertiseData.Builder().setIncludeDeviceName(false);
+        byte[] tag = pairingTag;
+        if (tag != null) {
+            resp.addManufacturerData(TAG_COMPANY_ID, tag);
+        }
         try {
-            adv.startAdvertising(settings, data, advertiseCallback);
+            adv.startAdvertising(settings, data, resp.build(), advertiseCallback);
         } catch (Exception e) {
             fail("广播失败：" + e.getMessage());
         }

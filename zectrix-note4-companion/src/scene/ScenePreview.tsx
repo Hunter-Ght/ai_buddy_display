@@ -25,7 +25,8 @@ interface Props {
   refreshKey: string;
   onDoubleTap?: () => void;
   onVerticalSwipe?: (direction: number) => void;
-  onPageChange?: (key: string, keys: string[]) => void;
+  /** `byUser`: the user turned the page here (not a page-list refresh or a `goTo`). */
+  onPageChange?: (key: string, keys: string[], byUser: boolean) => void;
   /** A page asks the Mac to do something ("buddy:<id>", "ack:<state>:<time>:<id>"), like the speaker would. */
   onAction?: (action: string) => void;
   /** Show what the speaker shows when no computer is connected. */
@@ -63,10 +64,17 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     settled: 0,
     spring: new Spring(0, 230, 28),
     mode: "idle" as "idle" | "pending" | "drag_h" | "drag_v" | "owned",
+    /** The current page turn was asked for by `goTo` (e.g. the speaker turned), not the user. */
+    programmatic: false,
     downX: 0,
     downY: 0,
     pressV: { x: 0, y: 0 },
     pressed: false,
+    /** Last pointer / wheel activity: the preview runs at full frame rate shortly after it. */
+    touchedAt: 0,
+    lastDraw: 0,
+    /** Whether the canvas is on screen (an IntersectionObserver keeps this current). */
+    visible: true,
     dragStart: 0,
     samples: [] as { x: number; y: number; t: number }[],
     longPressTimer: 0 as number | ReturnType<typeof setTimeout>,
@@ -117,10 +125,12 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     const changed = idx !== s.settled;
     s.settled = idx;
     s.dotsShownAt = performance.now();
+    const byUser = !s.programmatic;
+    s.programmatic = false;
     if (changed) {
       s.pages[s.keys[idx]].sfx("tick", 1);
       s.pages[s.keys[idx]].onEnter();
-      cbs.current.onPageChange?.(s.keys[idx], s.keys);
+      cbs.current.onPageChange?.(s.keys[idx], s.keys, byUser);
     }
   }, []);
 
@@ -136,7 +146,8 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     goTo(key: string, animate = true) {
       const s = st.current;
       const idx = s.keys.indexOf(key);
-      if (idx < 0) return;
+      if (idx < 0 || idx === s.settled) return;
+      s.programmatic = true;
       if (!animate) {
         s.position = idx;
         s.spring.snap(idx);
@@ -181,7 +192,7 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
           s.settled = idx;
           s.position = idx;
           s.spring.snap(idx);
-          cbs.current.onPageChange?.(keys[idx], keys);
+          cbs.current.onPageChange?.(keys[idx], keys, false);
         }
         keys.forEach((k) => s.pages[k].bind(scene, !first));
         if (first) s.pages[keys[s.settled]]?.onEnter();
@@ -197,14 +208,77 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     };
   }, [refreshKey]);
 
-  // Animation loop.
+  // Static parts of a layered page, cached at device resolution (see Page.pass).
+  const layers = useRef(new Map<string, { c: HTMLCanvasElement; v: number }>());
+  const drawLayered = (page: Page, key: string, ctx: CanvasRenderingContext2D, now: number, scale: number) => {
+    if (!page.layered() || page.staticBusy) return false;
+    const pw = Math.max(1, Math.round(W * scale));
+    const ph = Math.max(1, Math.round(H * scale));
+    let L = layers.current.get(key);
+    if (!L) {
+      L = { c: document.createElement("canvas"), v: 0 };
+      layers.current.set(key, L);
+    }
+    const layer = L;
+    if (layer.c.width !== pw || layer.c.height !== ph) {
+      layer.c.width = pw;
+      layer.c.height = ph;
+      layer.v = 0;
+    }
+    const record = () => {
+      const o = layer.c.getContext("2d");
+      if (!o) return false;
+      o.setTransform(1, 0, 0, 1, 0, 0);
+      o.clearRect(0, 0, pw, ph);
+      o.setTransform(pw / W, 0, 0, ph / H, 0, 0);
+      o.fillStyle = rgba(page.background());
+      o.fillRect(0, 0, W, H);
+      page.pass = 1;
+      try {
+        page.draw(o, now);
+      } finally {
+        page.pass = 0;
+      }
+      layer.v = page.staticVersion;
+      return true;
+    };
+    if (layer.v !== page.staticVersion && !record()) return false;
+    if (page.staticBusy) return false;
+    ctx.drawImage(layer.c, 0, 0, W, H);
+    page.pass = 2;
+    try {
+      page.draw(ctx, now);
+    } finally {
+      page.pass = 0;
+    }
+    // Timers in the live pass may have changed static content: refresh the cache.
+    if (layer.v !== page.staticVersion) record();
+    return true;
+  };
+
+  // Animation loop. Idle animations (breathing, blinking, rings) run at 30 fps, which looks the
+  // same and costs half of the display's 60; touches, drags and page turns get the full rate.
+  // Nothing is drawn while the window is hidden or the preview is scrolled out of view.
   useEffect(() => {
     let raf = 0;
+    const canvasEl = canvasRef.current;
+    const io =
+      canvasEl && "IntersectionObserver" in window
+        ? new IntersectionObserver((entries) => {
+            st.current.visible = entries.some((e) => e.isIntersecting);
+          })
+        : null;
+    if (io && canvasEl) io.observe(canvasEl);
     const frame = () => {
       raf = requestAnimationFrame(frame);
       const canvas = canvasRef.current;
       const s = st.current;
       if (!canvas || !s.scene || !s.keys.length) return;
+      if (document.hidden || !s.visible) return;
+      const t = performance.now();
+      const busy = s.pressed || s.mode !== "idle" || !s.spring.atRest() || t - s.touchedAt < 1500;
+      if (!busy && t - s.lastDraw < 32) return;
+      s.lastDraw = t;
       const dpr = window.devicePixelRatio || 1;
       const cw = canvas.clientWidth;
       const ch = canvas.clientHeight;
@@ -256,9 +330,12 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
         ctx.beginPath();
         ctx.rect(0, 0, W, H);
         ctx.clip();
-        ctx.fillStyle = rgba(page.background());
-        ctx.fillRect(0, 0, W, H);
-        page.draw(ctx, now);
+        if (!(d === 0 && drawLayered(page, k, ctx, now, scale))) {
+          page.pass = 0;
+          ctx.fillStyle = rgba(page.background());
+          ctx.fillRect(0, 0, W, H);
+          page.draw(ctx, now);
+        }
         if (d < 0) {
           ctx.fillStyle = `rgba(0,0,0,${0.3 * -d})`;
           ctx.fillRect(0, 0, W, H);
@@ -337,7 +414,10 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
       }
     };
     raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      io?.disconnect();
+    };
   }, [settle]);
 
   // ---- pointer input (same gesture rules as the speaker) ----
@@ -363,6 +443,8 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    st.current.touchedAt = performance.now();
+    st.current.pages[st.current.keys[st.current.settled]]?.staticMaybeAnimating();
     const s = st.current;
     if (!s.keys.length) return;
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -376,6 +458,7 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     s.spring.snap(s.position);
     if (inFlight) {
       s.mode = "drag_h";
+      s.programmatic = false;
     } else {
       s.mode = "pending";
       const v = toVirtual(e);
@@ -425,6 +508,7 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
     if (s.mode === "pending") {
       if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) && n() > 1) {
         s.mode = "drag_h";
+        s.programmatic = false;
         clearTimers();
         endPress();
         s.downX += Math.sign(dx) * 6;
@@ -443,6 +527,8 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
+    st.current.touchedAt = performance.now();
+    st.current.pages[st.current.keys[st.current.settled]]?.staticMaybeAnimating();
     const s = st.current;
     clearTimers();
     const width = toVirtual(e).width;
@@ -505,10 +591,13 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
   // Trackpad two-finger horizontal swipe flips pages too.
   const wheelLock = useRef(0);
   const onWheel = (e: React.WheelEvent) => {
+    st.current.touchedAt = performance.now();
+    st.current.pages[st.current.keys[st.current.settled]]?.staticMaybeAnimating();
     if (Math.abs(e.deltaX) < 18 || Math.abs(e.deltaX) < Math.abs(e.deltaY)) return;
     const now = performance.now();
     if (now - wheelLock.current < 450) return;
     wheelLock.current = now;
+    st.current.programmatic = false;
     if (n() > 1) animateTo(Math.round(st.current.position) + (e.deltaX > 0 ? 1 : -1));
   };
 

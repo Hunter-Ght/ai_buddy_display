@@ -265,6 +265,12 @@ impl Lx04SyncServer {
         let _ = self.event_tx.send(format!("{msg}\n"));
     }
 
+    /// Asks the speaker to turn to a page (the Mac preview was swiped there).
+    pub async fn broadcast_page(&self, key: &str) {
+        let msg = serde_json::json!({ "type": "page", "key": key });
+        let _ = self.event_tx.send(format!("{msg}\n"));
+    }
+
     pub async fn update_config(&self, cfg: Lx04RuntimeConfig) {
         {
             *self.config.write().await = cfg.clone();

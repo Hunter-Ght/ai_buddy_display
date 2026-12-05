@@ -510,6 +510,41 @@ export class FocusPage extends Page {
 
   // ---- drawing -------------------------------------------------------------------------------
 
+  layered() {
+    return true;
+  }
+
+  // Live effects inside the (cached) card, drawn on top in pass 2 from the last static draw.
+  private fx = {
+    bar: null as null | { x: number; y: number; w: number; color: string },
+    step: null as null | { x: number; y: number; w: number; color: string },
+    countdown: null as null | string,
+  };
+
+  private drawCardFx(ctx: Ctx, now: number) {
+    for (const [g, r] of [
+      [this.fx.bar, 4],
+      [this.fx.step, 3.5],
+    ] as const) {
+      if (!g) continue;
+      const gx = ((now % 2200) / 2200) * (g.w + 60) - 30;
+      if (gx > 0 && gx < g.w) {
+        ctx.fillStyle = g.color;
+        ctx.beginPath();
+        ctx.arc(g.x + gx, g.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (this.fx.countdown) {
+      const seen = this.freshSeenAt.get(this.fx.countdown);
+      if (seen !== undefined) {
+        const left = 1 - clamp((now - seen) / DONE_SHOW_MS, 0, 1);
+        ctx.fillStyle = rgba(WHITE, 0.6);
+        ctx.fillRect(CARD.x + 22, CARD.y + CARD.h - 4, (CARD.w - 44) * left, 4);
+      }
+    }
+  }
+
   draw(ctx: Ctx, now: number) {
     if (!this.card) return;
     if (this.pendingAck && now >= this.pendingAck.deadline) {
@@ -525,6 +560,7 @@ export class FocusPage extends Page {
         this.waitShownAt = now;
       }
       this.refresh(this.active);
+      this.staticDirty();
     }
     const card = this.card;
     let sx = 1;
@@ -554,7 +590,9 @@ export class FocusPage extends Page {
       if (p >= 1) this.shakeAt = -1;
       else tx += 9 * (1 - p) * Math.sin(p * 28);
     }
-    if (card.scene === "wait" && card.dots > 1 && this.flipAt < 0) {
+    const cardMoving = this.flipAt >= 0 || this.slideAt >= 0 || this.shakeAt >= 0;
+    if (this.pass === 2 && (cardMoving || this.btnPressed)) this.staticBusy = true;
+    if (this.pass !== 2 && card.scene === "wait" && card.dots > 1 && this.flipAt < 0) {
       for (let i = Math.min(2, card.dots - 1); i >= 1; i--) {
         ctx.fillStyle = rgba(face.c2, i === 1 ? 0.45 : 0.22);
         const o = 8 * i;
@@ -566,23 +604,52 @@ export class FocusPage extends Page {
     ctx.translate(tx + CARD.x + CARD.w / 2, 0);
     ctx.scale(Math.max(0.001, sx), 1);
     ctx.translate(-(CARD.x + CARD.w / 2), 0);
-    this.drawCard(ctx, face, alpha, now);
+    if (this.pass === 2) this.drawCardFx(ctx, now);
+    else this.drawCard(ctx, face, alpha, now);
     this.drawnButton = this.flipAt < 0 && this.slideAt < 0 && this.shakeAt < 0
       ? this.buttonKey(face)
       : null;
-    ctx.save();
-    roundRect(ctx, CARD.x, CARD.y, CARD.w, CARD.h, 22);
-    ctx.clip();
-    this.drawActor(ctx, now);
+    if (this.pass !== 1) {
+      ctx.save();
+      roundRect(ctx, CARD.x, CARD.y, CARD.w, CARD.h, 22);
+      ctx.clip();
+      this.drawActor(ctx, now);
+      ctx.restore();
+    }
     ctx.restore();
-    ctx.restore();
-    this.drawSide(ctx, now);
-    this.drawRings(ctx, now, dt);
-    this.drawSaying(ctx, now);
-    if (this.wheelOpen || this.holdPending) this.drawWheel(ctx, now);
+    // Side list and rings sit beside / below the card, clear of the buddy.
+    if (this.pass !== 2) {
+      this.drawSide(ctx, now);
+      this.drawRings(ctx, now, dt);
+      const rowsMoving = this.side.some((j, i) => {
+        const at = this.rowAppearAt.get(j.id);
+        return at !== undefined && now - at < i * 60 + 380;
+      });
+      const ringsMoving = this.rings.some((r) => !r.shown.atRest());
+      this.staticBusy = cardMoving || rowsMoving || ringsMoving || this.btnPressed;
+    } else {
+      this.drawRingsFx(ctx, now);
+    }
+    if (this.pass !== 1) {
+      this.drawSaying(ctx, now);
+      if (this.wheelOpen || this.holdPending) this.drawWheel(ctx, now);
+    }
   }
 
+  private wrapCache = new Map<string, string[]>();
+
+  /** Line breaks are remembered per font / width / text (measured char by char otherwise). */
   private wrap(ctx: Ctx, s: string, max: number, lines: number) {
+    const key = `${ctx.font}\u0001${max}\u0001${lines}\u0001${s ?? ""}`;
+    const hit = this.wrapCache.get(key);
+    if (hit) return hit;
+    const out = this.wrapUncached(ctx, s, max, lines);
+    if (this.wrapCache.size > 64) this.wrapCache.clear();
+    this.wrapCache.set(key, out);
+    return out;
+  }
+
+  private wrapUncached(ctx: Ctx, s: string, max: number, lines: number) {
     const out: string[] = [];
     let rest = (s ?? "").trim();
     while (rest && out.length < lines) {
@@ -608,6 +675,7 @@ export class FocusPage extends Page {
   }
 
   private drawCard(ctx: Ctx, k: Card, alpha: number, now: number) {
+    this.fx = { bar: null, step: null, countdown: null };
     const g = ctx.createLinearGradient(CARD.x, CARD.y, CARD.x + CARD.w, CARD.y + CARD.h);
     g.addColorStop(0, rgba(k.c1, alpha));
     g.addColorStop(1, rgba(k.c2, alpha));
@@ -679,8 +747,9 @@ export class FocusPage extends Page {
       ctx.fillStyle = rgba(WHITE, alpha);
       roundRect(ctx, x, bottom - 34, w, 10, 5);
       ctx.fill();
+      this.fx.bar = { x, y: bottom - 29, w, color: rgba(k.c1, 0.55 * alpha) };
       const gx = ((now % 2200) / 2200) * (w + 60) - 30;
-      if (gx > 0 && gx < w) {
+      if (this.pass === 0 && gx > 0 && gx < w) {
         ctx.fillStyle = rgba(k.c1, 0.55 * alpha);
         ctx.beginPath();
         ctx.arc(x + gx, bottom - 29, 4, 0, Math.PI * 2);
@@ -718,9 +787,12 @@ export class FocusPage extends Page {
     if (k.scene === "done" && k === this.card && k.action) {
       const seen = this.freshSeenAt.get(k.action);
       if (seen !== undefined) {
-        const left = 1 - clamp((now - seen) / DONE_SHOW_MS, 0, 1);
-        ctx.fillStyle = rgba(WHITE, 0.6 * alpha);
-        ctx.fillRect(CARD.x + 22, bottom - 4, (CARD.w - 44) * left, 4);
+        this.fx.countdown = k.action;
+        if (this.pass === 0) {
+          const left = 1 - clamp((now - seen) / DONE_SHOW_MS, 0, 1);
+          ctx.fillStyle = rgba(WHITE, 0.6 * alpha);
+          ctx.fillRect(CARD.x + 22, bottom - 4, (CARD.w - 44) * left, 4);
+        }
       }
     }
   }
@@ -779,8 +851,9 @@ export class FocusPage extends Page {
         roundRect(ctx, x, y, Math.max(6, w), 6, 3);
         ctx.fill();
         if (k.scene === "run") {
+          this.fx.step = { x, y: y + 3, w, color: rgba(k.c1, 0.6 * alpha) };
           const gx = ((now % 2200) / 2200) * (w + 60) - 30;
-          if (gx > 0 && gx < w) {
+          if (this.pass === 0 && gx > 0 && gx < w) {
             ctx.fillStyle = rgba(k.c1, 0.6 * alpha);
             ctx.beginPath();
             ctx.arc(x + gx, y + 3, 3.5, 0, Math.PI * 2);
@@ -859,6 +932,23 @@ export class FocusPage extends Page {
     }
   }
 
+  /** The low-quota glow around a ring (outside its panel, so drawing it on top looks the same). */
+  private drawRingsFx(ctx: Ctx, now: number) {
+    const n = this.rings.length;
+    if (!n) return;
+    const top = 364;
+    const cw = (764 - 10 * (n - 1)) / n;
+    const pulse = 0.5 + 0.5 * Math.sin((now / 1600) * 2 * Math.PI);
+    this.rings.forEach((ring, i) => {
+      if (ring.pct > LOW_QUOTA) return;
+      const x = 18 + i * (cw + 10);
+      ctx.strokeStyle = rgba(this.k.err, 0.35 * pulse);
+      ctx.lineWidth = 4;
+      roundRect(ctx, x - 2, top - 2, cw + 4, 104, 18);
+      ctx.stroke();
+    });
+  }
+
   private drawRings(ctx: Ctx, now: number, dt: number) {
     const k = this.k;
     const top = 364;
@@ -876,7 +966,7 @@ export class FocusPage extends Page {
       ring.shown.step(dt);
       const x = 18 + i * (cw + 10);
       const low = ring.pct <= LOW_QUOTA;
-      if (low) {
+      if (low && this.pass === 0) {
         const pulse = 0.5 + 0.5 * Math.sin((now / 1600) * 2 * Math.PI);
         ctx.strokeStyle = rgba(k.err, 0.35 * pulse);
         ctx.lineWidth = 4;

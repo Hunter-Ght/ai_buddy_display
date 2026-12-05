@@ -105,8 +105,56 @@ public final class PrefsStore {
         prefs.edit().putString(KEY_MANUAL_HOST_IP, ip == null ? "" : ip.trim()).apply();
     }
 
+    // ---- The Mac this speaker serves over Bluetooth ----
+    // Bluetooth is bound to the most recent Mac that connected over USB or Wi-Fi (a deliberate
+    // link): plug the speaker into a new Mac (say, a friend's) and Bluetooth moves to that Mac.
+    // A colleague's Mac nearby can't take the speaker.
+    private static final String KEY_TRUSTED_HOSTS = "trusted_hosts";
+    private static final int MAX_TRUSTED_HOSTS = 1;
+
+    public synchronized boolean isTrustedHost(String hostId) {
+        if (hostId == null || hostId.isEmpty()) {
+            return false;
+        }
+        for (String h : prefs.getString(KEY_TRUSTED_HOSTS, "").split(",")) {
+            if (h.equals(hostId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public synchronized void addTrustedHost(String hostId) {
+        if (hostId == null || hostId.isEmpty() || hostId.contains(",")) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder(hostId);
+        int n = 1;
+        for (String h : prefs.getString(KEY_TRUSTED_HOSTS, "").split(",")) {
+            if (!h.isEmpty() && !h.equals(hostId) && n < MAX_TRUSTED_HOSTS) {
+                sb.append(',').append(h);
+                n++;
+            }
+        }
+        String next = sb.toString();
+        if (!next.equals(prefs.getString(KEY_TRUSTED_HOSTS, ""))) {
+            prefs.edit().putString(KEY_TRUSTED_HOSTS, next).apply();
+        }
+    }
+
+    public synchronized int trustedHostCount() {
+        int n = 0;
+        for (String h : prefs.getString(KEY_TRUSTED_HOSTS, "").split(",")) {
+            if (!h.isEmpty()) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     public void clearPairing() {
         prefs.edit()
+                .remove(KEY_TRUSTED_HOSTS)
                 .remove(KEY_PAIRED_HOST_ID)
                 .remove(KEY_PAIRED_HOST_NAME)
                 .remove(KEY_LAST_HOST_IP)

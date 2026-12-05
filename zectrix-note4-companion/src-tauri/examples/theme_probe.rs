@@ -65,6 +65,15 @@ fn main() -> anyhow::Result<()> {
         zectrix_note4_companion_lib::renderer::mascot::set_buddy(&b);
     }
     let r = EInkRenderer::default_with_bundled_fonts(None);
+    // BENCH=n: time n renders (what the Mac pays each time it redraws the picture).
+    if let Some(n) = std::env::var("BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {
+        let _ = r.render_png(&ctx)?; // warm-up (fonts, image decode caches)
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            let _ = r.render_png(&ctx)?;
+        }
+        println!("{}: {:.1} ms / render", args[1], t.elapsed().as_secs_f64() * 1000.0 / n as f64);
+    }
     std::fs::write(&args[2], r.render_png(&ctx)?)?;
     Ok(())
 }

@@ -40,6 +40,8 @@ pub enum DeviceCommand {
         kind: ChimeKind,
         volume: u8,
     },
+    /// Turn the speaker's scene pager to this page (`hero`, `today`, `quota`, `companion`, …).
+    ShowPage(String),
     UpdateConfig(Lx04RuntimeConfig),
     SealGiftCard {
         png: Vec<u8>,
@@ -233,6 +235,10 @@ async fn run_device_loop(
 
                     DeviceCommand::PlayChime { kind, volume } => {
                         server.broadcast_chime(kind.as_str(), volume).await;
+                    }
+
+                    DeviceCommand::ShowPage(key) => {
+                        server.broadcast_page(&key).await;
                     }
 
                     DeviceCommand::UpdateConfig(cfg) => {

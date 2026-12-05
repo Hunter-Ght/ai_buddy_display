@@ -14,6 +14,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -169,10 +170,26 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
     private boolean isPaused = false;
 
+    // ==================== Page sync with the Mac preview ====================
+    // Whoever turned the page last wins and the other side follows. A turn the Mac asked for is
+    // not reported back (no ping-pong), and while a finger is on the screen the Mac waits.
+    private static final long PAGE_TOUCH_GUARD_MS = 2000L;
+    /** Away from the main page this long without a touch: slide back to it. */
+    private static final long PAGE_IDLE_HOME_MS = 3L * 60L * 1000L;
+    /** A task newly needs you: return to the main page unless touched this recently. */
+    private static final long PAGE_ATTENTION_QUIET_MS = 10000L;
+    private String remotePageKey;
+    private long remotePageAt;
+    private long pageChangedAt = SystemClock.uptimeMillis();
+    private boolean reportPageOnScene;
+    private String lastSceneTheme;
+    private String lastSceneState;
+
     private final Runnable clockTicker = new Runnable() {
         @Override
         public void run() {
             updateStandbyClock();
+            checkPageIdle();
             uiHandler.postDelayed(this, 1000L);
         }
     };
@@ -254,6 +271,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         lanDiscovery.start();
         syncClient.start();
         try {
+            bleLink.setDeviceId(prefs.getDeviceId());
             bleLink.start();
         } catch (Exception e) {
             // Bluetooth is optional; USB and Wi-Fi keep working without it.
@@ -401,6 +419,13 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
             @Override
             public void onPageSettled(String key) {
+                long now = SystemClock.uptimeMillis();
+                pageChangedAt = now;
+                boolean fromMac = key.equals(remotePageKey) && now - remotePageAt < 5000L;
+                remotePageKey = null;
+                if (!fromMac) {
+                    reportPage(key);
+                }
             }
 
             @Override
@@ -1050,6 +1075,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
                 if (state == SyncClient.ConnectionState.CONNECTED) {
                     macAsleep = false;
+                    // Back online: the Mac preview adopts the page shown here.
+                    reportPageOnScene = true;
                     uiHandler.removeCallbacks(goOfflineTask);
                     if (pendingUnboxNotify) {
                         pendingUnboxNotify = false;
@@ -1178,6 +1205,80 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 refreshDrawerUi();
             }
         });
+    }
+
+    @Override
+    public void onPage(final String key) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                showRemotePage(key);
+            }
+        });
+    }
+
+    /** The Mac preview was turned: turn here too, unless a finger is on the screen right now. */
+    private void showRemotePage(String key) {
+        if (!sceneActive || scenePager == null || giftVisible || prefs.isGiftSealed()
+                || currentScene == null || currentScene.offline) {
+            return;
+        }
+        String cur = scenePager.currentKey();
+        if (key.equals(cur)) {
+            return;
+        }
+        if (SystemClock.uptimeMillis() - ScenePage.lastTouchAt < PAGE_TOUCH_GUARD_MS) {
+            reportPage(cur); // being used here: the Mac follows this side instead
+            return;
+        }
+        remotePageKey = key;
+        remotePageAt = SystemClock.uptimeMillis();
+        scenePager.goTo(key, true);
+    }
+
+    private void reportPage(String key) {
+        if (syncClient != null && syncClient.isConnected() && !prefs.isGiftSealed()
+                && currentScene != null && !currentScene.offline && !TextUtils.isEmpty(key)) {
+            syncClient.sendAction("page:" + key, null);
+        }
+    }
+
+    private void goHomePage() {
+        if (sceneActive && scenePager != null && !"hero".equals(scenePager.currentKey())) {
+            scenePager.goTo("hero", true);
+        }
+    }
+
+    /** After a new scene: back to the main page when the layout changed or a task needs you. */
+    private void followScene(Scene scene) {
+        if (scene.offline) {
+            return;
+        }
+        String state = scene.status != null && scene.status.state != null ? scene.status.state : "idle";
+        boolean themeChanged = lastSceneTheme != null && !lastSceneTheme.equals(scene.theme);
+        boolean needsYou = lastSceneState != null && !state.equals(lastSceneState)
+                && ("waiting".equals(state) || "error".equals(state));
+        long quiet = SystemClock.uptimeMillis() - ScenePage.lastTouchAt;
+        if (reportPageOnScene) {
+            reportPageOnScene = false;
+            reportPage(scenePager.currentKey());
+        }
+        if (themeChanged || (needsYou && quiet > PAGE_ATTENTION_QUIET_MS)) {
+            goHomePage();
+        }
+        lastSceneTheme = scene.theme;
+        lastSceneState = state;
+    }
+
+    /** Left on another page and nobody touched it for a while: slide back to the main page. */
+    private void checkPageIdle() {
+        if (!sceneActive || scenePager == null || isPaused || giftVisible) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - ScenePage.lastTouchAt > PAGE_IDLE_HOME_MS && now - pageChangedAt > PAGE_IDLE_HOME_MS) {
+            goHomePage();
+        }
     }
 
     @Override
@@ -1577,6 +1678,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
         scenePager.setPages(keys, pages);
         currentScene = scene;
+        followScene(scene);
 
         if (!sceneActive) {
             sceneActive = true;

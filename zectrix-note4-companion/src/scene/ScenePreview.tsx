@@ -93,7 +93,21 @@ export const ScenePreview = forwardRef<ScenePreviewHandle, Props>(function Scene
   const cbs = useRef({ onDoubleTap, onVerticalSwipe, onPageChange, onAction });
   cbs.current = { onDoubleTap, onVerticalSwipe, onPageChange, onAction };
   useEffect(() => {
-    const host = { confirm: () => cbs.current.onDoubleTap?.(), action: (a: string) => cbs.current.onAction?.(a) };
+    const host = {
+      confirm: () => cbs.current.onDoubleTap?.(),
+      action: (a: string) => {
+        if (a.startsWith("local:page:")) {
+          // A page asked to show another (hold a quota ring → the quota page).
+          const idx = s.keys.indexOf(a.slice("local:page:".length));
+          if (idx >= 0 && idx !== s.settled) {
+            const count = Math.max(1, s.keys.length);
+            animateTo(idx + Math.round((s.position - idx) / count) * count);
+          }
+          return;
+        }
+        cbs.current.onAction?.(a);
+      },
+    };
     const s = st.current;
     s.picture = s.pages.hero as HeroPage;
     [...Object.values(s.pages), s.focus].forEach((pg) => (pg.host = host));

@@ -3,7 +3,7 @@
 // FocusPage.java so the Mac preview behaves like the speaker.
 import { CharacterActor, voice } from "./actor";
 import { assets, CharacterDef, Job, jobHeadline, jobWho, Scene, sceneIsNight, sceneNowSec, spriteFor, syncedLabel, Window, Quota } from "./model";
-import { clamp, easeInOutSine, easeOutBack, easeOutCubic, lerp, progress, RGBA, rgba, Spring } from "./motion";
+import { clamp, Confetti, easeInOutSine, easeOutBack, easeOutCubic, heartbeat, lerp, pressDown, pressScale, pressSpring, pressUp, progress, RGBA, rgba, Spring } from "./motion";
 import { Ctx, fit, font, H, hhmm, odometer, Page, roundRect, text, W } from "./pages";
 
 export const BUDDIES = ["lulu", "doujie", "mochi", "capy", "clawd"];
@@ -37,6 +37,9 @@ const FLIP_IN_MS = 300;
 const SAY_MS = 2300;
 const THROW_MS = 320;
 const DROP_MS = 560;
+/** A side job tapped up onto the big card stays there this long. */
+const PIN_MS = 20000;
+const PROMOTE_MS = 420;
 const CARD = { x: 18, y: 18, w: 470, h: 330 };
 const SIDE_X = 504;
 const SIDE_R = 782;
@@ -118,8 +121,13 @@ interface Ring {
   label: string;
   sub: string;
   pct: number;
+  resetIn: number;
   shown: Spring;
+  press: Spring;
+  pop: Spring;
 }
+
+type Box = { x: number; y: number; w: number; h: number };
 
 function mins(secs: number) {
   let m = Math.floor(Math.max(0, secs + 30) / 60);
@@ -183,6 +191,22 @@ export class FocusPage extends Page {
   private lastTick = 0;
   private lastCheck = 0;
   private active = false;
+  // Rows / rings / button press, the pinned side job and its flight, scene signatures.
+  private rowPress = [pressSpring(), pressSpring(), pressSpring()];
+  private btnPress = pressSpring();
+  private pressedRing = -1;
+  private pressedRow = -1;
+  private ownedByRing = false;
+  private pinnedJob: string | null = null;
+  private pinAt = 0;
+  private promotePending = false;
+  private promoteAt = -1;
+  private promoteFrom: Box = { x: 0, y: 0, w: 1, h: 1 };
+  private ackOk: { at: number; x: number; y: number } | null = null;
+  private confetti = new Confetti();
+  private celebrateAt = -1;
+  private stampAt = -1;
+  private sweepAt = -1;
 
   constructor() {
     super();
@@ -244,7 +268,15 @@ export class FocusPage extends Page {
     for (const action of this.freshSeenAt.keys()) {
       if (!fresh.has(action)) this.freshSeenAt.delete(action);
     }
-    if (this.pendingAck && !unacknowledged.has(this.pendingAck.action)) this.pendingAck = null;
+    if (this.pendingAck && !unacknowledged.has(this.pendingAck.action)) {
+      if (animate) {
+        // The Mac took it: a check pops where the button was, then the card moves on.
+        const b = this.btn;
+        this.ackOk = b.w > 0 ? { at: now, x: b.x + 22, y: b.y + b.h / 2 } : { at: now, x: CARD.x + 60, y: CARD.y + CARD.h - 43 };
+        this.sfx("sparkle", 1.1);
+      }
+      this.pendingAck = null;
+    }
     if (this.retryAck && !unacknowledged.has(this.retryAck)) this.retryAck = null;
     this.firstBind = false;
     this.rebuildRings(s);
@@ -280,12 +312,22 @@ export class FocusPage extends Page {
       this.card = next;
       this.oldCard = null;
       this.flipAt = -1;
+    } else if (this.promotePending && key(this.card) !== key(next)) {
+      // A side job flies up onto the card (the old face fades out underneath).
+      this.oldCard = this.card;
+      this.card = next;
+      this.promoteAt = now;
+      this.flipAt = this.slideAt = this.shakeAt = -1;
     } else if (this.card.scene !== next.scene) {
       this.oldCard = this.card;
       this.card = next;
       this.flipAt = now;
       this.sfx("tick", 1);
-      if (next.scene === "fail") this.shakeAt = now + FLIP_OUT_MS + FLIP_IN_MS;
+      if (next.scene === "fail") {
+        this.shakeAt = now + FLIP_OUT_MS + FLIP_IN_MS;
+        this.sweepAt = this.shakeAt + 260;
+      }
+      if (next.scene === "done" && !this.pinnedJob) this.celebrateAt = now + FLIP_OUT_MS + 60;
     } else if (this.card.jobId !== next.jobId) {
       this.card = next;
       this.slideAt = now;
@@ -293,6 +335,7 @@ export class FocusPage extends Page {
     } else {
       this.card = next;
     }
+    this.promotePending = false;
     const def = this.buddyDef();
     if (def) {
       this.actor.setColors(def.palette.accent, this.dark ? [0, 0, 0, 1] : def.palette.ink);
@@ -367,7 +410,10 @@ export class FocusPage extends Page {
       return c;
     }
 
-    if (waits.length) {
+    const pinned = this.pinned(now);
+    if (pinned) {
+      Object.assign(c, this.jobCard(pinned, nowSec));
+    } else if (waits.length) {
       if (this.waitIndex >= waits.length) this.waitIndex = 0;
       const j = waits[this.waitIndex];
       Object.assign(c, {
@@ -473,6 +519,43 @@ export class FocusPage extends Page {
     return c;
   }
 
+  /** The pinned side job if it still exists (else the pin ends). */
+  private pinned(now: number): Job | null {
+    if (!this.pinnedJob) return null;
+    const j = now - this.pinAt < PIN_MS ? this.scene.jobs.find((x) => x.id === this.pinnedJob) : undefined;
+    if (!j) this.pinnedJob = null;
+    return j ?? null;
+  }
+
+  /** Any job by its lane (a side job tapped up onto the card). Mirrors jobCard on the speaker. */
+  private jobCard(j: Job, nowSec: number): Partial<Card> {
+    const up = jobWho(j).toUpperCase();
+    const end = j.end ?? j.upd;
+    switch (j.lane) {
+      case "wait":
+        return { scene: "wait", jobId: j.id, c1: this.accent(), c2: this.accentDeep(), tag: `${up} 在等你`,
+          ...jobLines(j, `已等 ${mins(nowSec - j.upd)}`), actorState: "waiting", spriteState: "waiting" };
+      case "fail":
+        return { scene: "fail", jobId: j.id, c1: hex(0xff7b88), c2: hex(0xe8435a), tag: `${up} · 出错了`,
+          ...jobLines(j, `${hhmm(end)} 出错`), stepLine: undefined, button: "知道了", action: FocusPage.ackAction(j),
+          actorState: "error", spriteState: "error" };
+      case "fresh":
+        return { scene: "done", jobId: j.id, c1: hex(0x4fe3a4), c2: hex(0x1fb877), tag: `${up} · 刚完成`,
+          ...jobLines(j, `用了 ${mins(end - j.start)}`), button: "收下", action: FocusPage.ackAction(j),
+          actorState: "done", spriteState: "done" };
+      case "run":
+        return { scene: "run", jobId: j.id, c1: hex(0x6cc2ff), c2: hex(0x3a8bf0), tag: `${up} · ${mins(Math.max(0, nowSec - j.start))}`,
+          ...jobLines(j, `▶ ${j.act?.trim() || "思考中…"}`), actorState: "working", spriteState: "working" };
+      default: {
+        const err = j.state === "error";
+        return { scene: "past", jobId: j.id, c1: this.dark ? hex(0x3a465c) : hex(0x9aa8c0), c2: this.dark ? hex(0x263042) : hex(0x6d7c98),
+          tag: `${up}${err ? " · 已看过" : " · 已完成"}`,
+          ...jobLines(j, `${end ? `${hhmm(end)} ` : ""}${err ? "出过错" : `用了 ${mins(end - j.start)}`}`),
+          actorState: "idle", spriteState: "waiting" };
+      }
+    }
+  }
+
   private rebuildSide(now: number) {
     const focus = this.card?.jobId ?? "";
     this.side = this.scene.jobs.filter((j) => j.id !== focus).slice(0, 3);
@@ -488,7 +571,8 @@ export class FocusPage extends Page {
       for (const w of [q.primary, q.secondary]) {
         if (!w || next.length >= 4) continue;
         const old = this.rings.find((r) => r.name === q.name && r.label === w.label);
-        const ring: Ring = old ?? { name: q.name, label: w.label, sub: "", pct: 0, shown: new Spring(0, 70, 14) };
+        const ring: Ring = old ?? { name: q.name, label: w.label, sub: "", pct: 0, resetIn: 0, shown: new Spring(0, 70, 14), press: pressSpring(), pop: new Spring(0, 380, 12) };
+        ring.resetIn = !s.offline && w.reset && w.reset > nowSec ? w.reset - nowSec : 0;
         ring.pct = clamp(w.pct, 0, 100);
         ring.sub = s.offline
           ? `${w.label} · 截至 ${syncedLabel(s)}`
@@ -522,6 +606,12 @@ export class FocusPage extends Page {
   };
 
   private drawCardFx(ctx: Ctx, now: number) {
+    const card = this.card;
+    if (card && this.pinnedJob === card.jobId) {
+      const left = 1 - clamp((now - this.pinAt) / PIN_MS, 0, 1);
+      ctx.fillStyle = rgba(card.fg, 0.6);
+      ctx.fillRect(CARD.x + 22, CARD.y + CARD.h - 4, (CARD.w - 44) * left, 4);
+    }
     for (const [g, r] of [
       [this.fx.bar, 4],
       [this.fx.step, 3.5],
@@ -590,7 +680,33 @@ export class FocusPage extends Page {
       if (p >= 1) this.shakeAt = -1;
       else tx += 9 * (1 - p) * Math.sin(p * 28);
     }
-    const cardMoving = this.flipAt >= 0 || this.slideAt >= 0 || this.shakeAt >= 0;
+    let sy = 1;
+    let ty = 0;
+    let pp = -1;
+    if (this.promoteAt >= 0) {
+      pp = progress(now, this.promoteAt, 0, PROMOTE_MS);
+      const e = easeOutBack(pp);
+      const f = this.promoteFrom;
+      sx = sy = lerp(f.w / CARD.w, 1, e);
+      tx = lerp(f.x + f.w / 2 - (CARD.x + CARD.w / 2), 0, e);
+      ty = lerp(f.y + f.h / 2 - (CARD.y + CARD.h / 2), 0, e);
+      alpha = clamp(0.25 + pp * 1.6, 0, 1);
+      if (pp >= 1) {
+        this.promoteAt = -1;
+        this.oldCard = null;
+      }
+    }
+    const pressMoving = this.btnPress.step(dt) || !this.rowPress.every((r) => r.atRest()) ||
+      this.rings.some((r) => !r.press.atRest() || !r.pop.atRest());
+    const cardMoving = this.flipAt >= 0 || this.slideAt >= 0 || this.shakeAt >= 0 || this.promoteAt >= 0;
+    if (this.pass !== 1 && card.scene === "wait" && !cardMoving) {
+      // A slow breathing halo round a card that waits for you.
+      const breath = 0.5 + 0.5 * Math.sin((now / 2200) * 2 * Math.PI);
+      ctx.strokeStyle = rgba(card.c1, 0.16 + 0.3 * breath);
+      ctx.lineWidth = 5;
+      roundRect(ctx, CARD.x - 3.5, CARD.y - 3.5, CARD.w + 7, CARD.h + 7, 25);
+      ctx.stroke();
+    }
     if (this.pass === 2 && (cardMoving || this.btnPressed)) this.staticBusy = true;
     if (this.pass !== 2 && card.scene === "wait" && card.dots > 1 && this.flipAt < 0) {
       for (let i = Math.min(2, card.dots - 1); i >= 1; i--) {
@@ -600,16 +716,47 @@ export class FocusPage extends Page {
         ctx.fill();
       }
     }
+    const ccx = CARD.x + CARD.w / 2;
+    const ccy = CARD.y + CARD.h / 2;
+    if (pp >= 0 && this.oldCard && this.pass !== 2) {
+      // The old face sinks away under the promoted card.
+      const k = 1 - easeOutCubic(pp);
+      const os = 0.94 + 0.06 * k;
+      ctx.save();
+      ctx.translate(ccx, ccy);
+      ctx.scale(os, os);
+      ctx.translate(-ccx, -ccy);
+      this.drawCard(ctx, this.oldCard, k, now);
+      ctx.restore();
+    }
     ctx.save();
-    ctx.translate(tx + CARD.x + CARD.w / 2, 0);
-    ctx.scale(Math.max(0.001, sx), 1);
-    ctx.translate(-(CARD.x + CARD.w / 2), 0);
+    ctx.translate(tx + ccx, ty + ccy);
+    ctx.scale(Math.max(0.001, sx), Math.max(0.001, sy));
+    ctx.translate(-ccx, -ccy);
     if (this.pass === 2) this.drawCardFx(ctx, now);
     else this.drawCard(ctx, face, alpha, now);
+    if (this.pass !== 1 && face === card && !cardMoving) {
+      if (card.action && card.action === this.pendingAck?.action && this.btn.w > 0) {
+        const bx = this.btn.x + 26;
+        const by = this.btn.y + this.btn.h / 2;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = rgba(card.btnColor, 0.25);
+        ctx.beginPath();
+        ctx.arc(bx, by, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = rgba(card.btnColor);
+        const a0 = ((now % 900) / 900) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(bx, by, 8, a0, a0 + (100 * Math.PI) / 180);
+        ctx.stroke();
+      }
+      this.drawSweep(ctx, now);
+      this.drawStamp(ctx, now);
+    }
     this.drawnButton = this.flipAt < 0 && this.slideAt < 0 && this.shakeAt < 0
       ? this.buttonKey(face)
       : null;
-    if (this.pass !== 1) {
+    if (this.pass !== 1 && pp < 0) {
       ctx.save();
       roundRect(ctx, CARD.x, CARD.y, CARD.w, CARD.h, 22);
       ctx.clip();
@@ -617,6 +764,14 @@ export class FocusPage extends Page {
       ctx.restore();
     }
     ctx.restore();
+    if (this.pass !== 1 && pp >= 0) {
+      // Riding along with a promoted card would shrink the buddy: it stays full size.
+      ctx.save();
+      roundRect(ctx, CARD.x, CARD.y, CARD.w, CARD.h, 22);
+      ctx.clip();
+      this.drawActor(ctx, now);
+      ctx.restore();
+    }
     // Side list and rings sit beside / below the card, clear of the buddy.
     if (this.pass !== 2) {
       this.drawSide(ctx, now);
@@ -625,12 +780,21 @@ export class FocusPage extends Page {
         const at = this.rowAppearAt.get(j.id);
         return at !== undefined && now - at < i * 60 + 380;
       });
-      const ringsMoving = this.rings.some((r) => !r.shown.atRest());
-      this.staticBusy = cardMoving || rowsMoving || ringsMoving || this.btnPressed;
+      const ringsMoving = this.rings.some((r) => !r.shown.atRest() || r.pct <= LOW_QUOTA);
+      this.staticBusy = cardMoving || rowsMoving || ringsMoving || this.btnPressed || pressMoving;
     } else {
       this.drawRingsFx(ctx, now);
     }
     if (this.pass !== 1) {
+      if (this.celebrateAt >= 0 && now >= this.celebrateAt) {
+        this.celebrateAt = -1;
+        this.stampAt = now;
+        const colors = ["#FFFFFF", "#FFD84D", rgba(this.accent()), "#6CC2FF", "#FF8FA3"];
+        this.confetti.burst(CARD.x + 150, CARD.y + 40, 26, 220, colors, H + 20);
+        this.sfx("sparkle", 1);
+      }
+      this.confetti.draw(ctx, now);
+      this.drawAckOk(ctx, now);
       this.drawSaying(ctx, now);
       if (this.wheelOpen || this.holdPending) this.drawWheel(ctx, now);
     }
@@ -738,7 +902,7 @@ export class FocusPage extends Page {
       if (lines >= 3) break;
     }
 
-    this.btn = { x: 0, y: 0, w: 0, h: 0 };
+    if (k === this.card) this.btn = { x: 0, y: 0, w: 0, h: 0 };
     if (k.progress >= 0) {
       ctx.fillStyle = rgba(WHITE, 0.35 * alpha);
       roundRect(ctx, x, bottom - 34, 240, 10, 5);
@@ -757,12 +921,13 @@ export class FocusPage extends Page {
       }
     } else if (k.button) {
       font(ctx, 17, 700, rgba(k.btnColor, alpha));
+      const spin = !!k.action && k.action === this.pendingAck?.action;
       const label = !k.action ? k.button
-        : k.action === this.pendingAck?.action ? "正在同步…"
+        : spin ? "正在同步"
         : k.action === this.retryAck ? "重试" : k.button;
-      const bw = ctx.measureText(label).width + 44;
-      this.btn = { x, y: bottom - 64, w: bw, h: 42 };
-      const press = this.btnPressed ? 0.94 : 1;
+      const bw = ctx.measureText(label).width + 44 + (spin ? 24 : 0);
+      if (k === this.card) this.btn = { x, y: bottom - 64, w: bw, h: 42 };
+      const press = pressScale(this.btnPress.value);
       ctx.save();
       ctx.translate(x + bw / 2, bottom - 43);
       ctx.scale(press, press);
@@ -771,7 +936,7 @@ export class FocusPage extends Page {
       roundRect(ctx, x, bottom - 64, bw, 42, 21);
       ctx.fill();
       ctx.fillStyle = rgba(k.btnColor, alpha);
-      text(ctx, label, x + bw / 2, bottom - 37, 200, "center");
+      text(ctx, label, x + bw / 2 + (spin ? 12 : 0), bottom - 37, 200, "center");
       ctx.restore();
     }
     if (k.dots > 1) {
@@ -893,6 +1058,10 @@ export class FocusPage extends Page {
       const p = at === undefined ? 1 : easeOutCubic(progress(now, at, i * 60, 380));
       ctx.save();
       ctx.translate(40 * (1 - p), 0);
+      const ps = pressScale(this.rowPress[i].value);
+      ctx.translate((SIDE_X + SIDE_R) / 2, y + h / 2);
+      ctx.scale(ps, ps);
+      ctx.translate(-(SIDE_X + SIDE_R) / 2, -(y + h / 2));
       ctx.fillStyle = rgba(k.surface, p);
       roundRect(ctx, SIDE_X, y, SIDE_R - SIDE_X, h, 16);
       ctx.fill();
@@ -903,6 +1072,12 @@ export class FocusPage extends Page {
       else if (j.lane === "fresh") [col, label] = [k.done, "完成 ✓"];
       else if (j.lane === "run") [col, label] = [k.run, mins(nowSec - j.start)];
       else [col, label] = [k.muted, j.state === "error" ? "已看过" : "已完成"];
+      if (j.lane !== "seen") {
+        // A thin lane-coloured edge: wait / error / done read at a glance from across the room.
+        ctx.fillStyle = rgba(col, p);
+        roundRect(ctx, SIDE_X, y + 18, 4, h - 36, 2);
+        ctx.fill();
+      }
       font(ctx, 12, 700, rgba(col, p));
       const lw = ctx.measureText(label).width;
       text(ctx, label, SIDE_R - 14, y + 30, 120, "right");
@@ -964,8 +1139,16 @@ export class FocusPage extends Page {
     const cw = (764 - 10 * (n - 1)) / n;
     this.rings.forEach((ring, i) => {
       ring.shown.step(dt);
+      ring.press.step(dt);
+      ring.pop.step(dt);
       const x = 18 + i * (cw + 10);
       const low = ring.pct <= LOW_QUOTA;
+      let sc = pressScale(ring.press.value) + 0.5 * ring.pop.value;
+      if (low) sc += 0.035 * heartbeat(now, 1600);
+      ctx.save();
+      ctx.translate(x + cw / 2, top + 50);
+      ctx.scale(sc, sc);
+      ctx.translate(-(x + cw / 2), -(top + 50));
       if (low && this.pass === 0) {
         const pulse = 0.5 + 0.5 * Math.sin((now / 1600) * 2 * Math.PI);
         ctx.strokeStyle = rgba(k.err, 0.35 * pulse);
@@ -999,7 +1182,117 @@ export class FocusPage extends Page {
       text(ctx, ring.name, x + 82, top + 46, cw - 92);
       font(ctx, 12, 400, rgba(k.muted));
       text(ctx, ring.sub, x + 82, top + 66, cw - 92);
+      ctx.restore();
     });
+  }
+
+  private ringBox(i: number): Box {
+    const n = Math.max(1, this.rings.length);
+    const cw = (764 - 10 * (n - 1)) / n;
+    return { x: 18 + i * (cw + 10), y: 364, w: cw, h: 100 };
+  }
+
+  private rowBox(i: number): Box {
+    const h = (CARD.h - 16) / 3;
+    return { x: SIDE_X, y: CARD.y + i * (h + 8), w: SIDE_R - SIDE_X, h };
+  }
+
+  private ringAt(x: number, y: number) {
+    for (let i = 0; i < this.rings.length && i < 4; i++) {
+      const b = this.ringBox(i);
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return i;
+    }
+    return -1;
+  }
+
+  private rowAt(x: number, y: number) {
+    for (let i = 0; i < 3; i++) {
+      const b = this.rowBox(i);
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return i;
+    }
+    return -1;
+  }
+
+  /** "The Mac took it": a green disc with a check that draws itself, then fades. */
+  private drawAckOk(ctx: Ctx, now: number) {
+    const a = this.ackOk;
+    if (!a) return;
+    if (now - a.at > 1100) {
+      this.ackOk = null;
+      return;
+    }
+    const inn = easeOutBack(progress(now, a.at, 0, 260));
+    const out = 1 - progress(now, a.at, 800, 300);
+    ctx.fillStyle = rgba(this.k.done, out);
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, Math.max(0, 20 * inn), 0, Math.PI * 2);
+    ctx.fill();
+    const k = easeOutCubic(progress(now, a.at, 120, 260));
+    ctx.strokeStyle = rgba(WHITE, out);
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    const first = Math.min(1, k / 0.4);
+    ctx.beginPath();
+    ctx.moveTo(a.x - 8, a.y + 1);
+    ctx.lineTo(lerp(a.x - 8, a.x - 2, first), lerp(a.y + 1, a.y + 7, first));
+    if (k > 0.4) {
+      const second = (k - 0.4) / 0.6;
+      ctx.lineTo(lerp(a.x - 2, a.x + 9, second), lerp(a.y + 7, a.y - 6, second));
+    }
+    ctx.stroke();
+    ctx.lineCap = "butt";
+  }
+
+  /** One bright band sweeping across a card that just turned red. */
+  private drawSweep(ctx: Ctx, now: number) {
+    if (this.sweepAt < 0 || now < this.sweepAt) return;
+    const p = progress(now, this.sweepAt, 0, 650);
+    if (p >= 1) {
+      this.sweepAt = -1;
+      return;
+    }
+    const x = lerp(CARD.x - 160, CARD.x + CARD.w + 20, easeInOutSine(p));
+    ctx.save();
+    roundRect(ctx, CARD.x, CARD.y, CARD.w, CARD.h, 22);
+    ctx.clip();
+    ctx.transform(1, 0, -0.35, 1, 0, 0);
+    const g = ctx.createLinearGradient(x, 0, x + 140, 0);
+    g.addColorStop(0, "rgba(255,255,255,0)");
+    g.addColorStop(0.5, "rgba(255,255,255,0.33)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x - 200, CARD.y, 540, CARD.h);
+    ctx.restore();
+  }
+
+  /** A round "done" seal that stamps onto the card corner, then fades. */
+  private drawStamp(ctx: Ctx, now: number) {
+    if (this.stampAt < 0) return;
+    if (now - this.stampAt > 2200 || this.card?.scene !== "done") {
+      this.stampAt = -1;
+      return;
+    }
+    const inn = progress(now, this.stampAt, 0, 280);
+    const sc = 1.9 - 0.9 * easeOutBack(inn);
+    const a = Math.min(1, inn * 3) * (1 - progress(now, this.stampAt, 1700, 500));
+    const cx = CARD.x + CARD.w - 66;
+    const cy = CARD.y + 62;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((-14 * Math.PI) / 180);
+    ctx.scale(sc, sc);
+    ctx.strokeStyle = rgba(WHITE, a);
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 30, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    font(ctx, 15, 700, rgba(WHITE, a));
+    text(ctx, "完成", 0, 5.5, 60, "center");
+    ctx.restore();
   }
 
   private drawSaying(ctx: Ctx, now: number) {
@@ -1174,17 +1467,23 @@ export class FocusPage extends Page {
     this.pressedButton = null;
     if (this.wheelOpen) return;
     if (this.onButton(x, y)) {
-      if (this.card && this.drawnButton === this.buttonKey(this.card) &&
-          this.flipAt < 0 && this.slideAt < 0 && this.shakeAt < 0) {
+      if (this.card && this.drawnButton === this.buttonKey(this.card)) {
         this.pressedButton = this.drawnButton;
         this.btnPressed = this.pressedButton !== null;
+        if (this.btnPressed) pressDown(this.btnPress);
       }
     } else if (!this.busy() && this.inCard(x, y)) this.actor.touchPress(x, y);
+    else if ((this.pressedRing = this.ringAt(x, y)) >= 0) pressDown(this.rings[this.pressedRing].press);
+    else if ((this.pressedRow = this.rowAt(x, y)) >= 0) pressDown(this.rowPress[this.pressedRow]);
   }
 
   onPressEnd() {
     this.btnPressed = false;
     this.pressedButton = null;
+    pressUp(this.btnPress);
+    if (this.pressedRing >= 0 && this.rings[this.pressedRing]) pressUp(this.rings[this.pressedRing].press);
+    if (this.pressedRow >= 0) pressUp(this.rowPress[this.pressedRow]);
+    this.pressedRing = this.pressedRow = -1;
     if (!this.holdPending) this.actor.touchPressEnd();
   }
 
@@ -1196,6 +1495,16 @@ export class FocusPage extends Page {
     }
     const card = this.card;
     if (!card) return false;
+    const ri = this.ringAt(x, y);
+    if (ri >= 0) {
+      this.tapRing(ri);
+      return true;
+    }
+    const row = this.rowAt(x, y);
+    if (row >= 0) {
+      this.tapRow(row);
+      return true;
+    }
     if (this.onButton(x, y) || this.pressedButton !== null) {
       if (!this.onButton(x, y) || !this.pressedButton || this.pressedButton !== this.drawnButton ||
           this.pressedButton !== this.buttonKey(card) ||
@@ -1215,6 +1524,12 @@ export class FocusPage extends Page {
       return true;
     }
     if (!this.busy() && this.inCard(x, y) && this.actor.touchTap(x, y)) return true;
+    if (this.inCard(x, y) && this.pinnedJob === card.jobId) {
+      // Tapping a pinned card lets it go back to what matters most.
+      this.pinnedJob = null;
+      this.refresh(true);
+      return true;
+    }
     if (this.inCard(x, y) && card.scene === "wait" && card.dots > 1) {
       this.waitIndex = (this.waitIndex + 1) % card.dots;
       this.refresh(true);
@@ -1223,7 +1538,51 @@ export class FocusPage extends Page {
     return false;
   }
 
+  /** A ring: it pops, sweeps again, and the buddy turns to read it out. */
+  private tapRing(i: number) {
+    const ring = this.rings[i];
+    ring.pop.velocity += 2.4;
+    ring.shown.snap(0);
+    ring.shown.target = ring.pct;
+    const b = this.ringBox(i);
+    this.actor.glance(b.x + b.w / 2, b.y + b.h / 2);
+    let line = `${ring.name} ${ring.label ? ring.label + " " : ""}还剩 ${Math.round(ring.pct)}%`;
+    if (ring.resetIn > 0) line += `，${shortDur(ring.resetIn)}后重置`;
+    this.say(line);
+    this.sfx("tick", 1.05 + 0.08 * i);
+    this.staticBusy = true;
+  }
+
+  /** A side job: it flies up onto the big card for a while (tap the card to let it go). */
+  private tapRow(i: number) {
+    const b = this.rowBox(i);
+    this.actor.glance(b.x + b.w / 2, b.y + b.h / 2);
+    if (i >= this.side.length) {
+      this.say(this.scene.offline ? "连上电脑我就能看到啦" : "现在没有别的任务～");
+      this.sfx("boop", 1);
+      return;
+    }
+    const now = performance.now();
+    this.pinnedJob = this.side[i].id;
+    this.pinAt = now;
+    this.promoteFrom = b;
+    this.promotePending = true;
+    this.sfx("pop", 1.15);
+    this.refresh(true);
+    this.staticBusy = true;
+  }
+
   onHold(x: number, y: number) {
+    const ri = this.ringAt(x, y);
+    if (!this.wheelOpen && ri >= 0 && this.host) {
+      // Hold a ring: off to the quota page for the details.
+      this.ownedByRing = true;
+      pressUp(this.rings[ri].press);
+      this.pressedRing = -1;
+      this.sfx("boop", 1.1);
+      this.host.action("local:page:quota");
+      return true;
+    }
     if (this.wheelOpen || this.busy() || !this.inCard(x, y) || !this.actor.hitTest(x, y)) return false;
     this.holdPending = true;
     this.holdAt = performance.now();
@@ -1239,6 +1598,7 @@ export class FocusPage extends Page {
   }
 
   onOwnedMove(x: number, y: number) {
+    if (this.ownedByRing) return;
     if (this.wheelOpen) this.wheelHover = this.wheelHit(x, y);
     else if (this.holdPending) {
       if (Math.abs(x - this.holdX) + Math.abs(y - this.holdY) > 14) {
@@ -1250,6 +1610,10 @@ export class FocusPage extends Page {
   }
 
   onOwnedEnd(x: number, y: number, vx: number, vy: number) {
+    if (this.ownedByRing) {
+      this.ownedByRing = false;
+      return;
+    }
     if (this.wheelOpen) {
       const i = this.wheelHit(x, y);
       if (i >= 0) this.pickBuddy(BUDDIES[i]);

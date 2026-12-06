@@ -42,6 +42,51 @@ final class Motion {
         return 1f + c3 * u * u * u + c1 * u * u;
     }
 
+    // ---- shared tap feel ---------------------------------------------------------------------
+    // Every pressable thing uses the same rhythm: it sinks quickly and firmly under the finger
+    // (scale 1 - PRESS_DEPTH · value), then springs back with a small overshoot on release.
+
+    static final float PRESS_DEPTH = 0.05f;
+
+    /** A press spring at rest (value 0 = up, 1 = fully pressed). */
+    static Spring pressSpring() {
+        return new Spring(0f, 900f, 40f);
+    }
+
+    static void pressDown(Spring s) {
+        s.stiffness = 900f;
+        s.damping = 40f;
+        s.target = 1f;
+    }
+
+    /** Release with a little bounce past rest. */
+    static void pressUp(Spring s) {
+        s.stiffness = 520f;
+        s.damping = 15f;
+        s.target = 0f;
+    }
+
+    /** Scale of a pressable element for press value {@code v}. */
+    static float pressScale(float v) {
+        return 1f - PRESS_DEPTH * v;
+    }
+
+    /**
+     * A heartbeat: two quick beats then a rest, 0..1, period {@code periodMs}. Used for things
+     * that need attention (a quota running out) without a constant wobble.
+     */
+    static float heartbeat(long now, long periodMs) {
+        float t = (now % periodMs) / (float) periodMs;
+        float a = beat(t, 0.0f, 0.07f);
+        float b = beat(t, 0.16f, 0.07f) * 0.7f;
+        return Math.max(a, b);
+    }
+
+    private static float beat(float t, float at, float width) {
+        float d = (t - at) / width;
+        return d < 0f || d > 1f ? 0f : (float) Math.sin(Math.PI * d);
+    }
+
     static int withAlpha(int color, float alpha) {
         int a = Math.round(Color.alpha(color) * clamp(alpha, 0f, 1f));
         return (color & 0x00FFFFFF) | (a << 24);
@@ -91,6 +136,7 @@ final class Motion {
 
         /** Advances by {@code dtSec}; returns true while still moving. */
         boolean step(float dtSec) {
+            float before = value;
             float remaining = Math.min(dtSec, 0.064f);
             while (remaining > 0f) {
                 float h = Math.min(remaining, 0.004f);
@@ -99,7 +145,10 @@ final class Motion {
                 value += velocity * h;
                 remaining -= h;
             }
-            if (Math.abs(velocity) < 0.0005f && Math.abs(value - target) < 0.0005f) {
+            // At large values (a train at x = 382) float steps can stall a hair from the target
+            // with a velocity that never decays: no progress and close enough counts as rest.
+            if ((Math.abs(velocity) < 0.0005f && Math.abs(value - target) < 0.0005f)
+                    || (value == before && dtSec > 0f && Math.abs(value - target) < 0.01f)) {
                 value = target;
                 velocity = 0f;
                 return false;

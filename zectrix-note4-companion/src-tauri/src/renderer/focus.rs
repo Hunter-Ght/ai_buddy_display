@@ -183,11 +183,8 @@ pub fn render(ctx: &RenderContext) -> Option<String> {
     }
     match ctx.page {
         // The speaker draws its own journal / allowance pages; the Mac fallback borrows one.
-        PageKind::Timeline | PageKind::QuotaDetail => {
-            let mut c = ctx.clone();
-            c.theme = EInkTheme::CleanRoster;
-            Some(super::build_svg(&c))
-        }
+        PageKind::Timeline => Some(super::apple::journal(ctx)),
+        PageKind::QuotaDetail => Some(super::apple::allowance(ctx)),
         _ => Some(overview(ctx)),
     }
 }

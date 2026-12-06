@@ -337,6 +337,20 @@ export class CharacterActor {
     return true;
   }
 
+  /** The user touched something else on the page: lean toward it and give a small hop. */
+  glance(x: number, _y: number) {
+    if (!this.def || this.carrying || this.falling) return;
+    const now = performance.now();
+    this.lastInteraction = now;
+    this.sleeping = false;
+    const r = this.spriteRect();
+    const cx = r.w > 0 ? r.x + r.w / 2 : this.bounds.x + this.bounds.w / 2;
+    this.lean.target = clamp((x - cx) / 28, -10, 10);
+    this.leanUntil = now + 1500;
+    if (this.hop.atRest()) this.hop.velocity = 160;
+    this.squintUntil = now + 500;
+  }
+
   touchPressEnd() {
     if (this.pressedOn) {
       this.pressedOn = false;

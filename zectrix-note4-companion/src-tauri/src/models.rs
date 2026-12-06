@@ -37,149 +37,66 @@ pub enum DisplayColorMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EInkTheme {
-    /// Classic Swiss editorial layout with restrained Swiss vermilion & alpine green accents (default).
-    #[default]
-    #[serde(
-        alias = "ink_landscape",
-        alias = "aurora_studio",
-        alias = "apple_standby",
-        alias = "warm_atelier",
-        alias = "cyber_hud"
-    )]
-    EditorialSwiss,
-    BraunHardware,
-    PaperZen,
-    /// Tech boards (see `renderer::tech`): dark console and clean light skins, each as
-    /// swimlanes or a KPI roster for several agents running in parallel.
-    #[serde(alias = "bridge_lanes")]
-    ConsoleLanes,
-    #[serde(alias = "bridge_roster")]
-    ConsoleRoster,
-    CleanLanes,
-    CleanRoster,
-    /// 纸墨·三栏看板: parallel jobs in 需要你 / 进行中 / 已完成 columns.
-    InkKanban,
-    /// 纸墨·泳道卷轴: one swimlane per job over the last hours, so overlap is visible.
-    InkLanes,
-    /// 纸墨·印章名册: big counters on top, a dense list of seals, quotas on one line.
-    InkRoster,
-    /// 纸墨·方格茶席: six large tiles, readable from across the desk.
-    InkTiles,
-    /// iPhone lock-screen layout: big time, quota rings, one notification card.
-    LockScreen,
-    /// Live-Activity layout: one big verb, 4-step progress, quotas as batteries.
-    LiveActivity,
-    /// Lock-screen skeleton with magazine typography: Didone time, thin rings, caption.
-    EditorialLock,
-    /// Handwritten note from the agent: one plain sentence with greeting and signature.
-    Note,
     /// 焦点卡: the speaker draws it natively — one big card for whatever matters most right now
     /// (waiting / failed / low quota / just done / running / idle), the buddy living on the card,
     /// other jobs on the side and quota rings below. Scene changes are animations, not layouts.
+    /// Keys of retired e-ink-era themes land here.
+    #[default]
+    #[serde(
+        alias = "braun_hardware", alias = "paper_zen", alias = "console_lanes",
+        alias = "console_roster", alias = "clean_lanes", alias = "clean_roster",
+        alias = "ink_kanban", alias = "ink_lanes", alias = "ink_roster", alias = "ink_tiles",
+        alias = "lock_screen", alias = "live_activity", alias = "editorial_lock", alias = "note",
+        alias = "tamagotchi", alias = "rhythm", alias = "grid", alias = "maison", alias = "noir",
+        alias = "cover", alias = "studio", alias = "gallery_label", alias = "poetry_page",
+        alias = "almanac", alias = "lab_panel", alias = "dot_matrix", alias = "broadsheet",
+        alias = "receipt", alias = "weather", alias = "glance", alias = "multi_session",
+        alias = "daily_recap", alias = "workbook", alias = "couplet", alias = "ink_landscape",
+        alias = "aurora_studio", alias = "apple_standby", alias = "warm_atelier", alias = "cyber_hud"
+    )]
     FocusCard,
     /// 伙伴舞台: the chosen buddy (`Settings::buddy`) as a full-color sticker + speech bubble +
     /// quota bars. Kept under the old `lulu` key; the three variants below are legacy keys that
     /// migrate to this theme plus a buddy on load.
     Lulu,
-    /// 豆姐 keeps you company: full-color character sticker + speech bubble + quota bars.
     Doujie,
-    /// 奶牛猫团子: Japanese hand-drawn tuxedo kitten with blush cheeks & cloud speech bubble.
     MochiCat,
-    /// 佛系水豚: 3D matte clay caramel capybara with orange tangerine + gentle healing wording.
     Capybara,
-    /// 像素电子宠物机: retro Tamagotchi olive-LCD handheld pet with pixel red hearts & energy bars.
-    Tamagotchi,
-    /// Müller-Brockmann concert-poster rhythm: quotas as concentric arcs.
-    Rhythm,
-    /// Crouwel-style constructed numerals on a visible module grid.
-    Grid,
-    /// Luxury-poster collection: centred Didone figure, tracked wordmarks.
-    Maison,
-    /// Black campaign block with the agent as a bold tracked wordmark.
-    Noir,
-    /// Fashion-magazine cover with Didone masthead and quota cover lines.
-    Cover,
-    /// Product-page minimalism: two-tone headline, ultra-thin giant numerals.
-    Studio,
-    /// Museum wall label: the running task is "the work", finished work gets the red dot.
-    GalleryLabel,
-    /// Poetry page: a classical line for the current solar term, status as a footnote.
-    PoetryPage,
-    /// Almanac / tear-off calendar with status-aware 宜 / 忌.
-    Almanac,
-    /// Instrument-panel / mixer-console look: giant mono numerals, channel strips, dial.
-    LabPanel,
-    /// 1-bit pixel aesthetic: dot-matrix digits, pixel sprite, dithered tracks.
-    DotMatrix,
-    /// Newspaper front page: serif masthead, headline column, "quota market" sidebar.
-    Broadsheet,
-    /// htop / systemd terminal: `[  OK  ]` tags, process table and `[||| ]` quota meters.
-    Terminal,
-    /// Convenience-store receipt: tasks as line items, quotas as balance, red rubber stamp.
-    Receipt,
+    /// 任务看板: the speaker draws every job as a card in 需要你 / 进行中 / 完成 columns; cards
+    /// slide between columns when their state changes.
+    Board,
+    /// 伙伴小屋: the buddy's room; tasks are things happening in it (typing computer, a visitor
+    /// at the door, a gift to unwrap, quota jars on the shelf).
+    Room,
+    /// 任务花园: every job a plant that grows with its steps and blooms when done.
+    Garden,
+    /// 驾驶舱: quota gauges, agent lamps and real controls (sound, volume, 全部收下).
+    Cockpit,
     /// Airport split-flap departures board.
     FlapBoard,
+    /// Tokyo-night terminal: typed output, process pane, quota meters.
+    Terminal,
     /// Subway line map: 出发 → 写代码 → 等你确认 → 完成; quotas as colored transfer lines.
     Metro,
-    /// Weather forecast: status as the sky, quotas as forecast cards.
-    Weather,
-    /// Readable from two metres away: one giant word + one number.
-    Glance,
-    /// 2×2 control-room grid for several agents running in parallel.
-    MultiSession,
-    /// End-of-day summary with a 24-hour activity heatmap.
-    DailyRecap,
-    /// 田字格作业本 with green grids and teacher's red marks & comments.
-    Workbook,
-    /// 春联: real crimson-red rice paper couplets, gold ink and an (upside-down when done) 福.
-    Couplet,
+    /// Classic Swiss editorial layout with restrained Swiss vermilion & alpine green accents.
+    EditorialSwiss,
 }
 
 impl EInkTheme {
     /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 40] = [
+    pub const ALL: [EInkTheme; 10] = [
         EInkTheme::FocusCard,
+        EInkTheme::Room,
         EInkTheme::Lulu,
-        EInkTheme::EditorialSwiss,
-        EInkTheme::BraunHardware,
-        EInkTheme::PaperZen,
-        EInkTheme::ConsoleLanes,
-        EInkTheme::ConsoleRoster,
-        EInkTheme::CleanLanes,
-        EInkTheme::CleanRoster,
-        EInkTheme::Tamagotchi,
-        EInkTheme::LockScreen,
-        EInkTheme::EditorialLock,
-        EInkTheme::Note,
-        EInkTheme::LiveActivity,
-        EInkTheme::InkKanban,
-        EInkTheme::InkLanes,
-        EInkTheme::InkRoster,
-        EInkTheme::InkTiles,
-        EInkTheme::Couplet,
-        EInkTheme::Workbook,
-        EInkTheme::Metro,
-        EInkTheme::Weather,
-        EInkTheme::Receipt,
-        EInkTheme::Terminal,
+        EInkTheme::Board,
+        EInkTheme::Garden,
+        EInkTheme::Cockpit,
         EInkTheme::FlapBoard,
-        EInkTheme::Glance,
-        EInkTheme::MultiSession,
-        EInkTheme::DailyRecap,
-        EInkTheme::GalleryLabel,
-        EInkTheme::Maison,
-        EInkTheme::Noir,
-        EInkTheme::Cover,
-        EInkTheme::Studio,
-        EInkTheme::Rhythm,
-        EInkTheme::Grid,
-        EInkTheme::PoetryPage,
-        EInkTheme::Almanac,
-        EInkTheme::LabPanel,
-        EInkTheme::DotMatrix,
-        EInkTheme::Broadsheet,
+        EInkTheme::Terminal,
+        EInkTheme::Metro,
+        EInkTheme::EditorialSwiss,
     ];
-    pub const FEATURED_COUNT: usize = 14;
+    pub const FEATURED_COUNT: usize = 10;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -194,8 +111,6 @@ impl EInkTheme {
                 | EInkTheme::MochiCat
                 | EInkTheme::Capybara
                 | EInkTheme::EditorialSwiss
-                | EInkTheme::BraunHardware
-                | EInkTheme::PaperZen
         )
     }
 
@@ -208,124 +123,49 @@ impl EInkTheme {
             EInkTheme::MochiCat => (0xFB, 0xF8, 0xF0),
             EInkTheme::Capybara => (0xFA, 0xF6, 0xEC),
             EInkTheme::EditorialSwiss => (0xF9, 0xF8, 0xF4),
-            EInkTheme::BraunHardware => (0xF3, 0xF1, 0xEB),
-            EInkTheme::PaperZen
-            | EInkTheme::InkKanban
-            | EInkTheme::InkLanes
-            | EInkTheme::InkRoster
-            | EInkTheme::InkTiles => (0xFA, 0xF6, 0xEE),
-            EInkTheme::Tamagotchi => (0xF4, 0xEF, 0xE4),
-            EInkTheme::ConsoleLanes | EInkTheme::ConsoleRoster => (0x0B, 0x0F, 0x14),
-            EInkTheme::CleanLanes | EInkTheme::CleanRoster => (0xF5, 0xF6, 0xF8),
-            EInkTheme::LockScreen
-            | EInkTheme::EditorialLock
-            | EInkTheme::LiveActivity
-            | EInkTheme::Note => (0xFA, 0xF9, 0xF6),
-            EInkTheme::Couplet => (0xFB, 0xF6, 0xEC),
-            EInkTheme::Workbook => (0xFA, 0xF8, 0xF1),
-            EInkTheme::GalleryLabel => (0xFA, 0xF9, 0xF5),
-            EInkTheme::PoetryPage | EInkTheme::Almanac => (0xFA, 0xF6, 0xEC),
-            EInkTheme::Receipt => (0xFC, 0xFB, 0xF7),
-            EInkTheme::Noir => (0x11, 0x11, 0x11),
+            EInkTheme::Board => (0xF3, 0xF4, 0xF7),
+            EInkTheme::Room => (0xF6, 0xEA, 0xDB),
+            EInkTheme::Garden => (0xDD, 0xF3, 0xE8),
+            EInkTheme::Cockpit => (0x16, 0x19, 0x1F),
             EInkTheme::FlapBoard => (0x16, 0x18, 0x1D),
             EInkTheme::Terminal => (0x14, 0x17, 0x1C),
-            _ => (0xFF, 0xFF, 0xFF),
+            EInkTheme::Metro => (0xFF, 0xFF, 0xFF),
         }
     }
 
     pub fn label(&self) -> &'static str {
         match self {
-            EInkTheme::LockScreen => "锁屏",
-            EInkTheme::LiveActivity => "实时活动",
-            EInkTheme::EditorialLock => "杂志锁屏",
-            EInkTheme::Note => "便签",
             EInkTheme::FocusCard => "焦点卡",
             EInkTheme::Lulu => "伙伴舞台",
             EInkTheme::Doujie => "豆姐",
             EInkTheme::MochiCat => "奶牛猫团子",
             EInkTheme::Capybara => "佛系水豚",
-            EInkTheme::Tamagotchi => "像素宠物机",
+            EInkTheme::Board => "任务看板",
+            EInkTheme::Room => "伙伴小屋",
+            EInkTheme::Garden => "任务花园",
+            EInkTheme::Cockpit => "驾驶舱",
             EInkTheme::EditorialSwiss => "瑞士极简杂志",
-            EInkTheme::BraunHardware => "博朗工业仪表",
-            EInkTheme::PaperZen => "和风纸墨治愈",
-            EInkTheme::ConsoleLanes => "控制台·泳道",
-            EInkTheme::ConsoleRoster => "控制台·名册",
-            EInkTheme::CleanLanes => "极简·泳道",
-            EInkTheme::CleanRoster => "极简·名册",
-            EInkTheme::InkKanban => "纸墨·三栏看板",
-            EInkTheme::InkLanes => "纸墨·泳道卷轴",
-            EInkTheme::InkRoster => "纸墨·印章名册",
-            EInkTheme::InkTiles => "纸墨·方格茶席",
-            EInkTheme::Rhythm => "节奏",
-            EInkTheme::Grid => "构成",
-            EInkTheme::Maison => "MAISON 香氛海报",
-            EInkTheme::Noir => "NOIR 黑幕",
-            EInkTheme::Cover => "COVER 杂志封面",
-            EInkTheme::Studio => "STUDIO 极简科技",
-            EInkTheme::GalleryLabel => "展签",
-            EInkTheme::PoetryPage => "诗页",
-            EInkTheme::Almanac => "月令",
-            EInkTheme::LabPanel => "极客调音台",
-            EInkTheme::DotMatrix => "像素点阵",
-            EInkTheme::Broadsheet => "晨报头版",
             EInkTheme::Terminal => "终端",
-            EInkTheme::Receipt => "购物小票",
             EInkTheme::FlapBoard => "翻牌屏",
             EInkTheme::Metro => "地铁线路",
-            EInkTheme::Weather => "天气预报",
-            EInkTheme::Glance => "远看",
-            EInkTheme::MultiSession => "多会话",
-            EInkTheme::DailyRecap => "日终总结",
-            EInkTheme::Workbook => "作业本",
-            EInkTheme::Couplet => "春联",
         }
     }
 
     pub fn key(&self) -> &'static str {
         match self {
-            EInkTheme::LockScreen => "lock_screen",
-            EInkTheme::LiveActivity => "live_activity",
-            EInkTheme::EditorialLock => "editorial_lock",
-            EInkTheme::Note => "note",
             EInkTheme::FocusCard => "focus_card",
             EInkTheme::Lulu => "lulu",
             EInkTheme::Doujie => "doujie",
             EInkTheme::MochiCat => "mochi_cat",
             EInkTheme::Capybara => "capybara",
-            EInkTheme::Tamagotchi => "tamagotchi",
+            EInkTheme::Board => "board",
+            EInkTheme::Room => "room",
+            EInkTheme::Garden => "garden",
+            EInkTheme::Cockpit => "cockpit",
             EInkTheme::EditorialSwiss => "editorial_swiss",
-            EInkTheme::BraunHardware => "braun_hardware",
-            EInkTheme::PaperZen => "paper_zen",
-            EInkTheme::ConsoleLanes => "console_lanes",
-            EInkTheme::ConsoleRoster => "console_roster",
-            EInkTheme::CleanLanes => "clean_lanes",
-            EInkTheme::CleanRoster => "clean_roster",
-            EInkTheme::InkKanban => "ink_kanban",
-            EInkTheme::InkLanes => "ink_lanes",
-            EInkTheme::InkRoster => "ink_roster",
-            EInkTheme::InkTiles => "ink_tiles",
-            EInkTheme::Rhythm => "rhythm",
-            EInkTheme::Grid => "grid",
-            EInkTheme::Maison => "maison",
-            EInkTheme::Noir => "noir",
-            EInkTheme::Cover => "cover",
-            EInkTheme::Studio => "studio",
-            EInkTheme::GalleryLabel => "gallery_label",
-            EInkTheme::PoetryPage => "poetry_page",
-            EInkTheme::Almanac => "almanac",
-            EInkTheme::LabPanel => "lab_panel",
-            EInkTheme::DotMatrix => "dot_matrix",
-            EInkTheme::Broadsheet => "broadsheet",
             EInkTheme::Terminal => "terminal",
-            EInkTheme::Receipt => "receipt",
             EInkTheme::FlapBoard => "flap_board",
             EInkTheme::Metro => "metro",
-            EInkTheme::Weather => "weather",
-            EInkTheme::Glance => "glance",
-            EInkTheme::MultiSession => "multi_session",
-            EInkTheme::DailyRecap => "daily_recap",
-            EInkTheme::Workbook => "workbook",
-            EInkTheme::Couplet => "couplet",
         }
     }
 
@@ -874,6 +714,9 @@ pub struct Settings {
     pub lx04_brightness: u8,
     #[serde(default = "default_true")]
     pub night_dim_enabled: bool,
+    /// Away from the Mac, Claude Code's permission prompts can be answered on the speaker.
+    #[serde(default = "default_true")]
+    pub speaker_approval: bool,
     pub night_dim_start_hour: u8,
     pub night_dim_end_hour: u8,
     #[serde(default = "default_night_brightness")]
@@ -957,6 +800,7 @@ impl Default for Settings {
             image_format: EInkImageFormat::Gray16,
             lx04_brightness: 82,
             night_dim_enabled: true,
+            speaker_approval: true,
             night_dim_start_hour: 23,
             night_dim_end_hour: 7,
             night_dim_brightness: 12,

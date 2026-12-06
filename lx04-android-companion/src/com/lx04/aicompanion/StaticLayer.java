@@ -29,6 +29,7 @@ final class StaticLayer {
     private static Method setLayerType;
     private static Method drawRenderNode;
     private static Method destroy;
+    private static Method setAlpha;
 
     static {
         try {
@@ -41,6 +42,11 @@ final class StaticLayer {
             setBounds = rn.getMethod("setLeftTopRightBottom", int.class, int.class, int.class, int.class);
             setLayerType = rn.getMethod("setLayerType", int.class);
             drawRenderNode = dlc.getMethod("drawRenderNode", rn);
+            try {
+                setAlpha = rn.getMethod("setAlpha", float.class);
+            } catch (NoSuchMethodException e) {
+                setAlpha = null;
+            }
             try {
                 destroy = rn.getMethod("destroy");
             } catch (NoSuchMethodException e) {
@@ -65,12 +71,37 @@ final class StaticLayer {
     }
 
     private final View owner;
+    private final String name;
     private Object node;
     private int w;
     private int h;
+    private float alpha = 1f;
 
     StaticLayer(View owner) {
+        this(owner, "lx04-static");
+    }
+
+    StaticLayer(View owner, String name) {
         this.owner = owner;
+        this.name = name;
+    }
+
+    /** Whether the layer can be faded for free (composited with alpha on the GPU). */
+    static boolean canFade() {
+        return ok && setAlpha != null;
+    }
+
+    /** GPU-side opacity of the recording; no re-record, no offscreen pass. */
+    void setAlpha(float a) {
+        if (!ok || node == null || setAlpha == null) {
+            return;
+        }
+        try {
+            setAlpha.invoke(node, a);
+            alpha = a;
+        } catch (Throwable t) {
+            disable(t);
+        }
     }
 
     /** Starts recording at {@code width}×{@code height}; null when layers are unavailable. */
@@ -80,7 +111,8 @@ final class StaticLayer {
         }
         try {
             if (node == null) {
-                node = create.invoke(null, "lx04-static", owner);
+                node = create.invoke(null, name, owner);
+                alpha = 1f;
                 setLayerType.invoke(node, LAYER_TYPE_HARDWARE);
             }
             if (width != w || height != h) {

@@ -29,6 +29,11 @@ abstract class ScenePage extends View {
      * and characters then draw fewer particles and skip optional glow.
      */
     static boolean lowFx;
+    /**
+     * Effects tier from the same watchdog: 2 = everything, 1 = fewer particles and no optional
+     * glow (= {@link #lowFx}), 0 = motion only (no particles at all). Smoothness first.
+     */
+    static int fxLevel = 2;
     private static float frameEma = 16f;
     private static long lastFastDrawAt;
 
@@ -388,11 +393,12 @@ abstract class ScenePage extends View {
             long gap = now - lastFastDrawAt;
             if (gap > 0L && gap < 200L) {
                 frameEma = frameEma * 0.95f + gap * 0.05f;
-                if (!lowFx && frameEma > 24f) {
-                    lowFx = true;
-                } else if (lowFx && frameEma < 18f) {
-                    lowFx = false;
+                if (fxLevel > 0 && frameEma > (fxLevel == 2 ? 24f : 34f)) {
+                    fxLevel--;
+                } else if (fxLevel < 2 && frameEma < (fxLevel == 0 ? 24f : 18f)) {
+                    fxLevel++;
                 }
+                lowFx = fxLevel < 2;
             }
         }
         lastFastDrawAt = fast ? now : 0L;
@@ -456,6 +462,38 @@ abstract class ScenePage extends View {
         text.setTextAlign(Paint.Align.RIGHT);
         c.drawText(fit(s, maxWidth), right, y, text);
         text.setTextAlign(old);
+    }
+
+    /**
+     * Line breaks that keep Latin words whole (CJK breaks anywhere); the last line is cut with
+     * an ellipsis when the text doesn't fit in {@code maxLines}.
+     */
+    static void wrapWords(Paint p, String s, float maxW, int maxLines, java.util.List<String> out) {
+        String rest = s == null ? "" : s.trim();
+        while (!rest.isEmpty() && out.size() < maxLines) {
+            int n = p.breakText(rest, true, maxW, null);
+            if (n <= 0) {
+                break;
+            }
+            if (n >= rest.length()) {
+                out.add(rest);
+                break;
+            }
+            if (out.size() == maxLines - 1) {
+                out.add(TextUtils.ellipsize(rest, new android.text.TextPaint(p), maxW,
+                        TextUtils.TruncateAt.END).toString());
+                break;
+            }
+            boolean midWord = isWordChar(rest.charAt(n - 1)) && isWordChar(rest.charAt(n));
+            int sp = rest.lastIndexOf(' ', n);
+            int cut = midWord && sp >= 2 ? sp : n;
+            out.add(rest.substring(0, cut));
+            rest = rest.substring(cut).trim();
+        }
+    }
+
+    private static boolean isWordChar(char c) {
+        return c < 128 && (Character.isLetterOrDigit(c) || c == '_' || c == '.' || c == '-' || c == '/');
     }
 
     /** Entrance helper: fade+rise for element {@code index} of a staggered group. */

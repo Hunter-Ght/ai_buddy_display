@@ -135,6 +135,20 @@ pub fn install_all_hooks(paths: &HookPaths) -> Result<HookStatusReport> {
     Ok(inspect_hooks(paths))
 }
 
+/// After an app update: if our Claude Code hooks are installed but predate the speaker approval
+/// hook, refresh the helper script and Claude's entries (nothing is installed where there was
+/// nothing before).
+pub fn upgrade_installed_hooks(paths: &HookPaths) -> Result<bool> {
+    let settings_path = paths.home.join(".claude/settings.json");
+    let text = fs::read_to_string(&settings_path).unwrap_or_default();
+    if !text.contains("note4-hook-report.py") || text.contains("PermissionRequest") && text.contains(" approval") {
+        return Ok(false);
+    }
+    write_helper_scripts(paths)?;
+    install_claude_hooks(&settings_path, paths)?;
+    Ok(true)
+}
+
 /// One-click safe uninstall / restore: removes ONLY our hooks & restores original Claude statusLine.
 pub fn uninstall_all_hooks(paths: &HookPaths) -> Result<HookStatusReport> {
     let codex_dir = paths.home.join(".codex");
@@ -198,7 +212,11 @@ fn write_helper_scripts(paths: &HookPaths) -> Result<()> {
 
     let reporter_script = format!(
         r#"#!/usr/bin/env python3
-"""NOTE4 AI Companion local hook reporter ({marker}). Never blocks or modifies agent behavior."""
+"""NOTE4 AI Companion local hook reporter ({marker}).
+
+Reports what agents do. The one exception is the `approval` event (Claude Code's
+PermissionRequest): when you are away from the Mac it waits for your 允许 / 拒绝 on the
+speaker. Without an answer it prints nothing, and the terminal asks as usual."""
 import json, os, sys, time, urllib.request
 
 def main():
@@ -254,6 +272,26 @@ def main():
         if isinstance(v, (int, float, bool)) or v is None:
             return v
         return None
+
+    if event == "approval":
+        ask = json.dumps({{
+            "agent": agent,
+            "cwd": cwd,
+            "tool_name": clip(tool_name, 200),
+            "tool_input": shrink(payload_in.get("tool_input")),
+        }}).encode("utf-8")
+        try:
+            out = urllib.request.urlopen(urllib.request.Request(
+                "http://127.0.0.1:{port}/api/approval",
+                data=ask,
+                headers={{"Content-Type": "application/json"}},
+                method="POST",
+            ), timeout=590).read().decode("utf-8").strip()
+            if out and out != "{{}}":
+                sys.stdout.write(out)
+        except Exception:
+            pass
+        return
 
     last_msg = payload_in.get("last_assistant_message") or payload_in.get("last-assistant-message")
     body = json.dumps({{
@@ -478,6 +516,8 @@ fn install_claude_hooks(settings_path: &Path, paths: &HookPaths) -> Result<()> {
         ("PreToolUse", "working", None),
         ("Notification", "waiting", Some("permission_prompt")),
         ("Stop", "done", None),
+        // Waits for 允许 / 拒绝 on the speaker when you are away (see approvals.rs).
+        ("PermissionRequest", "approval", None),
     ];
     merge_hook_entries(&mut root, "Claude Code", &script, &events);
 
@@ -591,7 +631,8 @@ fn merge_hook_entries(
             "hooks": [{
                 "type": "command",
                 "command": cmd,
-                "timeout": 2,
+                // The approval hook may wait for an answer on the speaker; the rest only report.
+                "timeout": if action_arg == "approval" { 600 } else { 2 },
                 "statusMessage": format!("NOTE4 AI 伴侣 ({})", HOOK_MARKER)
             }]
         });

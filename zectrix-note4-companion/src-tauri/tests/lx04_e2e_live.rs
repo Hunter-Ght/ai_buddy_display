@@ -150,10 +150,10 @@ async fn live_android_emulator_e2e_and_gallery_render() {
     std::fs::write(gallery_dir.join("lx04_swiss_waiting.png"), &swiss_png).unwrap();
 
     let mut braun_ctx = capy_ctx.clone();
-    braun_ctx.theme = EInkTheme::BraunHardware;
+    braun_ctx.theme = EInkTheme::FlapBoard;
     braun_ctx.active_quotas = quotas.clone();
     let braun_png = renderer.render_png(&braun_ctx).unwrap();
-    std::fs::write(gallery_dir.join("lx04_braun_working.png"), &braun_png).unwrap();
+    std::fs::write(gallery_dir.join("lx04_flap_working.png"), &braun_png).unwrap();
 
     let mut gift_ctx = capy_ctx.clone();
     gift_ctx.page = PageKind::GiftCard;
@@ -332,10 +332,6 @@ fn render_lx04_showcase_previews() {
         ("lx04_doujie_done.png", EInkTheme::Doujie, base_task(AgentStatus::Done, "Antigravity", "完成小爱 LX04 彩屏伴侣升级"), 3),
         ("lx04_mochi_waiting.png", EInkTheme::MochiCat, base_task(AgentStatus::Waiting, "Claude Code", "等待确认执行数据库迁移"), 2),
         ("lx04_swiss_working.png", EInkTheme::EditorialSwiss, base_task(AgentStatus::Working, "Codex", "重构 800×480 全彩渲染引擎"), 2),
-        ("lx04_braun_done.png", EInkTheme::BraunHardware, base_task(AgentStatus::Done, "Antigravity", "完成小爱 LX04 彩屏伴侣升级"), 3),
-        ("lx04_paper_zen_waiting.png", EInkTheme::PaperZen, base_task(AgentStatus::Waiting, "Claude Code", "等待确认执行数据库迁移"), 2),
-        ("lx04_couplet_done.png", EInkTheme::Couplet, base_task(AgentStatus::Done, "Codex", "全套彩屏主题打包验收通过"), 2),
-        ("lx04_tamagotchi_working.png", EInkTheme::Tamagotchi, base_task(AgentStatus::Working, "Codex", "重构 800×480 全彩渲染引擎"), 2),
     ];
 
     for (file, theme, task, qn) in shots {

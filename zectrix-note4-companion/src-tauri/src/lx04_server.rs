@@ -810,8 +810,18 @@ async fn handle_layer(
 
 /// Bundled character art (stickers and blink patches); immutable for a given app build.
 async fn handle_asset(Path(path): Path<String>) -> Response {
-    let Some(bytes) = crate::renderer::mascot::asset_bytes(path.trim_start_matches('/')) else {
-        return StatusCode::NOT_FOUND.into_response();
+    let path = path.trim_start_matches('/');
+    let bytes: Vec<u8> = if path.starts_with("room/") {
+        // 伙伴小屋 art from the user's folder; the revision in the path keeps caches honest.
+        match crate::room_art::bytes(path) {
+            Some(b) => b,
+            None => return StatusCode::NOT_FOUND.into_response(),
+        }
+    } else {
+        match crate::renderer::mascot::asset_bytes(path) {
+            Some(b) => b.to_vec(),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        }
     };
     Response::builder()
         .status(StatusCode::OK)

@@ -66,10 +66,59 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
+    id: "room",
+    title: "伙伴小屋",
+    en: "Buddy Room",
+    sub: "伙伴住在小屋里 · 电脑在打字 = 在干活，门口有人举牌 = 等你确认，地上的礼物点开 = 收下",
+    color: true,
+  },
+  {
     id: "lulu",
     title: "伙伴舞台",
     en: "Buddy Stage",
     sub: "伙伴全彩大图 + 气泡 + 额度条 · 上面选谁就是谁",
+    color: true,
+  },
+  {
+    id: "board",
+    title: "任务看板",
+    en: "Task Board",
+    sub: "同时跑很多个 AI 时用 · 需要你 / 进行中 / 完成三栏 · 状态变了卡片会滑到新的一栏",
+    color: true,
+  },
+  {
+    id: "garden",
+    title: "任务花园",
+    en: "Task Garden",
+    sub: "每个任务是一盆植物 · 每完成一步长一节，完成就开花，点花收下 · 一天下来看看开了几朵",
+    color: true,
+  },
+  {
+    id: "cockpit",
+    title: "驾驶舱",
+    en: "Cockpit",
+    sub: "额度是真指针仪表 · 每个 AI 一盏指示灯 · 能拨的声音开关、能拧的音量旋钮、带保护盖的「全部收下」",
+    color: true,
+  },
+  {
+    id: "flap_board",
+    title: "翻牌屏",
+    en: "Flap Board",
+    sub: "机场出发大屏 · 内容变化时字块逐个翻牌 · 登机中 / 请确认 / 已到达 / 延误",
+    color: true,
+  },
+  {
+    id: "terminal",
+    title: "终端",
+    en: "Terminal",
+    sub: "深色终端 · 每个会话一个标签页 · 最新一句逐字打出来，状态栏随状态变色",
+    color: true,
+  },
+  {
+    id: "metro",
+    title: "地铁线路",
+    en: "Metro",
+    sub: "任务是一列火车 · 清单就是站点 · 列车沿线滑行，等你确认时站点闪烁",
     color: true,
   },
   {
@@ -79,243 +128,10 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     sub: "800×480 满屏暖纸 · 瑞士朱红印章 + 精密刻度条",
     color: true,
   },
-  {
-    id: "braun_hardware",
-    title: "博朗工业仪表",
-    en: "Braun Hardware",
-    sub: "800×480 迪特·拉姆斯美学 · 博朗橙 + 离散块状仪表",
-    color: true,
-  },
-  {
-    id: "paper_zen",
-    title: "和风纸墨治愈",
-    en: "Paper Zen",
-    sub: "800×480 宣纸信笺 · 文楷标题 + 抹茶绿与朱砂印",
-    color: true,
-  },
-  {
-    id: "console_lanes",
-    title: "控制台·泳道",
-    en: "Console Lanes",
-    sub: "深色终端风 · 每个任务一条泳道，谁在跑、谁在等你一眼看清",
-    color: true,
-  },
-  {
-    id: "console_roster",
-    title: "控制台·名册",
-    en: "Console Roster",
-    sub: "深色终端风 · 四个 KPI + 任务清单 + 一行额度",
-    color: true,
-  },
-  {
-    id: "clean_lanes",
-    title: "极简·泳道",
-    en: "Clean Lanes",
-    sub: "浅色产品风 · 白卡片轻阴影，时间轴看并行进度",
-    color: true,
-  },
-  {
-    id: "clean_roster",
-    title: "极简·名册",
-    en: "Clean Roster",
-    sub: "浅色产品风 · KPI 卡片 + 状态标签清单",
-    color: true,
-  },
-  {
-    id: "tamagotchi",
-    title: "像素宠物机",
-    en: "Pocket Pet",
-    sub: "奶油机身 + 复古橄榄绿掌机屏 · 像素红心 5 态萌宠",
-    color: true,
-  },
-  {
-    id: "lock_screen",
-    title: "锁屏",
-    en: "Lock Screen",
-    sub: "像 iPhone 锁屏 · 额度圆环 + 一条通知",
-  },
-  {
-    id: "editorial_lock",
-    title: "杂志锁屏",
-    en: "Editorial Lock",
-    sub: "锁屏骨架 + Didone 衬线时间 · 细圆环与杂志图注",
-  },
-  {
-    id: "note",
-    title: "便签",
-    en: "Note",
-    sub: "AI 给你留一张手写纸条 · 一句话说清进度",
-  },
-  {
-    id: "live_activity",
-    title: "实时活动",
-    en: "Live Activity",
-    sub: "像外卖进度卡 · 四步进度 + 额度电池",
-  },
-  {
-    id: "terminal",
-    title: "终端",
-    en: "Terminal",
-    sub: "htop 进程表 + [  OK  ] 启动日志 · 额度画成 [|||| ]",
-  },
-  {
-    id: "receipt",
-    title: "购物小票",
-    en: "Receipt",
-    sub: "任务是商品、额度是余额 · 完成盖章，确认要签字",
-  },
-  {
-    id: "flap_board",
-    title: "翻牌屏",
-    en: "Flap Board",
-    sub: "机场出发大屏 · 登机中 / 请确认 / 已到达 / 延误",
-  },
-  {
-    id: "metro",
-    title: "地铁线路",
-    en: "Metro",
-    sub: "出发 → 写代码 → 等你确认 → 完成 · 额度是换乘线",
-  },
-  {
-    id: "weather",
-    title: "天气预报",
-    en: "Weather",
-    sub: "完成是晴、出错是雷暴 · 额度做成天气预报卡",
-  },
-  {
-    id: "glance",
-    title: "远看",
-    en: "Glance",
-    sub: "两米外也看得清 · 一个大字 + 一个数字",
-  },
-  {
-    id: "multi_session",
-    title: "多会话",
-    en: "Multi Session",
-    sub: "多个 Agent 并行时 · 2–4 格控制室一屏看全",
-  },
-  {
-    id: "daily_recap",
-    title: "日终总结",
-    en: "Daily Recap",
-    sub: "今天完成几件、忙了多久 · 24 小时活跃热力图",
-  },
-  {
-    id: "workbook",
-    title: "作业本",
-    en: "Workbook",
-    sub: "田字格写状态 · 老师打勾、画叉、写评语",
-  },
-  {
-    id: "ink_kanban",
-    title: "纸墨·三栏看板",
-    en: "Ink Kanban",
-    sub: "并行任务分三栏：需要你 / 进行中 / 已完成，一眼知道该回去看哪个",
-    color: true,
-  },
-  {
-    id: "ink_lanes",
-    title: "纸墨·泳道卷轴",
-    en: "Ink Lanes",
-    sub: "每个任务一条泳道，近 3 小时时间轴，谁和谁在同时跑一目了然",
-    color: true,
-  },
-  {
-    id: "ink_roster",
-    title: "纸墨·印章名册",
-    en: "Ink Roster",
-    sub: "顶部四个大数字 + 印章清单 + 一行额度，信息最密",
-    color: true,
-  },
-  {
-    id: "ink_tiles",
-    title: "纸墨·方格茶席",
-    en: "Ink Tiles",
-    sub: "六个大方格，隔着桌子也看得清哪个好了、哪个卡住",
-    color: true,
-  },
-  {
-    id: "couplet",
-    title: "春联",
-    en: "Couplet",
-    sub: "随状态换对联与横批 · 完成时福字倒贴「福到了」",
-  },
-  {
-    id: "rhythm",
-    title: "节奏",
-    en: "Rhythm",
-    sub: "致敬 Müller-Brockmann · 额度化作同心弧",
-  },
-  {
-    id: "grid",
-    title: "构成",
-    en: "Grid",
-    sub: "致敬 Wim Crouwel · 网格构造的巨型数字",
-  },
-  {
-    id: "studio",
-    title: "STUDIO",
-    en: "极简科技",
-    sub: "双色标题 · 超细巨型数字",
-  },
-  {
-    id: "gallery_label",
-    title: "展签",
-    en: "Gallery Label",
-    sub: "美术馆作品说明牌 · 完成即打上小红点",
-  },
-  {
-    id: "maison",
-    title: "MAISON",
-    en: "香氛海报",
-    sub: "居中的 Didone 巨型数字 · 宽字距字标",
-  },
-  {
-    id: "noir",
-    title: "NOIR",
-    en: "黑幕",
-    sub: "黑色大片 · Agent 名即品牌字标",
-  },
-  {
-    id: "cover",
-    title: "COVER",
-    en: "杂志封面",
-    sub: "时装杂志刊头 · 额度写成封面标题",
-  },
-  {
-    id: "poetry_page",
-    title: "诗页",
-    en: "Poetry Page",
-    sub: "随二十四节气换一句古诗 · 状态作页脚",
-  },
-  {
-    id: "almanac",
-    title: "月令",
-    en: "Almanac",
-    sub: "大字日历 · 随 Agent 状态变化的宜与忌",
-  },
-  {
-    id: "lab_panel",
-    title: "极客调音台",
-    en: "Lab Panel",
-    sub: "巨型状态字 + 表盘计时 + 推子通道",
-  },
-  {
-    id: "dot_matrix",
-    title: "像素点阵",
-    en: "Dot Matrix",
-    sub: "1-bit 像素机器人 + LED 点阵数字",
-  },
-  {
-    id: "broadsheet",
-    title: "晨报头版",
-    en: "Broadsheet",
-    sub: "宋体报头 + 头条号外 + 额度行情栏",
-  },
 ];
 
-/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (14 curated flagship themes). */
-const FEATURED_THEME_COUNT = 14;
+/** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (17 curated flagship themes). */
+const FEATURED_THEME_COUNT = 10;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },
@@ -2068,7 +1884,7 @@ export default function App() {
                   )}
                 </div>
                 <p className="card-desc">
-                  前 2 套为小爱 LX04 专属打造的 <strong>800×480 原生全彩版式</strong>（焦点卡由音箱本地绘制动画），后面完整保留 38 套高审美经典版式。也可以直接<strong>在音箱屏幕上上下滑动</strong>随手换皮肤！
+                  10 套都是为小爱 LX04 彩色触屏打造的 <strong>800×480 全彩版式</strong>，除伙伴舞台和瑞士杂志外都由音箱本地绘制动画，点哪里都有反馈。也可以直接<strong>在音箱屏幕上上下滑动</strong>随手换主题！
                 </p>
                 {renderBuddyPicker()}
                 {renderThemeGallery()}
@@ -2080,13 +1896,13 @@ export default function App() {
             <>
               <div className="card">
                 <div className="card-header">
-                  <div className="card-title">LX04 彩屏审美画廊（40 套实时联动）</div>
+                  <div className="card-title">LX04 彩屏主题（10 套实时联动）</div>
                   <button className="btn" onClick={() => handleCycleTheme(1)}>
                     轮换下一套
                   </button>
                 </div>
                 <p className="card-desc">
-                  焦点卡、伙伴舞台 2 套 LX04 原生全彩版式 + 38 套经典高审美版式。Mac 软件、顶部菜单栏、小爱触屏上下滑动三端实时同步。
+                  焦点卡、伙伴小屋、伙伴舞台、任务看板、任务花园、驾驶舱、翻牌屏、终端、地铁线路、瑞士极简杂志。Mac 软件、顶部菜单栏、小爱触屏上下滑动三端实时同步。
                 </p>
                 {renderBuddyPicker()}
                 {renderThemeGallery()}
@@ -2153,7 +1969,7 @@ export default function App() {
                       {snap.settings.night_dim_end_hour}:00 降至 {snap.settings.night_dim_brightness}%）
                     </span>
                     <span className="toggle-sub">
-                      避免 LCD 屏幕在晚上过亮刺眼，兼顾床头/桌面夜间阅读舒适度
+                      避免屏幕在晚上过亮刺眼；这段时间 2 分钟没人碰，音箱会变成床头夜灯（大时钟 + 一道随 AI 状态呼吸的光），点一下就回来
                     </span>
                   </div>
                   <button
@@ -2161,6 +1977,19 @@ export default function App() {
                     onClick={() =>
                       updateSettings({ night_dim_enabled: !snap.settings.night_dim_enabled })
                     }
+                  />
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label">
+                    <span className="toggle-title">离开电脑时，在音箱上批准 Claude Code 的操作</span>
+                    <span className="toggle-sub">
+                      电脑 30 秒没人碰时，Claude Code 要运行命令或改文件会先问音箱：大按钮「允许 / 拒绝」。人回到电脑前碰一下键盘鼠标，就改回在终端里问；音箱没回答也不会自动放行
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.speaker_approval ? "on" : ""}`}
+                    onClick={() => updateSettings({ speaker_approval: !snap.settings.speaker_approval })}
                   />
                 </div>
 

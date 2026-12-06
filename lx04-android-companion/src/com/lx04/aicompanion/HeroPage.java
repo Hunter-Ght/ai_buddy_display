@@ -18,7 +18,7 @@ import android.os.SystemClock;
  *   <li>a little speech bubble over the character for its reactions.</li>
  * </ul>
  */
-final class HeroPage extends ScenePage implements CharacterActor.Listener {
+final class HeroPage extends ScenePage implements CharacterActor.Listener, JobSheet.Host {
     private static final long FADE_MS = 280L;
     private static final long TOAST_MS = 3200L;
     private static final long SAY_MS = 2300L;
@@ -47,10 +47,27 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
     private String saying;
     private long sayAt = -1L;
 
+    // Touchable words on the picture: the pressed spot lifts off the page, a tap opens the sheet.
+    private final JobSheet sheet;
+    private final Motion.Spring lift = new Motion.Spring(0f, 520f, 24f);
+    private final RectF liftRect = new RectF();
+    private final android.graphics.Rect liftSrc = new android.graphics.Rect();
+    private final RectF liftDst = new RectF();
+    private int pressedHot = -1;
+    private int liftHot = -1;
+    private int hotAccent = 0xFF3A9BF0;
+    private final Confetti confetti = new Confetti();
+
     HeroPage(Context context, AssetStore store) {
         super(context, store);
         actor = new CharacterActor(store);
         actor.setListener(this);
+        sheet = new JobSheet(this, this);
+    }
+
+    /** Foreground parallax while pages slide: the buddy trails the picture a little. */
+    boolean wantsParallax() {
+        return hasCharacter;
     }
 
     /** Takes ownership of {@code bmp}; the previous picture is recycled after the crossfade. */
@@ -99,8 +116,23 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
         }
         actor.setNight(s.isNight(SystemClock.elapsedRealtime()));
 
+        sheet.setColors(pal.ink, Motion.withAlpha(pal.ink, 0.55f), pal.surface,
+                Motion.mix(pal.surface, pal.ink, 0.06f), pal.accent);
+        hotAccent = pal.accent;
+        sheet.rebind(s);
+        if (pressedHot >= s.hot.size()) {
+            pressedHot = -1;
+        }
         String st = s.status.state;
         long now = SystemClock.uptimeMillis();
+        if (hasCharacter && animate && "done".equals(st) && lastState != null && !"done".equals(lastState)) {
+            // Something just finished: the buddy celebrates.
+            RectF sr = actor.spriteRect();
+            confetti.burst(sr.centerX(), sr.top + sr.height() * 0.2f, 24, 160f,
+                    new int[]{pal.accent, 0xFFFFD84D, 0xFF6CC2FF, 0xFFFF8FA3, 0xFF4FE3A4}, H + 20f);
+            actor.glance(sr.centerX(), sr.top - 40f);
+            sfx(Sfx.SPARKLE, 1f);
+        }
         if (lastState != null && !lastState.equals(st) && animate && !"idle".equals(st)) {
             String who = s.status.agent == null || s.status.agent.isEmpty() ? "" : s.status.agent + " ";
             toast = who + stateVerb(st);
@@ -153,14 +185,89 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
             c.drawBitmap(hero, null, FULL, bmpPaint);
             bmpPaint.setAlpha(255);
         }
+        fast |= drawLift(c, now);
         if (hasCharacter) {
             actor.setNight(scene.isNight(SystemClock.elapsedRealtime()));
+            // Parallax: the picture moves with the page, the buddy a bit further.
+            float par = getTranslationX() * 0.22f / Math.max(0.01f, virtualScale());
+            int save = c.save();
+            c.translate(par, 0f);
             fast |= actor.draw(c, now);
             fast |= drawSaying(c, now);
+            c.restoreToCount(save);
         }
+        fast |= confetti.draw(c, now);
         fast |= drawWaitingPill(c, now);
         fast |= drawToast(c, now);
+        fast |= sheet.draw(c, now);
         return fast;
+    }
+
+    /**
+     * The pressed spot of the picture lifts: the same pixels drawn a little larger over a soft
+     * shadow, with a thin accent outline. One bitmap blit, no new texture.
+     */
+    private boolean drawLift(Canvas c, long now) {
+        boolean moving = lift.step(0.016f);
+        if (liftHot < 0 || lift.value < 0.003f || hero == null || hero.isRecycled()) {
+            if (!moving) {
+                liftHot = -1;
+            }
+            return moving;
+        }
+        float v = lift.value;
+        float s = 1f + 0.045f * v;
+        liftDst.set(liftRect.centerX() - liftRect.width() * s / 2f, liftRect.centerY() - liftRect.height() * s / 2f - 3f * v,
+                liftRect.centerX() + liftRect.width() * s / 2f, liftRect.centerY() + liftRect.height() * s / 2f - 3f * v);
+        fill.setColor(Motion.withAlpha(0xFF000000, 0.16f * v));
+        c.drawRoundRect(liftDst.left + 2f, liftDst.top + 8f * v, liftDst.right - 2f, liftDst.bottom + 8f * v, 12f, 12f, fill);
+        float sx = hero.getWidth() / W, sy = hero.getHeight() / H;
+        liftSrc.set(Math.round(liftRect.left * sx), Math.round(liftRect.top * sy),
+                Math.round(liftRect.right * sx), Math.round(liftRect.bottom * sy));
+        bmpPaint.setAlpha(255);
+        c.drawBitmap(hero, liftSrc, liftDst, bmpPaint);
+        stroke.setStrokeWidth(2.5f);
+        stroke.setColor(Motion.withAlpha(hotAccent, 0.85f * v));
+        c.drawRoundRect(liftDst, 12f, 12f, stroke);
+        return true;
+    }
+
+    private int hotAt(float vx, float vy) {
+        if (scene == null) {
+            return -1;
+        }
+        int best = -1;
+        float bestArea = Float.MAX_VALUE;
+        for (int i = 0; i < scene.hot.size(); i++) {
+            RectF h = scene.hot.get(i).r;
+            if (vx >= h.left - 8f && vx <= h.right + 8f && vy >= h.top - 8f && vy <= h.bottom + 8f) {
+                float a = h.width() * h.height();
+                if (a < bestArea) {
+                    bestArea = a;
+                    best = i;
+                }
+            }
+        }
+        return best;
+    }
+
+    // ---- sheet host -----------------------------------------------------------------------------
+
+    @Override
+    public void sheetAction(String action) {
+        if (host != null && action != null) {
+            host.sendAction(action);
+        }
+    }
+
+    @Override
+    public void sheetSound(String kind, float pitch) {
+        sfx(kind, pitch);
+    }
+
+    @Override
+    public void sheetInvalidate() {
+        invalidate();
     }
 
     /** Small bubble above the character for its reactions. */
@@ -301,9 +408,21 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
 
     @Override
     void onPress(float vx, float vy) {
+        if (sheet.press(vx, vy)) {
+            invalidate();
+            return;
+        }
         if (onPill(vx, vy)) {
             pillPressed = true;
             pillPress.target = 0.06f;
+            invalidate();
+        } else if (hasCharacter && actor.hitTest(vx, vy)) {
+            actor.touchPress(vx, vy);
+            invalidate();
+        } else if ((pressedHot = hotAt(vx, vy)) >= 0) {
+            liftHot = pressedHot;
+            liftRect.set(scene.hot.get(pressedHot).r);
+            lift.target = 1f;
             invalidate();
         } else if (hasCharacter) {
             actor.touchPress(vx, vy);
@@ -313,6 +432,9 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
 
     @Override
     void onPressEnd() {
+        sheet.pressEnd();
+        lift.target = 0f;
+        pressedHot = -1;
         if (pillPressed) {
             pillPressed = false;
             pillPress.target = 0f;
@@ -324,6 +446,10 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
 
     @Override
     boolean onTap(float vx, float vy) {
+        if (sheet.tap(vx, vy)) {
+            invalidate();
+            return true;
+        }
         if (onPill(vx, vy)) {
             sfx(Sfx.POP, 1f);
             if (host != null) {
@@ -336,16 +462,32 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener {
             invalidate();
             return true;
         }
+        int h = hotAt(vx, vy);
+        if (h >= 0) {
+            if (hasCharacter) {
+                RectF r0 = scene.hot.get(h).r;
+                actor.glance(r0.centerX(), r0.centerY());
+            }
+            sheet.show(scene, scene.hot.get(h).id);
+            invalidate();
+            return true;
+        }
         return false;
     }
 
     @Override
     boolean onHold(float vx, float vy) {
+        if (sheet.isOpen()) {
+            return false;
+        }
         return hasCharacter && actor.touchHold(vx, vy) && invalidateTrue();
     }
 
     @Override
     boolean onDragStart(float vx, float vy, float dx, float dy) {
+        if (sheet.isOpen()) {
+            return false;
+        }
         return hasCharacter && actor.touchDragStart(vx, vy, dx, dy) && invalidateTrue();
     }
 

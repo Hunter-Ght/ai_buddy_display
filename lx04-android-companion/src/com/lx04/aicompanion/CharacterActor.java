@@ -231,6 +231,26 @@ final class CharacterActor {
         }
     }
 
+    /**
+     * The user touched something else on the page: lean toward it and give a small hop, so the
+     * buddy visibly notices (whole-sprite transform, costs nothing).
+     */
+    void glance(float vx, float vy) {
+        if (def == null || carrying || falling) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        lastInteraction = now;
+        sleeping = false;
+        float cx = dst.isEmpty() ? bounds.centerX() : dst.centerX();
+        lean.target = Motion.clamp((vx - cx) / 28f, -10f, 10f);
+        leanUntil = now + 1500L;
+        if (hop.atRest()) {
+            hop.velocity = 160f;
+        }
+        squintUntil = now + 500L;
+    }
+
     // ---- page gesture glue (same on every page that hosts a character) ----------------------
 
     private boolean pressedOn;

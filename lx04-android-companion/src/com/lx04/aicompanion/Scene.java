@@ -29,8 +29,32 @@ final class Scene {
     String buddy = "lulu";
     /** "focus" = the speaker draws the 焦点卡 itself instead of showing the hero picture. */
     String heroKind = "picture";
+    /** 伙伴小屋 painted art on the Mac: revision and which pictures exist ("room_day"…). */
+    String roomRev = "";
+    final List<String> roomArt = new ArrayList<>();
+
+    /** A permission request waiting for 允许 / 拒绝 here, or null. */
+    Approval approval;
+
+    static final class Approval {
+        String id = "";
+        String agent = "";
+        String title = "";
+        String summary = "";
+        String ws = "";
+        long since;
+        int more;
+    }
+
     /** Jobs, most urgent first (wait → fail → fresh → run → seen). */
     final List<Job> jobs = new ArrayList<>();
+    /** Where each job's words sit on the hero picture (classic themes); id "*" = all jobs. */
+    final List<Hot> hot = new ArrayList<>();
+
+    static final class Hot {
+        String id;
+        final android.graphics.RectF r = new android.graphics.RectF();
+    }
     /** The overview is a dense job board (no overlay pill). */
     boolean dense;
     final Map<String, CharacterDef> characters = new HashMap<>();
@@ -306,6 +330,39 @@ final class Scene {
         s.dense = o.optBoolean("dense", false);
         s.buddy = o.optString("buddy", s.companion);
         s.heroKind = o.optString("hero_kind", "picture");
+        JSONObject room = o.optJSONObject("room");
+        if (room != null) {
+            s.roomRev = room.optString("rev");
+            JSONArray ra = room.optJSONArray("art");
+            for (int i = 0; ra != null && i < ra.length(); i++) {
+                s.roomArt.add(ra.optString(i));
+            }
+        }
+        JSONObject ap = o.optJSONObject("approval");
+        if (ap != null && !ap.optString("id").isEmpty()) {
+            Approval a = new Approval();
+            a.id = ap.optString("id");
+            a.agent = ap.optString("agent");
+            a.title = ap.optString("title");
+            a.summary = ap.optString("summary");
+            a.ws = ap.optString("ws");
+            a.since = ap.optLong("since");
+            a.more = ap.optInt("more");
+            s.approval = a;
+        }
+        JSONArray hot = o.optJSONArray("hot");
+        for (int i = 0; hot != null && i < hot.length(); i++) {
+            JSONObject h = hot.optJSONObject(i);
+            JSONArray rr = h == null ? null : h.optJSONArray("r");
+            if (rr == null || rr.length() < 4) {
+                continue;
+            }
+            Hot spot = new Hot();
+            spot.id = h.optString("id");
+            float x = (float) rr.optDouble(0), y = (float) rr.optDouble(1);
+            spot.r.set(x, y, x + (float) rr.optDouble(2), y + (float) rr.optDouble(3));
+            s.hot.add(spot);
+        }
         JSONArray jobs = o.optJSONArray("jobs");
         for (int i = 0; jobs != null && i < jobs.length(); i++) {
             JSONObject j = jobs.getJSONObject(i);
@@ -456,6 +513,7 @@ final class Scene {
         receivedAtElapsed = elapsedNow;
         heroKind = "focus";
         heroCharacter = null;
+        approval = null;
         layerHashes.clear();
         jobs.clear();
         dense = false;

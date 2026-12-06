@@ -68,6 +68,7 @@ pub fn build_router(tx: mpsc::UnboundedSender<IncomingAgentEvent>) -> Router {
     Router::new()
         .route("/api/health", get(health_handler))
         .route("/api/event", post(event_handler))
+        .route("/api/approval", post(approval_handler))
         .with_state(state)
 }
 
@@ -77,6 +78,13 @@ async fn health_handler() -> Json<serde_json::Value> {
         "service": "note4-ai-companion",
         "timestamp": Utc::now().timestamp()
     }))
+}
+
+/// Claude Code's PermissionRequest hook: may wait for 允许 / 拒绝 on the speaker.
+async fn approval_handler(
+    Json(req): Json<crate::approvals::ApprovalRequest>,
+) -> Json<serde_json::Value> {
+    Json(crate::approvals::wait_for_speaker(req).await)
 }
 
 async fn event_handler(

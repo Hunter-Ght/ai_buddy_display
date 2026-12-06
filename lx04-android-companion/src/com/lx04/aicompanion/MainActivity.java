@@ -103,7 +103,29 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private ScenePager scenePager;
     private HeroPage heroPage;
     private FocusPage focusPage;
-    private boolean currentHeroKindFocus;
+    private FlapPage flapPage;
+    private TerminalPage terminalPage;
+    private MetroPage metroPage;
+    private BoardPage boardPage;
+    private RoomPage roomPage;
+    private GardenPage gardenPage;
+    private CockpitPage cockpitPage;
+    private NightLamp nightLamp;
+    private ApprovalView approvalView;
+    /** Debug: a made-up request that stays until answered. */
+    private Scene.Approval debugApproval;
+    /** Night window + this long untouched: the bedside lamp takes over. */
+    private static final long NIGHT_LAMP_IDLE_MS = 2L * 60L * 1000L;
+    /** Debug: `--ez lamp true` shows the lamp now, whatever the hour. */
+    private boolean debugLamp;
+    private float userBrightness = -1f;
+    /**
+     * Developer preview of a speaker-drawn layout before the Mac sends it:
+     * {@code adb shell am start -n com.lx04.aicompanion/.MainActivity --es hero flap}
+     * ("" clears it). Not persisted.
+     */
+    private String debugHeroKind;
+    private String currentHeroKind = "picture";
     private TodayPage todayPage;
     private QuotaPage quotaPage;
     private CompanionPage companionPage;
@@ -190,6 +212,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         public void run() {
             updateStandbyClock();
             checkPageIdle();
+            checkNightLamp();
             uiHandler.postDelayed(this, 1000L);
         }
     };
@@ -219,6 +242,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        readDebugHero(getIntent());
         density = getResources().getDisplayMetrics().density;
 
         prefs = new PrefsStore(this);
@@ -434,6 +458,14 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                     showPairingDrawer();
                     return;
                 }
+                if (action != null && action.startsWith("local:page:")) {
+                    // A page asked to show another (e.g. hold a quota ring → the quota page).
+                    String key = action.substring("local:page:".length());
+                    if (scenePager != null) {
+                        scenePager.goTo(key, true);
+                    }
+                    return;
+                }
                 if (action != null && action.startsWith("buddy:")) {
                     String id = action.substring(6);
                     if (currentScene != null) {
@@ -485,6 +517,34 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         fbLp.topMargin = dp(14);
         root.addView(feedbackPill, fbLp);
+
+        // Layer 5b: bedside night lamp (covers everything but the pairing drawer)
+        nightLamp = new NightLamp(this, new NightLamp.Host() {
+            @Override
+            public void onLampDismissed() {
+                debugLamp = false;
+                scenePager.setVisibility(View.VISIBLE);
+                restoreLampBrightness();
+            }
+        });
+        root.addView(nightLamp, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 5c: a permission request waiting for 允许 / 拒绝 (above everything, even the lamp)
+        approvalView = new ApprovalView(this, new ApprovalView.Host() {
+            @Override
+            public void onApprovalAnswer(String id, boolean allow) {
+                if (debugApproval != null && debugApproval.id.equals(id)) {
+                    debugApproval = null;
+                    return;
+                }
+                if (syncClient != null && syncClient.isConnected()) {
+                    syncClient.sendAction("approve:" + id + ":" + (allow ? "allow" : "deny"), null);
+                }
+            }
+        });
+        root.addView(approvalView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Layer 6: Connection / Pairing Overlay Drawer
         drawerScrim = buildPairingDrawerView();
@@ -1270,6 +1330,55 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         lastSceneState = state;
     }
 
+    /** Night window and a quiet room: dim everything to the bedside lamp; daylight ends it. */
+    private void checkNightLamp() {
+        if (nightLamp == null) {
+            return;
+        }
+        boolean want = false;
+        if (sceneActive && currentScene != null && !isPaused && !giftVisible
+                && (drawerScrim == null || drawerScrim.getVisibility() != View.VISIBLE)) {
+            long quiet = SystemClock.uptimeMillis() - ScenePage.lastTouchAt;
+            want = debugLamp || (currentScene.isNight(SystemClock.elapsedRealtime())
+                    && quiet > NIGHT_LAMP_IDLE_MS);
+        }
+        if (want && !nightLamp.isShowing()) {
+            hideControlDock();
+            nightLamp.show();
+            // The page under the lamp stops drawing until it is uncovered.
+            uiHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    updatePrimaryLayerVisibility();
+                }
+            }, 1700L);
+            try {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                userBrightness = lp.screenBrightness;
+                lp.screenBrightness = 0.03f;
+                getWindow().setAttributes(lp);
+            } catch (Exception ignored) {
+            }
+        } else if (!want && nightLamp.isShowing()) {
+            scenePager.setVisibility(View.VISIBLE);
+            nightLamp.hide();
+            restoreLampBrightness();
+        }
+    }
+
+    private void restoreLampBrightness() {
+        if (userBrightness < 0f) {
+            return;
+        }
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = userBrightness;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {
+        }
+        userBrightness = -1f;
+    }
+
     /** Left on another page and nobody touched it for a while: slide back to the main page. */
     private void checkPageIdle() {
         if (!sceneActive || scenePager == null || isPaused || giftVisible) {
@@ -1589,7 +1698,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             giftContainer.setVisibility(View.GONE);
             frameContainer.setVisibility(View.GONE);
             standbyContainer.setVisibility(View.GONE);
-            scenePager.setVisibility(View.VISIBLE);
+            // Under a fully faded-in night lamp the pages need not draw at all.
+            scenePager.setVisibility(nightLamp != null && nightLamp.isCovering() ? View.INVISIBLE : View.VISIBLE);
         } else if (connectionState == SyncClient.ConnectionState.CONNECTED && hasLiveFrame) {
             giftContainer.setVisibility(View.GONE);
             frameContainer.setVisibility(View.VISIBLE);
@@ -1629,6 +1739,13 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             AssetStore store = syncClient.assets();
             heroPage = new HeroPage(this, store);
             focusPage = new FocusPage(this, store);
+            flapPage = new FlapPage(this, store);
+            terminalPage = new TerminalPage(this, store);
+            metroPage = new MetroPage(this, store);
+            boardPage = new BoardPage(this, store);
+            roomPage = new RoomPage(this, store);
+            gardenPage = new GardenPage(this, store);
+            cockpitPage = new CockpitPage(this, store);
             todayPage = new TodayPage(this, store);
             quotaPage = new QuotaPage(this, store);
             companionPage = new CompanionPage(this, store);
@@ -1659,7 +1776,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             uiHandler.removeCallbacks(goOfflineTask);
             scenePager.setLink(null, false, false);
         }
-        currentHeroKindFocus = "focus".equals(scene.heroKind);
+        currentHeroKind = debugHeroKind != null ? debugHeroKind : scene.heroKind;
         List<String> keys = new ArrayList<>();
         List<ScenePage> pages = new ArrayList<>();
         for (String k : scene.pages) {
@@ -1678,6 +1795,21 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
         scenePager.setPages(keys, pages);
         currentScene = scene;
+        if (nightLamp != null) {
+            nightLamp.bind(scene);
+        }
+        if (approvalView != null) {
+            if (scene.approval == null && debugApproval != null) {
+                scene.approval = debugApproval;
+            }
+            approvalView.bind(scene);
+            if (scene.approval != null) {
+                // Someone needs an answer: wake from the lamp and stay awake meanwhile.
+                ScenePage.lastTouchAt = SystemClock.uptimeMillis();
+                debugLamp = false;
+                checkNightLamp();
+            }
+        }
         followScene(scene);
 
         if (!sceneActive) {
@@ -1697,7 +1829,26 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
     private ScenePage pageFor(String key) {
         if ("hero".equals(key)) {
-            return currentHeroKindFocus ? focusPage : heroPage;
+            switch (currentHeroKind == null ? "" : currentHeroKind) {
+                case "focus":
+                    return focusPage;
+                case "flap":
+                    return flapPage;
+                case "terminal":
+                    return terminalPage;
+                case "metro":
+                    return metroPage;
+                case "board":
+                    return boardPage;
+                case "room":
+                    return roomPage;
+                case "garden":
+                    return gardenPage;
+                case "cockpit":
+                    return cockpitPage;
+                default:
+                    return heroPage;
+            }
         } else if ("today".equals(key)) {
             return todayPage;
         } else if ("quota".equals(key)) {
@@ -2131,6 +2282,40 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (readDebugHero(intent) && currentScene != null) {
+            applyScene(currentScene, null, null);
+        }
+    }
+
+    private boolean readDebugHero(Intent intent) {
+        if (intent != null && intent.hasExtra("approval") && currentScene != null && approvalView != null) {
+            // Debug: a made-up request, to see the card (answers go nowhere useful).
+            Scene.Approval a = new Scene.Approval();
+            a.id = "debug" + SystemClock.uptimeMillis();
+            a.agent = "Claude Code";
+            a.title = "想运行命令";
+            a.summary = intent.getStringExtra("approval");
+            a.ws = "ai_display";
+            a.since = currentScene.nowSec(SystemClock.elapsedRealtime()) - 75;
+            debugApproval = a;
+            currentScene.approval = a;
+            approvalView.bind(currentScene);
+        }
+        if (intent != null && intent.hasExtra("lamp")) {
+            debugLamp = intent.getBooleanExtra("lamp", false);
+        }
+        if (intent == null || !intent.hasExtra("hero")) {
+            return false;
+        }
+        String k = intent.getStringExtra("hero");
+        debugHeroKind = k == null || k.isEmpty() ? null : k;
+        android.util.Log.i("LX04Hero", "debug hero = " + debugHeroKind);
+        return true;
+    }
+
     private void returnToXiaoAiHome() {
         try {
             Intent home = new Intent(Intent.ACTION_MAIN);
@@ -2181,6 +2366,11 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         try {
             int eff = nightDim ? Math.min(brightnessPercent, 20) : brightnessPercent;
             float norm = Math.max(0.05f, Math.min(1.0f, eff / 100.0f));
+            if (nightLamp != null && nightLamp.isShowing()) {
+                // The lamp keeps the backlight low; this is what to return to.
+                userBrightness = norm;
+                return;
+            }
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.screenBrightness = norm;
             getWindow().setAttributes(lp);

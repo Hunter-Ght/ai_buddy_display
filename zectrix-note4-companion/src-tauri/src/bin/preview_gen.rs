@@ -342,7 +342,7 @@ fn main() -> anyhow::Result<()> {
             "03_braun_working_1quota.png",
             RenderContext {
                 page: PageKind::Overview,
-                theme: EInkTheme::BraunHardware,
+                theme: EInkTheme::EditorialSwiss,
                 anim_frame: 3,
                 now_ts: now,
                 device: dev.clone(),
@@ -356,7 +356,7 @@ fn main() -> anyhow::Result<()> {
             "04_zen_idle_0quotas_clock.png",
             RenderContext {
                 page: PageKind::Overview,
-                theme: EInkTheme::PaperZen,
+                theme: EInkTheme::EditorialSwiss,
                 anim_frame: 0,
                 now_ts: now,
                 device: dev.clone(),
@@ -401,7 +401,7 @@ fn main() -> anyhow::Result<()> {
             "07_quota_detail_page.png",
             RenderContext {
                 page: PageKind::QuotaDetail,
-                theme: EInkTheme::BraunHardware,
+                theme: EInkTheme::EditorialSwiss,
                 anim_frame: 0,
                 now_ts: now,
                 device: dev.clone(),
@@ -429,7 +429,7 @@ fn main() -> anyhow::Result<()> {
             "09_gift_card_botanical.png",
             RenderContext {
                 page: PageKind::GiftCard,
-                theme: EInkTheme::PaperZen,
+                theme: EInkTheme::EditorialSwiss,
                 anim_frame: 0,
                 now_ts: now,
                 device: dev.clone(),
@@ -471,37 +471,13 @@ fn main() -> anyhow::Result<()> {
         ..done_task.clone()
     };
     for theme in [
-        EInkTheme::Maison,
-        EInkTheme::Noir,
-        EInkTheme::Cover,
-        EInkTheme::Studio,
-        EInkTheme::GalleryLabel,
-        EInkTheme::LockScreen,
-        EInkTheme::LiveActivity,
-        EInkTheme::EditorialLock,
-        EInkTheme::Note,
         EInkTheme::Lulu,
         EInkTheme::Doujie,
         EInkTheme::MochiCat,
         EInkTheme::Capybara,
-        EInkTheme::Tamagotchi,
-        EInkTheme::Rhythm,
-        EInkTheme::Grid,
-        EInkTheme::PoetryPage,
-        EInkTheme::Almanac,
-        EInkTheme::LabPanel,
-        EInkTheme::DotMatrix,
-        EInkTheme::Broadsheet,
         EInkTheme::Terminal,
-        EInkTheme::Receipt,
         EInkTheme::FlapBoard,
         EInkTheme::Metro,
-        EInkTheme::Weather,
-        EInkTheme::Glance,
-        EInkTheme::MultiSession,
-        EInkTheme::DailyRecap,
-        EInkTheme::Workbook,
-        EInkTheme::Couplet,
     ] {
         let key = theme.key();
         let states: Vec<(&str, PageKind, Vec<AgentTask>, Vec<ProviderQuota>)> = vec![

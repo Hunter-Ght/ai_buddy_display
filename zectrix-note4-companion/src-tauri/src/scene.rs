@@ -69,8 +69,6 @@ pub fn build(
     let dark = prefs.get("scheme").and_then(|v| v.as_str()) == Some("dark");
     let palette = crate::renderer::focus::palette_value(ctx.theme, dark)
         .or_else(|| mascot::theme_palette_value(ctx.theme))
-        .or_else(|| crate::renderer::ink::palette_value(ctx.theme))
-        .or_else(|| crate::renderer::tech::palette_value(ctx.theme))
         .unwrap_or_else(|| derive_palette(&hero_png));
     // One buddy for every layout; the old per-character themes only decide the overview art.
     let companion = mascot::theme_character(ctx.theme).unwrap_or_else(mascot::buddy_key);
@@ -92,10 +90,20 @@ pub fn build(
         "companion": companion,
         "buddy": mascot::buddy_key(),
         // Which page the speaker draws for "hero": the Mac picture, or its own focus card.
-        "hero_kind": if crate::renderer::focus::is_focus(ctx.theme) { "focus" } else { "picture" },
+        "hero_kind": crate::renderer::native::hero_kind(ctx.theme),
         "jobs": crate::renderer::focus::jobs_value(ctx),
+        // 伙伴小屋 painted art available on this Mac.
+        "room": if ctx.theme == crate::models::EInkTheme::Room { crate::room_art::scene_value() } else { Value::Null },
+        // A permission request waiting for 允许 / 拒绝 on the speaker (null when none).
+        "approval": crate::approvals::scene_value(),
+        // Where each job sits on the hero picture, so its words can be tapped (classic themes).
+        "hot": if crate::renderer::native::hero_kind(ctx.theme) != "picture" {
+            json!([])
+        } else {
+            crate::renderer::hotspots::job_hotspots(renderer, &hero_ctx)
+        },
         // Dense job boards: the speaker keeps its overlay pill off them.
-        "dense": crate::renderer::ink::is_ink(ctx.theme) || crate::renderer::tech::is_tech(ctx.theme),
+        "dense": false,
         "characters": mascot::character_catalog(),
         "asset_rev": mascot::asset_rev(),
         // Minute resolution: the device extends running work with its own clock.

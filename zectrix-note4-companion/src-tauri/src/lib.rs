@@ -1,4 +1,5 @@
 pub mod agent_text;
+pub mod approvals;
 pub mod antigravity_watcher;
 pub mod ble_bridge;
 pub mod workbuddy_watcher;
@@ -14,6 +15,7 @@ pub mod lx04_server;
 pub mod models;
 pub mod quota;
 pub mod renderer;
+pub mod room_art;
 pub mod scene;
 pub mod sleep_monitor;
 pub mod sound;
@@ -689,6 +691,7 @@ async fn save_settings(
         changed
     });
     crate::renderer::mascot::set_buddy(&settings.buddy);
+    crate::approvals::set_enabled(settings.speaker_approval);
     {
         let mut core = ctrl.core.write().await;
         core.settings = settings;
@@ -2095,22 +2098,10 @@ pub fn run() {
                 .iter()
                 .map(make_theme_item)
                 .collect::<Result<Vec<_>, _>>()?;
-            let more_items = EInkTheme::ALL[EInkTheme::FEATURED_COUNT..]
-                .iter()
-                .map(make_theme_item)
-                .collect::<Result<Vec<_>, _>>()?;
-            let more_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = more_items
+            let theme_item_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = featured_items
                 .iter()
                 .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
                 .collect();
-            let more_submenu = Submenu::with_items(app, "更多风格", true, &more_refs)?;
-            let theme_sep = PredefinedMenuItem::separator(app)?;
-            let mut theme_item_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = featured_items
-                .iter()
-                .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
-                .collect();
-            theme_item_refs.push(&theme_sep);
-            theme_item_refs.push(&more_submenu);
             let theme_submenu =
                 Submenu::with_items(app, "切换彩屏风格", true, &theme_item_refs)?;
             let next_page_item = MenuItem::with_id(
@@ -2237,6 +2228,23 @@ pub fn run() {
             let app_http = app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 let (tx, mut rx) = mpsc::unbounded_channel::<IncomingAgentEvent>();
+                crate::approvals::set_enabled(ctrl_http.core.read().await.settings.speaker_approval);
+                let _ = tokio::task::spawn_blocking(|| {
+                    match crate::hooks::upgrade_installed_hooks(&HookPaths::default_system()) {
+                        Ok(true) => tracing::info!("Claude Code hooks upgraded (speaker approval)"),
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!("hook upgrade failed: {e}"),
+                    }
+                })
+                .await;
+                // A permission request arrived or was answered: the speaker shows it right away.
+                let ctrl_ap = ctrl_http.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        crate::approvals::CHANGED.notified().await;
+                        let _ = ctrl_ap.render_and_push(true).await;
+                    }
+                });
                 match spawn_event_server(DEFAULT_EVENT_PORT, tx).await {
                     Ok(bound_port) => {
                         ctrl_http.core.write().await.hook_port = bound_port;
@@ -2370,6 +2378,30 @@ pub fn run() {
                                             }
                                         }
                                         let _ = app_dev.emit("lx04-page", &key);
+                                    }
+                                }
+                                a if a.starts_with("sound:") || a.starts_with("volume:") => {
+                                    // The cockpit's sound toggle and volume knob.
+                                    {
+                                        let mut core = ctrl_dev.core.write().await;
+                                        if let Some(v) = a.strip_prefix("sound:") {
+                                            core.settings.sound_enabled = v == "on";
+                                        } else if let Some(v) = a.strip_prefix("volume:").and_then(|v| v.parse::<u8>().ok()) {
+                                            core.settings.sound_volume = v.min(100);
+                                        }
+                                        let _ = core.settings.save();
+                                    }
+                                    let _ = ctrl_dev.render_and_push(true).await;
+                                }
+                                a if a.starts_with("approve:") => {
+                                    let mut parts = a["approve:".len()..].splitn(2, ':');
+                                    if let (Some(id), Some(d)) = (parts.next(), parts.next()) {
+                                        let d = if d == "allow" {
+                                            crate::approvals::Decision::Allow
+                                        } else {
+                                            crate::approvals::Decision::Deny
+                                        };
+                                        crate::approvals::answer(id, d);
                                     }
                                 }
                                 a if a.starts_with("ack:") => {

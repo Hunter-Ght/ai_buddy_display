@@ -3,45 +3,15 @@ export type DisplayColorMode = "vivid_color" | "warm_paper" | "e_ink_mono";
 export type AppEdition = "lx04";
 export type EInkTheme =
   | "focus_card"
+  | "room"
   | "lulu"
-  | "editorial_swiss"
-  | "braun_hardware"
-  | "paper_zen"
-  | "console_lanes"
-  | "console_roster"
-  | "clean_lanes"
-  | "clean_roster"
-  | "ink_kanban"
-  | "ink_lanes"
-  | "ink_roster"
-  | "ink_tiles"
-  | "tamagotchi"
-  | "lock_screen"
-  | "editorial_lock"
-  | "note"
-  | "live_activity"
-  | "couplet"
-  | "workbook"
-  | "metro"
-  | "weather"
-  | "receipt"
-  | "terminal"
+  | "board"
+  | "garden"
+  | "cockpit"
   | "flap_board"
-  | "glance"
-  | "multi_session"
-  | "daily_recap"
-  | "gallery_label"
-  | "maison"
-  | "noir"
-  | "cover"
-  | "studio"
-  | "rhythm"
-  | "grid"
-  | "poetry_page"
-  | "almanac"
-  | "lab_panel"
-  | "dot_matrix"
-  | "broadsheet";
+  | "terminal"
+  | "metro"
+  | "editorial_swiss";
 export type Buddy = "lulu" | "doujie" | "mochi" | "capy" | "clawd";
 export type ColorScheme = "auto" | "light" | "dark";
 export type EInkImageFormat = "mono" | "gray4" | "gray16";
@@ -193,6 +163,7 @@ export interface Settings {
   image_format: EInkImageFormat;
   lx04_brightness: number;
   night_dim_enabled: boolean;
+  speaker_approval: boolean;
   night_dim_start_hour: number;
   night_dim_end_hour: number;
   night_dim_brightness: number;

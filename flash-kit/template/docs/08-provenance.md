@@ -1,0 +1,14 @@
+# 08 · Provenance, licence and privacy
+
+* **Source of the images**: a working LX04 running "PATECH MOD ROM V3" (`ro.build.display.id`), build
+  `mi_lx04-userdebug 8.1.0 O11019 1658088462 test-keys`, built 2022-07-17 by `jenkins`, derived from Xiaomi's own
+  engineering build. The images are a raw, read-only copy of that unit's partitions (`scripts/lx04_backup.sh`).
+* **Rights**: the firmware belongs to Xiaomi and the ROM modifications to PATECH. The authors of this kit make no claim
+  to it and do not know its redistribution terms. It was handed over privately between owners of the same hardware for
+  their own devices. **Do not publish this kit, do not put it in a public repository, do not sell it.** If you
+  want to share it widely, ask the ROM's author first.
+* **Privacy**: the kit contains none of the source unit's serial number, MAC addresses, calibration, lock state,
+  encryption header or user data. The *backup* you make of your own unit does contain yours — keep it private.
+* **No guarantees**: flashing can render a device unusable. The tool is built around a verified full backup and a
+  read-back check for that reason; it has been tested against a simulated disk, not yet on a second real unit.
+* `getprop.sanitized.txt` in `reference/` is an allow-listed subset of the source unit's properties.

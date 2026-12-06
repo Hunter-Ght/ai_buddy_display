@@ -10,28 +10,22 @@ use crate::models::{
     EInkTheme, GiftCardConfig, GiftCardFrame, PageKind, ProviderQuota, RenderContext,
 };
 
-mod apple;
 pub mod focus;
 pub mod ink;
-pub mod tech;
 pub mod mascot;
-mod tamagotchi;
-mod artsy;
 pub mod gallery;
 mod gifts;
+pub mod hotspots;
+pub mod native;
 mod kit;
 mod maison;
-mod metaphor;
-mod utility;
-mod folk;
-mod modern;
-mod themes;
+mod apple;
 
 pub const CANVAS_W: u32 = 800;
 pub const CANVAS_H: u32 = 480;
 
 pub struct EInkRenderer {
-    fontdb: Arc<fontdb::Database>,
+    pub(crate) fontdb: Arc<fontdb::Database>,
 }
 
 impl EInkRenderer {
@@ -152,50 +146,6 @@ struct Palette {
 
 fn theme_palette(theme: EInkTheme) -> Palette {
     match theme {
-        // Literary / luxury / character themes draw every page themselves; this palette backs fallbacks.
-        EInkTheme::Maison
-        | EInkTheme::Noir
-        | EInkTheme::Cover
-        | EInkTheme::Studio
-        | EInkTheme::GalleryLabel
-        | EInkTheme::LockScreen
-        | EInkTheme::LiveActivity
-        | EInkTheme::EditorialLock
-        | EInkTheme::Note
-        | EInkTheme::FocusCard
-        | EInkTheme::Lulu
-        | EInkTheme::Doujie
-        | EInkTheme::MochiCat
-        | EInkTheme::Capybara
-        | EInkTheme::Tamagotchi
-        | EInkTheme::Rhythm
-        | EInkTheme::Grid
-        | EInkTheme::PoetryPage
-        | EInkTheme::Almanac
-        | EInkTheme::Terminal
-        | EInkTheme::Receipt
-        | EInkTheme::FlapBoard
-        | EInkTheme::Metro
-        | EInkTheme::Weather
-        | EInkTheme::Glance
-        | EInkTheme::MultiSession
-        | EInkTheme::DailyRecap
-        | EInkTheme::Workbook
-        | EInkTheme::Couplet => Palette {
-            bg: "#FFFFFF",
-            surface: "#FFFFFF",
-            surface_alt: "#EFEFEF",
-            ink: "#161616",
-            ink_soft: "#444444",
-            ink_muted: "#7A7A7A",
-            line: "#D2D2D2",
-            track: "#E2E2E2",
-            accent: "#D9381E",
-            accent_ok: "#1D7A4F",
-            accent_alert: "#C92A2A",
-            radius: 0,
-            title_font: "Noto Serif SC, Noto Sans CJK SC",
-        },
         EInkTheme::EditorialSwiss => Palette {
             bg: "#F9F8F4",
             surface: "#FFFFFF",
@@ -211,94 +161,26 @@ fn theme_palette(theme: EInkTheme) -> Palette {
             radius: 10,
             title_font: "Noto Sans CJK SC",
         },
-        EInkTheme::BraunHardware => Palette {
-            bg: "#F3F1EB",
+        // Themes the speaker draws itself: this palette only backs the Mac's fallback pages.
+        _ => Palette {
+            bg: "#FFFFFF",
             surface: "#FFFFFF",
-            surface_alt: "#E7E3D9",
-            ink: "#1A1A18",
-            ink_soft: "#42403C",
-            ink_muted: "#78746D",
-            line: "#CBC5B9",
-            track: "#DDD8CC",
-            accent: "#E85D04",       // Iconic Dieter Rams Braun Signal Orange
-            accent_ok: "#26734D",    // Braun Instrument Green
-            accent_alert: "#D9381E",
-            radius: 4,
-            title_font: "Noto Sans CJK SC",
-        },
-        EInkTheme::PaperZen
-        | EInkTheme::InkKanban
-        | EInkTheme::InkLanes
-        | EInkTheme::InkRoster
-        | EInkTheme::InkTiles
-        | EInkTheme::ConsoleLanes
-        | EInkTheme::ConsoleRoster
-        | EInkTheme::CleanLanes
-        | EInkTheme::CleanRoster => Palette {
-            bg: "#FAF6EE",
-            surface: "#FFFDF9",
-            surface_alt: "#EFE8DA",
-            ink: "#231F1B",
-            ink_soft: "#574E44",
-            ink_muted: "#8C8174",
-            line: "#E0D6C4",
-            track: "#E8E0D0",
-            accent: "#4E7054",       // Calm Matcha Moss
-            accent_ok: "#4E7054",
-            accent_alert: "#C0392B", // Traditional Vermilion Ink Seal
-            radius: 14,
-            // Brush-like Kai headlines suit the stationery mood better than a grotesk.
-            title_font: "LXGW WenKai, Noto Sans CJK SC",
-        },
-        EInkTheme::LabPanel => Palette {
-            bg: "#F6F7F5",
-            surface: "#FFFFFF",
-            surface_alt: "#E6EAE6",
-            ink: "#121514",
-            ink_soft: "#3B4240",
-            ink_muted: "#707A77",
-            line: "#CFD6D3",
-            track: "#DDE2E0",
-            accent: "#0D7377",
-            accent_ok: "#1E824C",
-            accent_alert: "#D64541",
-            radius: 2,
-            title_font: "Noto Sans CJK SC",
-        },
-        EInkTheme::DotMatrix => Palette {
-            bg: "#FAF8F2",
-            surface: "#FFFFFF",
-            surface_alt: "#EAE6DA",
-            ink: "#111111",
-            ink_soft: "#2D2D2B",
-            ink_muted: "#5A5852",
-            line: "#1A1A18",
-            track: "#D8D4C8",
-            accent: "#D9480F",
-            accent_ok: "#2B8A3E",
+            surface_alt: "#EFEFEF",
+            ink: "#161616",
+            ink_soft: "#444444",
+            ink_muted: "#7A7A7A",
+            line: "#D2D2D2",
+            track: "#E2E2E2",
+            accent: "#D9381E",
+            accent_ok: "#1D7A4F",
             accent_alert: "#C92A2A",
-            radius: 0,
-            title_font: "Noto Sans CJK SC",
-        },
-        EInkTheme::Broadsheet => Palette {
-            bg: "#FAF7F0",
-            surface: "#FFFDF8",
-            surface_alt: "#EFEADF",
-            ink: "#161412",
-            ink_soft: "#423D37",
-            ink_muted: "#746D63",
-            line: "#C5BCAC",
-            track: "#E4DDD0",
-            accent: "#A62626",       // Financial Times / Editorial Burgundy
-            accent_ok: "#266D49",
-            accent_alert: "#B82929",
             radius: 0,
             title_font: "Noto Serif SC, Noto Sans CJK SC",
         },
     }
 }
 
-fn build_svg(ctx: &RenderContext) -> String {
+pub(crate) fn build_svg(ctx: &RenderContext) -> String {
     if ctx.page == PageKind::GiftCard {
         return gifts::build(&ctx.gift_card, ctx.now_ts)
             .unwrap_or_else(|| build_gift_card_svg(&ctx.gift_card));
@@ -309,26 +191,10 @@ fn build_svg(ctx: &RenderContext) -> String {
 
     // Literary / luxury / mascot themes own every page (overview, journal, allowance).
     if let Some(svg) = focus::render(ctx)
-        .or_else(|| tech::render(ctx))
-        .or_else(|| ink::render(ctx))
+        .or_else(|| native::render(ctx))
         .or_else(|| mascot::render(ctx))
-        .or_else(|| tamagotchi::render(ctx))
-        .or_else(|| apple::render(ctx))
-        .or_else(|| modern::render(ctx))
-        .or_else(|| maison::render(ctx))
-        .or_else(|| artsy::render(ctx))
-        .or_else(|| metaphor::render(ctx))
-        .or_else(|| utility::render(ctx))
-        .or_else(|| folk::render(ctx))
     {
         return svg;
-    }
-
-    // Newer themes own the whole overview canvas (custom header + layout).
-    if ctx.page == PageKind::Overview {
-        if let Some(svg) = themes::overview(ctx) {
-            return svg;
-        }
     }
 
     let p = theme_palette(ctx.theme);
@@ -350,24 +216,6 @@ fn build_svg(ctx: &RenderContext) -> String {
             s.push_str(&format!(
                 r##"<rect x="0" y="0" width="{cw}" height="3" fill="{}"/>"##,
                 p.accent
-            ));
-        }
-        EInkTheme::BraunHardware => {
-            // Precision corner registration marks + signature Braun orange power dot
-            let r1 = cw - 12;
-            let r2 = cw - 6;
-            s.push_str(&format!(
-                r##"<g stroke="#B8B2A6" stroke-width="1" fill="none">
-                    <path d="M6 12 V6 H12 M{r1} 6 H{r2} V12 M6 288 V294 H12 M{r1} 294 H{r2} V288"/>
-                   </g>"##
-            ));
-        }
-        EInkTheme::PaperZen => {
-            // Delicate Washi stationery inner hairline border
-            let iw = cw - 14;
-            s.push_str(&format!(
-                r##"<rect x="7" y="7" width="{iw}" height="286" rx="12" fill="none" stroke="{}" stroke-width="1"/>"##,
-                p.line
             ));
         }
         _ => {}
@@ -464,11 +312,7 @@ fn draw_top_bar(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i32) {
     }
 
     // Clean architectural header rule
-    let rule_stroke = if ctx.theme == EInkTheme::BraunHardware {
-        "1.4"
-    } else {
-        "1"
-    };
+    let rule_stroke = "1";
     s.push_str(&format!(
         r##"<line x1="{margin}" y1="33" x2="{right_x}" y2="33" stroke="{}" stroke-width="{}"/>"##,
         p.line, rule_stroke
@@ -540,18 +384,6 @@ fn draw_agent_hero_card(s: &mut String, ctx: &RenderContext, p: &Palette, cw: i3
         r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{card_fill}" stroke="{border_color}" stroke-width="{border_width}"/>"##,
         r = p.radius
     ));
-
-    // Signature left color strip on BraunHardware (Dieter Rams orange) or EditorialSwiss
-    if ctx.theme == EInkTheme::BraunHardware {
-        let strip = match hero_status {
-            AgentStatus::Done => p.accent_ok,
-            AgentStatus::Waiting | AgentStatus::Error => p.accent_alert,
-            _ => p.accent,
-        };
-        s.push_str(&format!(
-            r##"<rect x="{x}" y="{y}" width="5" height="{h}" rx="2" fill="{strip}"/>"##
-        ));
-    }
 
     let fg = if inverted { "#FAF9F5" } else { p.ink };
     let fg_sub = if inverted { "#D8D5CE" } else { p.ink_soft };
@@ -747,7 +579,7 @@ fn draw_desk_companion(
     status: AgentStatus,
     frame: usize,
     inverted: bool,
-    theme: EInkTheme,
+    _theme: EInkTheme,
     p: &Palette,
 ) {
     let phase = frame % 6;
@@ -766,8 +598,8 @@ fn draw_desk_companion(
 
     s.push_str(&format!(r##"<g transform="translate({x},{y})">"##));
 
-    // Soft halo circle behind companion on PaperZen / Swiss
-    if theme != EInkTheme::BraunHardware {
+    // Soft halo circle behind the companion
+    {
         let halo_fill = if inverted { "#272522" } else { p.surface_alt };
         s.push_str(&format!(
             r##"<circle cx="42" cy="45" r="36" fill="{halo_fill}"/>"##
@@ -1296,166 +1128,29 @@ fn draw_progress_bar(
     p: &Palette,
 ) {
     let pct = percent.min(100) as f32 / 100.0;
-    let bar_fill = if percent <= 18 {
-        p.accent_alert
-    } else if matches!(theme, EInkTheme::BraunHardware | EInkTheme::PaperZen) {
-        p.accent
-    } else {
-        p.ink
-    };
-    match theme {
-        EInkTheme::BraunHardware => {
-            // Discrete Dieter Rams hardware meter (warm signal orange for active segments!)
-            let segs = if w >= 220 { 26 } else if w >= 140 { 18 } else { 12 };
-            let gap = 2;
-            let seg_w = ((w - gap * (segs - 1)) as f32 / segs as f32).max(2.0);
-            let filled = (pct * segs as f32).round() as i32;
-            for i in 0..segs {
-                let sx = x as f32 + i as f32 * (seg_w + gap as f32);
-                let fill = if i < filled {
-                    if i == filled - 1 { p.accent } else { p.ink }
-                } else {
-                    p.track
-                };
-                s.push_str(&format!(
-                    r##"<rect x="{sx:.1}" y="{y}" width="{seg_w:.1}" height="{h}" rx="1" fill="{fill}"/>"##
-                ));
-            }
-        }
-        EInkTheme::EditorialSwiss => {
-            let rx = (h / 2).min(4);
-            let fill_w = ((w as f32) * pct).round() as i32;
+    let bar_fill = if percent <= 18 { p.accent_alert } else { p.ink };
+    let swiss = theme == EInkTheme::EditorialSwiss;
+    let rx = if swiss { (h / 2).min(4) } else { h / 2 };
+    let fill_w = ((w as f32) * pct).round() as i32;
+    s.push_str(&format!(
+        r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{track}"/>"##,
+        track = p.track
+    ));
+    if fill_w > 0 {
+        s.push_str(&format!(
+            r##"<rect x="{x}" y="{y}" width="{fw}" height="{h}" rx="{rx}" fill="{bar_fill}"/>"##,
+            fw = if swiss { fill_w.max(3) } else { fill_w.max(h) }
+        ));
+    }
+    if swiss {
+        for q in [25, 50, 75] {
+            let tx = x + (w * q) / 100;
+            let tick_color = if q <= percent as i32 { "#FFFFFF" } else { "#C5C0B6" };
             s.push_str(&format!(
-                r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{track}"/>"##,
-                track = p.track
+                r##"<line x1="{tx}" y1="{y1}" x2="{tx}" y2="{y2}" stroke="{tick_color}" stroke-width="1" opacity="0.65"/>"##,
+                y1 = y + 2,
+                y2 = y + h - 2
             ));
-            if fill_w > 0 {
-                s.push_str(&format!(
-                    r##"<rect x="{x}" y="{y}" width="{fw}" height="{h}" rx="{rx}" fill="{bar_fill}"/>"##,
-                    fw = fill_w.max(3)
-                ));
-            }
-            for q in [25, 50, 75] {
-                let tx = x + (w * q) / 100;
-                let tick_color = if q <= percent as i32 { "#FFFFFF" } else { "#C5C0B6" };
-                s.push_str(&format!(
-                    r##"<line x1="{tx}" y1="{y1}" x2="{tx}" y2="{y2}" stroke="{tick_color}" stroke-width="1" opacity="0.65"/>"##,
-                    y1 = y + 2,
-                    y2 = y + h - 2
-                ));
-            }
-        }
-        EInkTheme::LabPanel => {
-            let pitch = 5;
-            let ticks = (w / pitch).max(4);
-            let lit = (pct * ticks as f32).round() as i32;
-            for i in 0..ticks {
-                let tx = x + i * pitch;
-                if i < lit {
-                    s.push_str(&format!(
-                        r##"<rect x="{tx}" y="{y}" width="3" height="{h}" fill="{bar_fill}"/>"##
-                    ));
-                } else {
-                    s.push_str(&format!(
-                        r##"<rect x="{tx}" y="{sy}" width="3" height="2" fill="{m}"/>"##,
-                        sy = y + h - 2,
-                        m = p.ink_muted
-                    ));
-                }
-            }
-        }
-        EInkTheme::DotMatrix => {
-            let pitch = (h + 2).clamp(6, 9);
-            let bw = pitch - 2;
-            let blocks = (w / pitch).max(4);
-            let lit = (pct * blocks as f32).round() as i32;
-            for i in 0..blocks {
-                let bx = x + i * pitch;
-                if i < lit {
-                    s.push_str(&format!(
-                        r##"<rect x="{bx}" y="{y}" width="{bw}" height="{h}" fill="{bar_fill}"/>"##
-                    ));
-                } else {
-                    s.push_str(&format!(
-                        r##"<rect x="{bxi}" y="{yi}" width="{bwi}" height="{hi}" fill="none" stroke="{ink}" stroke-width="1"/>"##,
-                        bxi = bx as f32 + 0.5,
-                        yi = y as f32 + 0.5,
-                        bwi = bw - 1,
-                        hi = h - 1,
-                        ink = p.ink
-                    ));
-                }
-            }
-        }
-        EInkTheme::Broadsheet => {
-            let inner_w = ((w - 3) as f32 * pct).round() as i32;
-            s.push_str(&format!(
-                r##"<rect x="{xo}" y="{yo}" width="{wo}" height="{ho}" fill="none" stroke="{ink}" stroke-width="0.9"/>"##,
-                xo = x as f32 + 0.5,
-                yo = y as f32 + 0.5,
-                wo = w - 1,
-                ho = h - 1,
-                ink = p.ink
-            ));
-            if inner_w > 0 {
-                s.push_str(&format!(
-                    r##"<rect x="{xi}" y="{yi}" width="{inner_w}" height="{hi}" fill="{bar_fill}"/>"##,
-                    xi = x as f32 + 1.5,
-                    yi = y as f32 + 1.5,
-                    hi = (h - 3).max(1)
-                ));
-            }
-        }
-        EInkTheme::PaperZen
-        | EInkTheme::InkKanban
-        | EInkTheme::InkLanes
-        | EInkTheme::InkRoster
-        | EInkTheme::InkTiles
-        | EInkTheme::ConsoleLanes
-        | EInkTheme::ConsoleRoster
-        | EInkTheme::CleanLanes
-        | EInkTheme::CleanRoster
-        | EInkTheme::Maison
-        | EInkTheme::Noir
-        | EInkTheme::Cover
-        | EInkTheme::Studio
-        | EInkTheme::GalleryLabel
-        | EInkTheme::LockScreen
-        | EInkTheme::LiveActivity
-        | EInkTheme::EditorialLock
-        | EInkTheme::Note
-        | EInkTheme::FocusCard
-        | EInkTheme::Lulu
-        | EInkTheme::Doujie
-        | EInkTheme::MochiCat
-        | EInkTheme::Capybara
-        | EInkTheme::Tamagotchi
-        | EInkTheme::Rhythm
-        | EInkTheme::Grid
-        | EInkTheme::PoetryPage
-        | EInkTheme::Almanac
-        | EInkTheme::Terminal
-        | EInkTheme::Receipt
-        | EInkTheme::FlapBoard
-        | EInkTheme::Metro
-        | EInkTheme::Weather
-        | EInkTheme::Glance
-        | EInkTheme::MultiSession
-        | EInkTheme::DailyRecap
-        | EInkTheme::Workbook
-        | EInkTheme::Couplet => {
-            let rx = h / 2;
-            let fill_w = ((w as f32) * pct).round() as i32;
-            s.push_str(&format!(
-                r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{track}"/>"##,
-                track = p.track
-            ));
-            if fill_w > 0 {
-                s.push_str(&format!(
-                    r##"<rect x="{x}" y="{y}" width="{fw}" height="{h}" rx="{rx}" fill="{bar_fill}"/>"##,
-                    fw = fill_w.max(h)
-                ));
-            }
         }
     }
 }

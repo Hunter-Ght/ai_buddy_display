@@ -65,3 +65,83 @@ export class Spring {
     this.velocity = 0;
   }
 }
+
+// ---- shared tap feel (same numbers as Motion.java) ----------------------------------------
+export const PRESS_DEPTH = 0.05;
+export const pressSpring = () => new Spring(0, 900, 40);
+export function pressDown(s: Spring) {
+  s.stiffness = 900;
+  s.damping = 40;
+  s.target = 1;
+}
+/** Release with a little bounce past rest. */
+export function pressUp(s: Spring) {
+  s.stiffness = 520;
+  s.damping = 15;
+  s.target = 0;
+}
+export const pressScale = (v: number) => 1 - PRESS_DEPTH * v;
+
+/** Two quick beats then a rest, 0..1 (things that need attention without a constant wobble). */
+export function heartbeat(now: number, periodMs: number) {
+  const t = (now % periodMs) / periodMs;
+  const beat = (at: number, w: number) => {
+    const d = (t - at) / w;
+    return d < 0 || d > 1 ? 0 : Math.sin(Math.PI * d);
+  };
+  return Math.max(beat(0, 0.07), beat(0.16, 0.07) * 0.7);
+}
+
+/** Paper bits thrown up from a point, tumbling down (port of Confetti.java). */
+export class Confetti {
+  private bits: { x: number; y: number; vx: number; vy: number; rot: number; vr: number; w: number; life: number; color: string }[] = [];
+  private last = 0;
+  private floor = 480;
+  burst(cx: number, cy: number, n: number, spread: number, colors: string[], floorY: number) {
+    this.floor = floorY;
+    for (let k = 0; k < n && this.bits.length < 28; k++) {
+      const a = ((-90 + (Math.random() - 0.5) * 110) * Math.PI) / 180;
+      const sp = 260 + Math.random() * 320;
+      this.bits.push({
+        x: cx + (Math.random() - 0.5) * spread,
+        y: cy,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        rot: Math.random() * 360,
+        vr: (Math.random() - 0.5) * 900,
+        w: 5 + Math.random() * 5,
+        life: 1.1 + Math.random() * 0.5,
+        color: colors[Math.floor(Math.random() * colors.length)],
+      });
+    }
+    this.last = 0;
+  }
+  active() {
+    return this.bits.length > 0;
+  }
+  draw(ctx: CanvasRenderingContext2D, now: number) {
+    if (!this.bits.length) return false;
+    const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0.016;
+    this.last = now;
+    this.bits = this.bits.filter((b) => {
+      b.life -= dt;
+      b.vy += 900 * dt;
+      b.vx *= 1 - 1.6 * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.rot += b.vr * dt;
+      if (b.life <= 0 || b.y > this.floor) return false;
+      const h = b.w * 0.55 * Math.abs(Math.cos((b.rot * 1.7 * Math.PI) / 180));
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, b.life / 0.35);
+      ctx.translate(b.x, b.y);
+      ctx.rotate((b.rot * Math.PI) / 180);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(-b.w / 2, -h / 2 - 0.5, b.w, h + 1);
+      ctx.restore();
+      return true;
+    });
+    if (!this.bits.length) this.last = 0;
+    return this.bits.length > 0;
+  }
+}

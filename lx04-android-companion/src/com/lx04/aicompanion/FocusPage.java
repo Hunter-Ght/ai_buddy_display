@@ -31,7 +31,7 @@ import java.util.Set;
  * buddy wheel, or throw it off the card (drag up and let go fast) for the next buddy; the choice
  * goes back to the Mac so every layout follows.
  */
-final class FocusPage extends ScenePage implements CharacterActor.Listener {
+final class FocusPage extends ScenePage implements CharacterActor.Listener, Sprite.Painter {
     static final String[] BUDDIES = {"lulu", "doujie", "mochi", "capy", "clawd"};
 
     private static final float LOW_QUOTA = 10f;
@@ -43,6 +43,9 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
     private static final long SAY_MS = 2300L;
     private static final long THROW_MS = 320L;
     private static final long DROP_MS = 560L;
+    /** A side job tapped up onto the big card stays there this long. */
+    private static final long PIN_MS = 20000L;
+    private static final long PROMOTE_MS = 420L;
 
     private static final RectF CARD = new RectF(18f, 18f, 488f, 348f);
     private static final float SIDE_X = 504f;
@@ -99,6 +102,36 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         String key() {
             return scene + "|" + jobId;
         }
+
+        private long hash;
+        private boolean hashed;
+
+        /** What the card face looks like (its sprite records again when this changes). */
+        long look(boolean dark) {
+            if (!hashed) {
+                long h = 17L;
+                h = Sprite.mix(h, scene);
+                h = Sprite.mix(h, jobId);
+                h = Sprite.mix(h, (long) c1 * 31 + c2);
+                h = Sprite.mix(h, (long) fg * 31 + chip);
+                h = Sprite.mix(h, tag);
+                h = Sprite.mix(h, title);
+                h = Sprite.mix(h, unit);
+                h = Sprite.mix(h, body);
+                h = Sprite.mix(h, head);
+                h = Sprite.mix(h, actLine);
+                h = Sprite.mix(h, stepLine);
+                h = Sprite.mix(h, stepFrac);
+                h = Sprite.mix(h, source);
+                h = Sprite.mix(h, button);
+                h = Sprite.mix(h, progress);
+                h = Sprite.mix(h, dots * 64L + dot);
+                h = Sprite.mix(h, (huge ? 1 : 0) + (outlined ? 2 : 0));
+                hash = h;
+                hashed = true;
+            }
+            return hash * 2 + (dark ? 1 : 0);
+        }
     }
 
     private Card card;
@@ -129,9 +162,64 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
     private static final class Ring {
         String name;
         String sub;
+        /** Window label ("5h", "7d") and seconds to its reset (0 = unknown), for the buddy's line. */
+        String label;
+        long resetIn;
         float pct;
+        long textKey;
         final Motion.Spring shown = new Motion.Spring(0f, 70f, 14f);
+        final Motion.Spring press = Motion.pressSpring();
+        /** Tap pop: a quick scale-up that rings out. */
+        final Motion.Spring pop = new Motion.Spring(0f, 380f, 12f);
     }
+
+    // ---- sprites: every block is recorded once, then only moved / scaled / faded ------------
+    private static final int SP_CARD = 0;
+    private static final int SP_OLD = 1;
+    private static final int SP_BTN = 2;
+    private static final int SP_ROW = 10;
+    private static final int SP_RING = 20;
+    private static final int SP_RINGS_EMPTY = 30;
+    private final Sprite cardSprite;
+    private final Sprite oldSprite;
+    private final Sprite btnSprite;
+    private final Sprite ringsEmptySprite;
+    private final Sprite[] rowSprites = new Sprite[3];
+    private final Sprite[] ringSprites = new Sprite[4];
+    private final long[] rowKeys = new long[3];
+    private final RectF[] rowBox = {new RectF(), new RectF(), new RectF()};
+    private final Motion.Spring[] rowPress = {Motion.pressSpring(), Motion.pressSpring(), Motion.pressSpring()};
+    private final RectF ringBox = new RectF();
+    private final RectF ringsEmptyBox = new RectF(18f, 364f, 782f, 464f);
+    /** Time the sprite painters draw at (they run inside a frame). */
+    private long paintNow;
+
+    // Pinned side job (tapped up onto the card) and the flight that brings it there.
+    private String pinnedJob;
+    private long pinAt;
+    private boolean promotePending;
+    private long promoteAt = -1L;
+    private final RectF promoteFrom = new RectF();
+
+    // Button: spring press, spinner while syncing, a check when the Mac took it.
+    private final Motion.Spring btnPress = Motion.pressSpring();
+    private String btnMeasured;
+    private String btnLabel;
+    private long ackOkAt = -1L;
+    private float ackOkX;
+    private float ackOkY;
+
+    // Scene signatures.
+    private final Confetti confetti = new Confetti();
+    private long celebrateAt = -1L;
+    private long stampAt = -1L;
+    private long sweepAt = -1L;
+    private LinearGradient sweepShader;
+    private final android.graphics.Matrix sweepMatrix = new android.graphics.Matrix();
+    /** A long press on a ring took the gesture (it opens the quota page). */
+    private boolean ownedByRing;
+    private int pressedRing = -1;
+    private int pressedRow = -1;
 
     // Buddy wheel and swapping.
     private boolean wheelOpen;
@@ -158,6 +246,21 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         actor.setBounds(ACTOR_BOX);
         actor.setListener(this);
         applySkin(false);
+        cardSprite = new Sprite(this, "focus-card", SP_CARD, 2);
+        oldSprite = new Sprite(this, "focus-card-old", SP_OLD, 2);
+        btnSprite = new Sprite(this, "focus-btn", SP_BTN, 2);
+        ringsEmptySprite = new Sprite(this, "focus-rings-empty", SP_RINGS_EMPTY, 2);
+        for (int i = 0; i < rowSprites.length; i++) {
+            rowSprites[i] = new Sprite(this, "focus-row" + i, SP_ROW + i, 2);
+        }
+        for (int i = 0; i < ringSprites.length; i++) {
+            ringSprites[i] = new Sprite(this, "focus-ring" + i, SP_RING + i, 2);
+        }
+        float h = (CARD.height() - 16f) / 3f;
+        for (int i = 0; i < 3; i++) {
+            float y = CARD.top + i * (h + 8f);
+            rowBox[i].set(SIDE_X, y, SIDE_R, y + h);
+        }
     }
 
     private void applySkin(boolean d) {
@@ -230,6 +333,13 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             }
         }
         freshSeenAt.keySet().retainAll(fresh);
+        if (pendingAck != null && !unacknowledged.contains(pendingAck) && animate) {
+            // The Mac took it: a check pops where the button was, then the card moves on.
+            ackOkAt = now;
+            ackOkX = btn.isEmpty() ? CARD.left + 60f : btn.left + 22f;
+            ackOkY = btn.isEmpty() ? CARD.bottom - 43f : btn.centerY();
+            sfx(Sfx.SPARKLE, 1.1f);
+        }
         if (!unacknowledged.contains(pendingAck)) {
             pendingAck = null;
         }
@@ -297,7 +407,20 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             card = next;
             oldCard = null;
             flipAt = -1L;
+            promotePending = false;
+        } else if (promotePending && !card.key().equals(next.key())) {
+            // A side job flies up onto the card (the old face fades out underneath).
+            promotePending = false;
+            oldCard = card;
+            card = next;
+            promoteAt = now;
+            flipAt = -1L;
+            slideAt = -1L;
+            shakeAt = -1L;
         } else if (!card.scene.equals(next.scene)) {
+            if ("done".equals(next.scene) && pinnedJob == null) {
+                celebrateAt = now + FLIP_OUT_MS + 60L;
+            }
             oldCard = card;
             card = next;
             flipAt = now;
@@ -309,8 +432,10 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         } else {
             card = next;
         }
+        promotePending = false;
         if (animate && flipAt == now && "fail".equals(card.scene)) {
             shakeAt = now + FLIP_OUT_MS + FLIP_IN_MS;
+            sweepAt = shakeAt + 260L;
         }
         Scene.CharacterDef def = buddyDef();
         if (def != null) {
@@ -379,34 +504,18 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             return c;
         }
 
-        if (!waits.isEmpty()) {
+        Scene.Job pinned = pinnedJob();
+        if (pinned != null) {
+            jobCard(c, pinned, nowSec);
+        } else if (!waits.isEmpty()) {
             if (waitIndex >= waits.size()) {
                 waitIndex = 0;
             }
-            Scene.Job j = waits.get(waitIndex);
-            c.scene = "wait";
-            c.jobId = j.id;
-            c.c1 = accent();
-            c.c2 = accentDeep();
-            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " 在等你";
-            jobLines(c, j, "已等 " + mins(nowSec - j.upd));
+            waitCard(c, waits.get(waitIndex), nowSec);
             c.dots = waits.size();
             c.dot = waitIndex;
-            c.actorState = "waiting";
-            c.spriteState = "waiting";
         } else if (!fails.isEmpty()) {
-            Scene.Job j = fails.get(0);
-            c.scene = "fail";
-            c.jobId = j.id;
-            c.c1 = 0xFFFF7B88;
-            c.c2 = 0xFFE8435A;
-            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 出错了";
-            jobLines(c, j, hhmm(j.end > 0 ? j.end : j.upd) + " 出错");
-            c.stepLine = null;
-            c.button = "知道了";
-            c.action = ackAction(j);
-            c.actorState = "error";
-            c.spriteState = "error";
+            failCard(c, fails.get(0));
         } else if (qk != null && !qk.equals(quotaDismissed)) {
             c.scene = "quota";
             c.jobId = qk;
@@ -420,18 +529,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             c.actorState = "error";
             c.spriteState = "error";
         } else if (freshNow != null) {
-            Scene.Job j = freshNow;
-            c.scene = "done";
-            c.jobId = j.id;
-            c.c1 = 0xFF4FE3A4;
-            c.c2 = 0xFF1FB877;
-            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 刚完成";
-            long end = j.end > 0 ? j.end : j.upd;
-            jobLines(c, j, "用了 " + mins(end - j.start));
-            c.button = "收下";
-            c.action = ackAction(j);
-            c.actorState = "done";
-            c.spriteState = "done";
+            doneCard(c, freshNow);
         } else if (night) {
             c.scene = "night";
             c.c1 = 0xFF1D2438;
@@ -448,17 +546,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             c.actorState = "idle";
             c.spriteState = "idle";
         } else if (!runs.isEmpty()) {
-            Scene.Job j = runs.get(0);
-            long secs = Math.max(0L, nowSec - j.start);
-            c.scene = "run";
-            c.jobId = j.id;
-            c.c1 = 0xFF6CC2FF;
-            c.c2 = 0xFF3A8BF0;
-            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · " + mins(secs);
-            String act = j.act == null || j.act.trim().isEmpty() ? "思考中…" : j.act.trim();
-            jobLines(c, j, "▶ " + act);
-            c.actorState = "working";
-            c.spriteState = "working";
+            runCard(c, runs.get(0), nowSec);
         } else {
             c.scene = "idle";
             c.c1 = kSurface;
@@ -477,6 +565,102 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             c.btnColor = c.c2;
         }
         return c;
+    }
+
+    // ---- one card per kind of job (also used when a side job is tapped up onto the card) ----
+
+    private void waitCard(Card c, Scene.Job j, long nowSec) {
+        c.scene = "wait";
+        c.jobId = j.id;
+        c.c1 = accent();
+        c.c2 = accentDeep();
+        c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " 在等你";
+        jobLines(c, j, "已等 " + mins(nowSec - j.upd));
+        c.actorState = "waiting";
+        c.spriteState = "waiting";
+    }
+
+    private void failCard(Card c, Scene.Job j) {
+        c.scene = "fail";
+        c.jobId = j.id;
+        c.c1 = 0xFFFF7B88;
+        c.c2 = 0xFFE8435A;
+        c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 出错了";
+        jobLines(c, j, hhmm(j.end > 0 ? j.end : j.upd) + " 出错");
+        c.stepLine = null;
+        c.button = "知道了";
+        c.action = ackAction(j);
+        c.actorState = "error";
+        c.spriteState = "error";
+    }
+
+    private void doneCard(Card c, Scene.Job j) {
+        c.scene = "done";
+        c.jobId = j.id;
+        c.c1 = 0xFF4FE3A4;
+        c.c2 = 0xFF1FB877;
+        c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 刚完成";
+        long end = j.end > 0 ? j.end : j.upd;
+        jobLines(c, j, "用了 " + mins(end - j.start));
+        c.button = "收下";
+        c.action = ackAction(j);
+        c.actorState = "done";
+        c.spriteState = "done";
+    }
+
+    private void runCard(Card c, Scene.Job j, long nowSec) {
+        long secs = Math.max(0L, nowSec - j.start);
+        c.scene = "run";
+        c.jobId = j.id;
+        c.c1 = 0xFF6CC2FF;
+        c.c2 = 0xFF3A8BF0;
+        c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · " + mins(secs);
+        String act = j.act == null || j.act.trim().isEmpty() ? "思考中…" : j.act.trim();
+        jobLines(c, j, "▶ " + act);
+        c.actorState = "working";
+        c.spriteState = "working";
+    }
+
+    /** Any job by its lane; finished / seen jobs get a calm slate card. */
+    private void jobCard(Card c, Scene.Job j, long nowSec) {
+        if ("wait".equals(j.lane)) {
+            waitCard(c, j, nowSec);
+        } else if ("fail".equals(j.lane)) {
+            failCard(c, j);
+        } else if ("fresh".equals(j.lane)) {
+            doneCard(c, j);
+        } else if ("run".equals(j.lane)) {
+            runCard(c, j, nowSec);
+        } else {
+            c.scene = "past";
+            c.jobId = j.id;
+            c.c1 = dark ? 0xFF3A465C : 0xFF9AA8C0;
+            c.c2 = dark ? 0xFF263042 : 0xFF6D7C98;
+            boolean err = "error".equals(j.state);
+            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + (err ? " · 已看过" : " · 已完成");
+            long end = j.end > 0 ? j.end : j.upd;
+            jobLines(c, j, (end > 0 ? hhmm(end) + " " : "") + (err ? "出过错" : "用了 " + mins(end - j.start)));
+            c.actorState = "idle";
+            c.spriteState = "waiting";
+        }
+    }
+
+    /** The pinned side job if it still exists (else the pin ends). */
+    private Scene.Job pinnedJob() {
+        if (pinnedJob == null || scene == null) {
+            return null;
+        }
+        if (SystemClock.uptimeMillis() - pinAt >= PIN_MS) {
+            pinnedJob = null;
+            return null;
+        }
+        for (Scene.Job j : scene.jobs) {
+            if (pinnedJob.equals(j.id)) {
+                return j;
+            }
+        }
+        pinnedJob = null;
+        return null;
     }
 
     private void rebuildSide(long now) {
@@ -501,6 +685,26 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             keep.add(j.id);
         }
         rowAppearAt.keySet().retainAll(keep);
+        long nowSec = scene.nowSec(SystemClock.elapsedRealtime());
+        for (int i = 0; i < 3; i++) {
+            long h = dark ? 3L : 5L;
+            if (i < side.size()) {
+                Scene.Job j = side.get(i);
+                h = Sprite.mix(h, j.id);
+                h = Sprite.mix(h, j.lane);
+                h = Sprite.mix(h, j.state);
+                h = Sprite.mix(h, rowLabel(j, nowSec));
+                h = Sprite.mix(h, j.who());
+                h = Sprite.mix(h, j.headline());
+                h = Sprite.mix(h, j.act);
+                h = Sprite.mix(h, j.title);
+                h = Sprite.mix(h, j.stepDone * 1000L + j.stepTotal);
+                h = Sprite.mix(h, accent());
+            } else {
+                h = Sprite.mix(h, i == 0 ? (scene.offline ? 7L : 11L) : 13L);
+            }
+            rowKeys[i] = h;
+        }
     }
 
     private void rebuildRings(Scene s) {
@@ -524,6 +728,9 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 ring.pct = Motion.clamp(w.pct, 0f, 100f);
                 ring.sub = s.offline ? w.label + " · 截至 " + s.syncedLabel(SystemClock.elapsedRealtime())
                         : w.label + " · " + (w.reset > nowSec ? shortDur(w.reset - nowSec) + "后重置" : "剩余");
+                ring.label = w.label;
+                ring.resetIn = s.offline || w.reset <= nowSec ? 0L : w.reset - nowSec;
+                ring.textKey = Sprite.mix(Sprite.mix(Sprite.mix(1L, q.name), ring.sub), ring.pct);
                 ring.shown.target = ring.pct;
                 next.add(ring);
             }
@@ -549,12 +756,12 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
 
     @Override
     boolean layered() {
-        return true;
+        return false; // blocks are their own sprites (see drawPage)
     }
 
-    // Small live effects inside the (static) card, drawn on top in PASS_DYNAMIC from the geometry
-    // the last static draw recorded: the glint along the progress bar, the glint along the
-    // checklist bar, and the "just finished" countdown strip.
+    // Small live effects inside the card, drawn over its sprite every frame from the geometry the
+    // last recording of the card noted: the glint along the progress bar and along the checklist
+    // bar, and the countdown strip of a "just finished" or pinned card.
     private boolean glintBarOn;
     private float glintBarX;
     private float glintBarW;
@@ -564,7 +771,6 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
     private float glintStepY;
     private float glintStepW;
     private int glintStepColor;
-    private String countdownKey;
 
     private void drawCardFx(Canvas c, long now) {
         if (glintBarOn && !lowFx) {
@@ -581,18 +787,27 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 c.drawCircle(glintStepX + g, glintStepY, 3.5f, fill);
             }
         }
-        if (countdownKey != null) {
-            Long seen = freshSeenAt.get(countdownKey);
+        long from = -1L;
+        long span = 1L;
+        if (pinnedJob != null && pinnedJob.equals(card.jobId)) {
+            from = pinAt;
+            span = PIN_MS;
+        } else if ("done".equals(card.scene) && card.action != null) {
+            Long seen = freshSeenAt.get(card.action);
             if (seen != null) {
-                float left = 1f - Motion.clamp((now - seen) / (float) DONE_SHOW_MS, 0f, 1f);
-                fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.6f));
-                c.drawRect(CARD.left + 22f, CARD.bottom - 4f, CARD.left + 22f + (CARD.width() - 44f) * left, CARD.bottom, fill);
+                from = seen;
+                span = DONE_SHOW_MS;
             }
+        }
+        if (from >= 0L) {
+            float left = 1f - Motion.clamp((now - from) / (float) span, 0f, 1f);
+            fill.setColor(Motion.withAlpha(card.fg, 0.6f));
+            c.drawRect(CARD.left + 22f, CARD.bottom - 4f, CARD.left + 22f + (CARD.width() - 44f) * left, CARD.bottom, fill);
         }
     }
 
     long idleFrameMs() {
-        // 30 fps idle: with the card in a static GPU layer a frame costs ~1 ms of main-thread work.
+        // 30 fps idle: every block is a GPU sprite, a frame is a few blits plus the buddy.
         return 33L;
     }
 
@@ -602,20 +817,45 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
     private long lastMinuteCheck;
 
     @Override
+    public void paint(Canvas c, int id) {
+        int was = pass;
+        pass = PASS_STATIC; // recordings never contain the moving bits
+        try {
+            if (id == SP_CARD) {
+                drawCard(c, card, paintNow);
+            } else if (id == SP_OLD) {
+                if (oldCard != null) {
+                    drawCard(c, oldCard, paintNow);
+                }
+            } else if (id == SP_BTN) {
+                drawButton(c, card);
+            } else if (id >= SP_ROW && id < SP_ROW + 3) {
+                drawRow(c, id - SP_ROW);
+            } else if (id >= SP_RING && id < SP_RING + 4) {
+                drawRing(c, id - SP_RING);
+            } else if (id == SP_RINGS_EMPTY) {
+                drawRingsEmpty(c);
+            }
+        } finally {
+            pass = was;
+        }
+    }
+
+    @Override
     boolean drawPage(Canvas c, long now) {
         if (card == null) {
             return false;
         }
+        paintNow = now;
         if (pendingAck != null && now >= ackDeadline) {
             retryAck = pendingAck;
             pendingAck = null;
-            staticDirty();
         }
         boolean fast = false;
         float dt = lastTick == 0L ? 0.016f : Math.min(0.064f, (now - lastTick) / 1000f);
         lastTick = now;
 
-        // Scene timers: done card expiry, waiting rotation, clock minutes, night switch.
+        // Scene timers: done card expiry, waiting rotation, clock minutes, night switch, pin end.
         if (now - lastMinuteCheck > 1000L) {
             lastMinuteCheck = now;
             if ("wait".equals(card.scene) && card.dots > 1 && now - waitShownAt > WAIT_ROTATE_MS && !wheelOpen) {
@@ -623,10 +863,9 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 waitShownAt = now;
             }
             refresh(isActivePage());
-            staticDirty(); // clock minutes, "waited 3 min", rotating waits
         }
 
-        // Card (flip / slide / shake).
+        // Card motion: flip (scene change), slide (another job), shake (error), promote (tap).
         float sx = 1f, tx = 0f, alpha = 1f;
         Card face = card;
         if (flipAt >= 0L) {
@@ -662,92 +901,276 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         } else if (shakeAt >= 0L) {
             fast = true;
         }
+        float sy = 1f, ty = 0f;
+        float pp = -1f;
+        if (promoteAt >= 0L) {
+            pp = Motion.progress(now, promoteAt, 0L, PROMOTE_MS);
+            float e = Motion.easeOutBack(pp);
+            float s0 = promoteFrom.width() / CARD.width();
+            sx = sy = Motion.lerp(s0, 1f, e);
+            tx = Motion.lerp(promoteFrom.centerX() - CARD.centerX(), 0f, e);
+            ty = Motion.lerp(promoteFrom.centerY() - CARD.centerY(), 0f, e);
+            alpha = Motion.clamp(0.25f + pp * 1.6f, 0f, 1f);
+            if (pp >= 1f) {
+                promoteAt = -1L;
+                oldCard = null;
+            }
+            fast = true;
+        }
+        boolean cardBusy = flipAt >= 0L || slideAt >= 0L || shakeAt >= 0L || promoteAt >= 0L;
+        layoutButton(card);
 
-        boolean cardMoving = fast;
-        if (pass == PASS_DYNAMIC && (cardMoving || btnPressed)) {
-            staticBusy = true; // started this frame: draw in full from the next one
+        // Stacked cards behind when several jobs wait, and a slow breathing halo.
+        if ("wait".equals(card.scene) && !cardBusy) {
+            if (card.dots > 1) {
+                for (int i = Math.min(2, card.dots - 1); i >= 1; i--) {
+                    fill.setShader(null);
+                    fill.setColor(Motion.withAlpha(card.c2, i == 1 ? 0.45f : 0.22f));
+                    float o = 8f * i;
+                    c.drawRoundRect(CARD.left + o, CARD.top + o, CARD.right + o * 0.5f, CARD.bottom + o, 22f, 22f, fill);
+                }
+            }
+            float breath = 0.5f + 0.5f * (float) Math.sin(now / 2200f * 2 * Math.PI);
+            stroke.setStrokeWidth(5f);
+            stroke.setColor(Motion.withAlpha(card.c1, 0.16f + 0.3f * breath));
+            c.drawRoundRect(CARD.left - 3.5f, CARD.top - 3.5f, CARD.right + 3.5f, CARD.bottom + 3.5f, 25f, 25f, stroke);
         }
 
-        // Stacked cards behind when several jobs wait.
-        if (pass != PASS_DYNAMIC && "wait".equals(card.scene) && card.dots > 1 && flipAt < 0L) {
-            for (int i = Math.min(2, card.dots - 1); i >= 1; i--) {
-                fill.setShader(null);
-                fill.setColor(Motion.withAlpha(face.c2, i == 1 ? 0.45f : 0.22f));
-                float o = 8f * i;
-                c.drawRoundRect(CARD.left + o, CARD.top + o, CARD.right + o * 0.5f, CARD.bottom + o, 22f, 22f, fill);
+        // The old face sinks away under a promoted card.
+        if (pp >= 0f && oldCard != null) {
+            float k = 1f - Motion.easeOutCubic(pp);
+            float os = 0.94f + 0.06f * k;
+            oldSprite.draw(c, CARD, oldCard.look(dark), 0f, 0f, os, os, CARD.centerX(), CARD.centerY(), k, this);
+        }
+        Sprite faceSprite = face == card ? cardSprite : oldSprite;
+        faceSprite.draw(c, CARD, face.look(dark), tx, ty, sx, sy, CARD.centerX(), CARD.centerY(), alpha, this);
+
+        // Everything that lives on the card shares its motion.
+        int save = c.save();
+        c.translate(tx, ty);
+        c.scale(Math.max(0.001f, sx), Math.max(0.001f, sy), CARD.centerX(), CARD.centerY());
+        if (face == card) {
+            fast |= btnPress.step(dt);
+            if (!btn.isEmpty()) {
+                float bs = Motion.pressScale(btnPress.value);
+                btnSprite.draw(c, btn, buttonLook(card), 0f, 0f, bs, bs, btn.centerX(), btn.centerY(), alpha, this);
+                if (card.action != null && card.action.equals(pendingAck)) {
+                    drawSpinner(c, now, alpha);
+                    fast = true;
+                }
+            }
+            if (!cardBusy) {
+                drawCardFx(c, now);
+                fast |= drawSweep(c, now);
+                fast |= drawStamp(c, now);
             }
         }
-
-        int save = c.save();
-        c.translate(tx, 0f);
-        c.scale(Math.max(0.001f, sx), 1f, CARD.centerX(), CARD.centerY());
-        if (pass == PASS_DYNAMIC) {
-            drawCardFx(c, now);
-        } else {
-            drawCard(c, face, alpha, now);
-        }
-        drawnButton = flipAt < 0L && slideAt < 0L && shakeAt < 0L ? face.buttonKey() : null;
-        // The buddy lives on the card (clipped to it), and flips with it.
-        if (pass != PASS_STATIC) {
-            clip.reset();
-            clip.addRoundRect(CARD, 22f, 22f, Path.Direction.CW);
-            int s2 = c.save();
-            c.clipPath(clip);
-            fast |= drawActor(c, now);
+        drawnButton = !cardBusy ? face.buttonKey() : null;
+        // The buddy lives on the card (clipped to it), and moves with it.
+        clip.reset();
+        clip.addRoundRect(CARD, 22f, 22f, Path.Direction.CW);
+        int s2 = c.save();
+        c.clipPath(clip);
+        if (pp >= 0f && pp < 1f) {
+            // Riding along with a promoted card would shrink it: it hops in at full size instead.
             c.restoreToCount(s2);
+            c.restoreToCount(save);
+            save = c.save();
+            c.clipPath(clip);
+            s2 = save;
         }
+        fast |= drawActor(c, now);
+        c.restoreToCount(s2);
         c.restoreToCount(save);
 
-        // Side list and rings sit beside / below the card, clear of the buddy.
-        boolean sideMoving = false;
-        if (pass != PASS_DYNAMIC) {
-            sideMoving = drawSide(c, now);
-            sideMoving |= drawRings(c, now, dt);
-            fast |= sideMoving;
-        } else {
-            drawRingsFx(c, now);
+        // Side list and rings: sprites with press / appear / pop transforms.
+        fast |= drawSide(c, now, dt);
+        fast |= drawRings(c, now, dt);
+        drawRingsFx(c, now);
+
+        if (celebrateAt >= 0L && now >= celebrateAt) {
+            celebrateAt = -1L;
+            stampAt = now;
+            int[] colors = {0xFFFFFFFF, 0xFFFFD84D, accent(), 0xFF6CC2FF, 0xFFFF8FA3};
+            confetti.burst(CARD.left + 150f, CARD.top + 40f, 26, 220f, colors, H + 20f);
+            sfx(Sfx.SPARKLE, 1f);
         }
-        if (pass != PASS_STATIC) {
-            fast |= drawSaying(c, now);
-            if (wheelOpen || holdPending) {
-                fast |= drawWheel(c, now);
-            }
-        }
-        if (pass != PASS_DYNAMIC) {
-            staticBusy = cardMoving || sideMoving || btnPressed;
+        fast |= celebrateAt >= 0L;
+        fast |= confetti.draw(c, now);
+        fast |= drawAckOk(c, now);
+        fast |= drawSaying(c, now);
+        if (wheelOpen || holdPending) {
+            fast |= drawWheel(c, now);
         }
         return fast;
     }
 
-    private void drawCard(Canvas c, Card k, float alpha, long now) {
-        glintBarOn = false;
-        glintStepOn = false;
-        countdownKey = null;
+    private String buttonLabel(Card k) {
+        return k.action == null ? k.button
+                : k.action.equals(pendingAck) ? "正在同步"
+                : k.action.equals(retryAck) ? "重试" : k.button;
+    }
+
+    /** Button geometry for the current card (measured only when its label changes). */
+    private void layoutButton(Card k) {
+        if (k == null || k.progress >= 0f || k.button == null) {
+            btn.setEmpty();
+            btnMeasured = null;
+            btnLabel = null;
+            return;
+        }
+        String label = buttonLabel(k);
+        if (!label.equals(btnMeasured) || btn.isEmpty()) {
+            setText(17f, BOLD, k.btnColor);
+            boolean spin = k.action != null && k.action.equals(pendingAck);
+            float bw = text.measureText(label) + 44f + (spin ? 24f : 0f);
+            float x = CARD.left + 24f;
+            btn.set(x, CARD.bottom - 64f, x + bw, CARD.bottom - 22f);
+            btnMeasured = label;
+        }
+        btnLabel = label;
+    }
+
+    private long buttonLook(Card k) {
+        long h = Sprite.mix(Sprite.mix(19L, btnLabel), k.btnColor);
+        return Sprite.mix(h, (long) btn.width());
+    }
+
+    private void drawButton(Canvas c, Card k) {
+        if (k == null || btn.isEmpty() || btnLabel == null) {
+            return;
+        }
+        boolean spin = k.action != null && k.action.equals(pendingAck);
+        fill.setColor(0xFFFFFFFF);
+        c.drawRoundRect(btn, 21f, 21f, fill);
+        setText(17f, BOLD, k.btnColor);
+        drawTextCentered(c, btnLabel, btn.centerX() + (spin ? 12f : 0f), btn.centerY() + 6f, 200f);
+    }
+
+    private void drawSpinner(Canvas c, long now, float alpha) {
+        float cx = btn.left + 26f, cy = btn.centerY();
+        stroke.setStrokeWidth(3f);
+        stroke.setColor(Motion.withAlpha(card.btnColor, 0.25f * alpha));
+        c.drawCircle(cx, cy, 8f, stroke);
+        stroke.setColor(Motion.withAlpha(card.btnColor, alpha));
+        r.set(cx - 8f, cy - 8f, cx + 8f, cy + 8f);
+        c.drawArc(r, (now % 900L) / 900f * 360f, 100f, false, stroke);
+    }
+
+    /** "The Mac took it": a green disc with a check that draws itself, then fades. */
+    private boolean drawAckOk(Canvas c, long now) {
+        if (ackOkAt < 0L) {
+            return false;
+        }
+        long t = now - ackOkAt;
+        if (t > 1100L) {
+            ackOkAt = -1L;
+            return false;
+        }
+        float in = Motion.easeOutBack(Motion.progress(now, ackOkAt, 0L, 260L));
+        float out = 1f - Motion.progress(now, ackOkAt, 800L, 300L);
+        float rad = 20f * in;
+        fill.setColor(Motion.withAlpha(kDone, out));
+        c.drawCircle(ackOkX, ackOkY, rad, fill);
+        float k = Motion.easeOutCubic(Motion.progress(now, ackOkAt, 120L, 260L));
+        stroke.setStrokeWidth(4f);
+        stroke.setColor(Motion.withAlpha(0xFFFFFFFF, out));
+        float ax = ackOkX - 8f, ay = ackOkY + 1f, bx = ackOkX - 2f, by = ackOkY + 7f, cx2 = ackOkX + 9f, cy2 = ackOkY - 6f;
+        float first = Math.min(1f, k / 0.4f);
+        c.drawLine(ax, ay, Motion.lerp(ax, bx, first), Motion.lerp(ay, by, first), stroke);
+        if (k > 0.4f) {
+            float second = (k - 0.4f) / 0.6f;
+            c.drawLine(bx, by, Motion.lerp(bx, cx2, second), Motion.lerp(by, cy2, second), stroke);
+        }
+        return true;
+    }
+
+    /** One bright band sweeping across a card that just turned red. */
+    private boolean drawSweep(Canvas c, long now) {
+        if (sweepAt < 0L || now < sweepAt) {
+            return sweepAt >= 0L;
+        }
+        float p = Motion.progress(now, sweepAt, 0L, 650L);
+        if (p >= 1f || fxLevel == 0) {
+            sweepAt = -1L;
+            return false;
+        }
+        if (sweepShader == null) {
+            sweepShader = new LinearGradient(0f, 0f, 140f, 0f,
+                    new int[]{0x00FFFFFF, 0x55FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP);
+        }
+        float x = Motion.lerp(CARD.left - 160f, CARD.right + 20f, Motion.easeInOutSine(p));
+        sweepMatrix.setTranslate(x, 0f);
+        sweepMatrix.postSkew(-0.35f, 0f);
+        sweepShader.setLocalMatrix(sweepMatrix);
+        fill.setColor(0xFFFFFFFF);
+        fill.setShader(sweepShader);
+        c.drawRoundRect(CARD, 22f, 22f, fill);
+        fill.setShader(null);
+        return true;
+    }
+
+    /** A round "done" seal that stamps onto the card corner, then fades. */
+    private boolean drawStamp(Canvas c, long now) {
+        if (stampAt < 0L) {
+            return false;
+        }
+        long t = now - stampAt;
+        if (t > 2200L || !"done".equals(card.scene)) {
+            stampAt = -1L;
+            return false;
+        }
+        float in = Motion.progress(now, stampAt, 0L, 280L);
+        float s = 1.9f - 0.9f * Motion.easeOutBack(in);
+        float a = Math.min(1f, in * 3f) * (1f - Motion.progress(now, stampAt, 1700L, 500L));
+        float cx = CARD.right - 66f, cy = CARD.top + 62f;
+        int save = c.save();
+        c.rotate(-14f, cx, cy);
+        c.scale(s, s, cx, cy);
+        stroke.setStrokeWidth(3.5f);
+        stroke.setColor(Motion.withAlpha(0xFFFFFFFF, a));
+        c.drawCircle(cx, cy, 30f, stroke);
+        stroke.setStrokeWidth(1.5f);
+        c.drawCircle(cx, cy, 24f, stroke);
+        setText(15f, BOLD, Motion.withAlpha(0xFFFFFFFF, a));
+        drawTextCentered(c, "完成", cx, cy + 5.5f, 60f);
+        c.restoreToCount(save);
+        return true;
+    }
+
+    private void drawCard(Canvas c, Card k, long now) {
+        if (k == null) {
+            return;
+        }
+        if (k == card) {
+            glintBarOn = false;
+            glintStepOn = false;
+        }
         if (shader == null || shaderC1 != k.c1 || shaderC2 != k.c2) {
             shader = new LinearGradient(CARD.left, CARD.top, CARD.right, CARD.bottom, k.c1, k.c2, Shader.TileMode.CLAMP);
             shaderC1 = k.c1;
             shaderC2 = k.c2;
         }
+        fill.setColor(0xFFFFFFFF); // opaque: the paint's alpha would scale the gradient
         fill.setShader(shader);
-        fill.setAlpha(Math.round(255 * alpha));
         c.drawRoundRect(CARD, 22f, 22f, fill);
         fill.setShader(null);
-        fill.setAlpha(255);
         if (k.outlined) {
             stroke.setStrokeWidth(1.5f);
             stroke.setColor(kLine);
             c.drawRoundRect(CARD, 22f, 22f, stroke);
         }
+        float alpha = 1f;
         float x = CARD.left + 24f;
         // Tag chip
         setText(13f, BOLD, k.fg);
         text.setLetterSpacing(0.08f);
         String tag = fit(k.tag, 250f);
         float tw = text.measureText(tag);
-        fill.setColor(Motion.withAlpha(k.chip, 0.2f * alpha));
+        fill.setColor(Motion.withAlpha(k.chip, 0.2f));
         r.set(x, CARD.top + 20f, x + tw + 22f, CARD.top + 46f);
         c.drawRoundRect(r, 13f, 13f, fill);
-        text.setColor(Motion.withAlpha(k.fg, alpha));
+        text.setColor(k.fg);
         c.drawText(tag, x + 11f, CARD.top + 38f, text);
         text.setLetterSpacing(0f);
 
@@ -756,16 +1179,16 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             drawJobLines(c, k, x, alpha, now);
             y = 0f;
         } else if (k.huge) {
-            setText(64f, BOLD, Motion.withAlpha(k.fg, alpha));
+            setText(64f, BOLD, k.fg);
             c.drawText(k.title, x - 2f, CARD.top + 132f, text);
             if (k.unit != null) {
                 float w = text.measureText(k.title);
-                setText(20f, BOLD, Motion.withAlpha(k.fg, alpha));
+                setText(20f, BOLD, k.fg);
                 c.drawText(k.unit, x + w + 8f, CARD.top + 130f, text);
             }
             y = CARD.top + 172f;
         } else {
-            setText(30f, BOLD, Motion.withAlpha(k.fg, alpha));
+            setText(30f, BOLD, k.fg);
             y = CARD.top + 94f;
             int lines = 0;
             for (String para : k.title.split("\n")) {
@@ -780,7 +1203,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             }
             y = Math.max(y + 10f, CARD.top + 176f);
         }
-        setText(15f, REGULAR, Motion.withAlpha(k.fg, 0.88f * alpha));
+        setText(15f, REGULAR, Motion.withAlpha(k.fg, 0.88f));
         int lines = 0;
         for (String para : k.body.split("\n")) {
             for (String l : wrap(para, 232f, 3 - lines)) {
@@ -793,61 +1216,35 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             }
         }
 
-        btn.setEmpty();
         if (k.progress >= 0f) {
             r.set(x, CARD.bottom - 34f, x + 240f, CARD.bottom - 24f);
-            fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.35f * alpha));
+            fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.35f));
             c.drawRoundRect(r, 5f, 5f, fill);
             float w = 240f * k.progress;
             r.set(x, CARD.bottom - 34f, x + w, CARD.bottom - 24f);
-            fill.setColor(Motion.withAlpha(0xFFFFFFFF, alpha));
+            fill.setColor(0xFFFFFFFF);
             c.drawRoundRect(r, 5f, 5f, fill);
-            // A soft glint travelling along the bar: it's alive.
-            glintBarOn = true;
-            glintBarX = x;
-            glintBarW = w;
-            glintBarColor = Motion.withAlpha(k.c1, 0.55f * alpha);
-            float g = ((now % 2200L) / 2200f) * (w + 60f) - 30f;
-            if (pass == PASS_ALL && !lowFx && g > 0f && g < w) {
-                fill.setColor(glintBarColor);
-                c.drawCircle(x + g, CARD.bottom - 29f, 4f, fill);
+            if (k == card) {
+                // A soft glint travelling along the bar (drawn live over the sprite): it's alive.
+                glintBarOn = true;
+                glintBarX = x;
+                glintBarW = w;
+                glintBarColor = Motion.withAlpha(k.c1, 0.55f);
             }
-        } else if (k.button != null) {
-            setText(17f, BOLD, k.btnColor);
-            String label = k.action == null ? k.button
-                    : k.action.equals(pendingAck) ? "正在同步…"
-                    : k.action.equals(retryAck) ? "重试" : k.button;
-            float bw = text.measureText(label) + 44f;
-            btn.set(x, CARD.bottom - 64f, x + bw, CARD.bottom - 22f);
-            float press = btnPressed ? 0.94f : 1f;
-            int s = c.save();
-            c.scale(press, press, btn.centerX(), btn.centerY());
-            fill.setColor(Motion.withAlpha(0xFFFFFFFF, alpha));
-            c.drawRoundRect(btn, 21f, 21f, fill);
-            text.setColor(Motion.withAlpha(k.btnColor, alpha));
-            drawTextCentered(c, label, btn.centerX(), btn.centerY() + 6f, 200f);
-            c.restoreToCount(s);
         }
         if (k.dots > 1) {
-            float dx = k.button != null ? btn.right + 18f : x;
+            float dx = x;
+            if (k.button != null) {
+                setText(17f, BOLD, k.btnColor);
+                dx = x + text.measureText(buttonLabel(k)) + 44f + 18f;
+            }
             float dy = CARD.bottom - 34f;
             for (int i = 0; i < k.dots && i < 6; i++) {
                 boolean on = i == k.dot;
-                fill.setColor(Motion.withAlpha(0xFFFFFFFF, (on ? 1f : 0.45f) * alpha));
+                fill.setColor(Motion.withAlpha(0xFFFFFFFF, on ? 1f : 0.45f));
                 r.set(dx, dy - 4f, dx + (on ? 20f : 8f), dy + 4f);
                 c.drawRoundRect(r, 4f, 4f, fill);
                 dx += (on ? 20f : 8f) + 6f;
-            }
-        }
-        if ("done".equals(k.scene) && k == card) {
-            Long seen = freshSeenAt.get(k.action);
-            if (seen != null) {
-                countdownKey = k.action;
-                if (pass == PASS_ALL) {
-                    float left = 1f - Motion.clamp((now - seen) / (float) DONE_SHOW_MS, 0f, 1f);
-                    fill.setColor(Motion.withAlpha(0xFFFFFFFF, 0.6f * alpha));
-                    c.drawRect(CARD.left + 22f, CARD.bottom - 4f, CARD.left + 22f + (CARD.width() - 44f) * left, CARD.bottom, fill);
-                }
             }
         }
     }
@@ -889,7 +1286,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
                 fill.setColor(Motion.withAlpha(0xFFFFFFFF, alpha));
                 c.drawRoundRect(r, 3f, 3f, fill);
             }
-            if ("run".equals(k.scene) && w > 0f) {
+            if (k == card && "run".equals(k.scene) && w > 0f) {
                 // A soft glint travelling along the finished part: it's alive.
                 glintStepOn = true;
                 glintStepX = x;
@@ -935,159 +1332,229 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         return fast;
     }
 
-    private boolean drawSide(Canvas c, long now) {
+    private String rowLabel(Scene.Job j, long nowSec) {
+        if ("wait".equals(j.lane)) {
+            return "等你";
+        } else if ("fail".equals(j.lane)) {
+            return "出错";
+        } else if ("fresh".equals(j.lane)) {
+            return "完成 ✓";
+        } else if ("run".equals(j.lane)) {
+            return mins(nowSec - j.start);
+        }
+        return "error".equals(j.state) ? "已看过" : "已完成";
+    }
+
+    private int rowColor(Scene.Job j) {
+        if ("wait".equals(j.lane)) {
+            return accent();
+        } else if ("fail".equals(j.lane)) {
+            return kErr;
+        } else if ("fresh".equals(j.lane)) {
+            return kDone;
+        } else if ("run".equals(j.lane)) {
+            return kRun;
+        }
+        return kMuted;
+    }
+
+    private boolean drawSide(Canvas c, long now, float dt) {
         boolean fast = false;
-        float h = (CARD.height() - 16f) / 3f;
-        long nowSec = scene.nowSec(SystemClock.elapsedRealtime());
         for (int i = 0; i < 3; i++) {
-            float y = CARD.top + i * (h + 8f);
-            if (i >= side.size()) {
-                stroke.setStrokeWidth(2f);
-                stroke.setColor(kLine);
-                stroke.setPathEffect(DASH);
-                r.set(SIDE_X + 1f, y + 1f, SIDE_R - 1f, y + h - 1f);
-                c.drawRoundRect(r, 16f, 16f, stroke);
-                stroke.setPathEffect(null);
-                if (i == 0) {
-                    setText(14f, MEDIUM, kMuted);
-                    drawTextCentered(c, scene.offline ? "连上电脑后显示任务" : "没有别的任务",
-                            r.centerX(), r.centerY() + 5f, 240f);
-                }
-                continue;
+            RectF box = rowBox[i];
+            float p = 1f;
+            if (i < side.size()) {
+                Long at = rowAppearAt.get(side.get(i).id);
+                p = at == null ? 1f : Motion.easeOutCubic(Motion.progress(now, at, i * 60L, 380L));
             }
-            Scene.Job j = side.get(i);
-            Long at = rowAppearAt.get(j.id);
-            float p = at == null ? 1f : Motion.easeOutCubic(Motion.progress(now, at, i * 60L, 380L));
-            if (p < 1f) {
-                fast = true;
-            }
-            int save = c.save();
-            c.translate(40f * (1f - p), 0f);
-            fill.setColor(Motion.withAlpha(kSurface, p));
-            r.set(SIDE_X, y, SIDE_R, y + h);
-            c.drawRoundRect(r, 16f, 16f, fill);
-            int col;
-            String label;
-            if ("wait".equals(j.lane)) {
-                col = accent();
-                label = "等你";
-            } else if ("fail".equals(j.lane)) {
-                col = kErr;
-                label = "出错";
-            } else if ("fresh".equals(j.lane)) {
-                col = kDone;
-                label = "完成 ✓";
-            } else if ("run".equals(j.lane)) {
-                col = kRun;
-                label = mins(nowSec - j.start);
-            } else {
-                col = kMuted;
-                label = "error".equals(j.state) ? "已看过" : "已完成";
-            }
-            setText(12f, BOLD, Motion.withAlpha(col, p));
-            float lw = text.measureText(label);
-            drawTextRight(c, label, SIDE_R - 14f, y + 30f, 120f);
-            setText(12f, MEDIUM, Motion.withAlpha(kMuted, p));
-            text.setLetterSpacing(0.04f);
-            drawText(c, j.who().toUpperCase(java.util.Locale.ROOT), SIDE_X + 14f, y + 30f, SIDE_R - SIDE_X - 40f - lw);
-            text.setLetterSpacing(0f);
-            // Second line: what it last said; third: what it's doing (running) or where it's from.
-            float bw = SIDE_R - SIDE_X - 28f;
-            String head = j.headline();
-            setText(16f, BOLD, Motion.withAlpha(kInk, p));
-            drawText(c, head, SIDE_X + 14f, y + 58f, bw);
-            boolean running = "run".equals(j.lane);
-            String third = running ? (j.act == null || j.act.isEmpty() ? "思考中…" : "▶ " + j.act)
-                    : (j.title != null && !j.title.trim().equals(head) ? j.title.trim() : "");
-            float thirdY = running && j.stepTotal >= 2 ? y + 96f : y + 84f;
-            if (!third.isEmpty()) {
-                setText(12f, MEDIUM, Motion.withAlpha(kMuted, p));
-                drawText(c, third, SIDE_X + 14f, thirdY, bw);
-            }
-            if (running && j.stepTotal >= 2) {
-                fill.setColor(kTrack);
-                r.set(SIDE_X + 14f, y + 70f, SIDE_X + 14f + bw, y + 75f);
-                c.drawRoundRect(r, 2.5f, 2.5f, fill);
-                float frac = Math.max(0.04f, Math.min(j.stepDone, j.stepTotal) / (float) j.stepTotal);
-                fill.setColor(col);
-                r.set(SIDE_X + 14f, y + 70f, SIDE_X + 14f + bw * frac, y + 75f);
-                c.drawRoundRect(r, 2.5f, 2.5f, fill);
-            }
-            c.restoreToCount(save);
+            fast |= p < 1f;
+            fast |= rowPress[i].step(dt);
+            float s = Motion.pressScale(rowPress[i].value);
+            rowSprites[i].draw(c, box, rowKeys[i], 40f * (1f - p), 0f, s, s, box.centerX(), box.centerY(), p, this);
         }
         return fast;
+    }
+
+    private void drawRow(Canvas c, int i) {
+        RectF box = rowBox[i];
+        float y = box.top;
+        float h = box.height();
+        if (i >= side.size()) {
+            stroke.setStrokeWidth(2f);
+            stroke.setColor(kLine);
+            stroke.setPathEffect(DASH);
+            r.set(SIDE_X + 1f, y + 1f, SIDE_R - 1f, y + h - 1f);
+            c.drawRoundRect(r, 16f, 16f, stroke);
+            stroke.setPathEffect(null);
+            if (i == 0) {
+                setText(14f, MEDIUM, kMuted);
+                drawTextCentered(c, scene.offline ? "连上电脑后显示任务" : "没有别的任务",
+                        r.centerX(), r.centerY() + 5f, 240f);
+            }
+            return;
+        }
+        Scene.Job j = side.get(i);
+        long nowSec = scene.nowSec(SystemClock.elapsedRealtime());
+        fill.setColor(kSurface);
+        c.drawRoundRect(box, 16f, 16f, fill);
+        int col = rowColor(j);
+        String label = rowLabel(j, nowSec);
+        // A thin lane-coloured edge: wait / error / done read at a glance from across the room.
+        if (!"seen".equals(j.lane)) {
+            fill.setColor(col);
+            r.set(box.left, box.top + 18f, box.left + 4f, box.bottom - 18f);
+            c.drawRoundRect(r, 2f, 2f, fill);
+        }
+        setText(12f, BOLD, col);
+        float lw = text.measureText(label);
+        drawTextRight(c, label, SIDE_R - 14f, y + 30f, 120f);
+        setText(12f, MEDIUM, kMuted);
+        text.setLetterSpacing(0.04f);
+        drawText(c, j.who().toUpperCase(java.util.Locale.ROOT), SIDE_X + 14f, y + 30f, SIDE_R - SIDE_X - 40f - lw);
+        text.setLetterSpacing(0f);
+        // Second line: what it last said; third: what it's doing (running) or where it's from.
+        float bw = SIDE_R - SIDE_X - 28f;
+        String head = j.headline();
+        setText(16f, BOLD, kInk);
+        drawText(c, head, SIDE_X + 14f, y + 58f, bw);
+        boolean running = "run".equals(j.lane);
+        String third = running ? (j.act == null || j.act.isEmpty() ? "思考中…" : "▶ " + j.act)
+                : (j.title != null && !j.title.trim().equals(head) ? j.title.trim() : "");
+        float thirdY = running && j.stepTotal >= 2 ? y + 96f : y + 84f;
+        if (!third.isEmpty()) {
+            setText(12f, MEDIUM, kMuted);
+            drawText(c, third, SIDE_X + 14f, thirdY, bw);
+        }
+        if (running && j.stepTotal >= 2) {
+            fill.setColor(kTrack);
+            r.set(SIDE_X + 14f, y + 70f, SIDE_X + 14f + bw, y + 75f);
+            c.drawRoundRect(r, 2.5f, 2.5f, fill);
+            float frac = Math.max(0.04f, Math.min(j.stepDone, j.stepTotal) / (float) j.stepTotal);
+            fill.setColor(col);
+            r.set(SIDE_X + 14f, y + 70f, SIDE_X + 14f + bw * frac, y + 75f);
+            c.drawRoundRect(r, 2.5f, 2.5f, fill);
+        }
     }
 
     private static final android.graphics.DashPathEffect DASH = new android.graphics.DashPathEffect(new float[]{7f, 6f}, 0f);
 
-    private boolean drawRings(Canvas c, long now, float dt) {
-        boolean fast = false;
+    private static final float RING_TOP = 364f;
+    private static final float RING_GAP = 10f;
+
+    private float ringW() {
         int n = Math.max(1, rings.size());
-        float gap = 10f;
-        float cw = (764f - gap * (n - 1)) / n;
-        float top = 364f;
+        return (764f - RING_GAP * (n - 1)) / n;
+    }
+
+    private void ringRect(int i, RectF out) {
+        float cw = ringW();
+        float x = 18f + i * (cw + RING_GAP);
+        out.set(x, RING_TOP, x + cw, RING_TOP + 100f);
+    }
+
+    private int ringColor(int i, Ring ring) {
+        boolean low = ring.pct <= LOW_QUOTA;
+        return low ? kErr : ring.pct <= 30f ? kWarn : i % 2 == 1 ? kRun : kDone;
+    }
+
+    private boolean drawRings(Canvas c, long now, float dt) {
         if (rings.isEmpty()) {
-            fill.setColor(kSurface);
-            r.set(18f, top, 782f, top + 100f);
-            c.drawRoundRect(r, 16f, 16f, fill);
-            setText(14f, MEDIUM, kMuted);
-            drawTextCentered(c, scene.offline ? "连上电脑后显示额度" : "还没有额度数据", 400f, top + 56f, 400f);
+            long key = Sprite.mix(dark ? 3L : 5L, scene.offline ? 7L : 11L);
+            ringsEmptySprite.draw(c, ringsEmptyBox, key, 0f, 0f, 1f, 1f, 0f, 0f, 1f, this);
             return false;
         }
-        for (int i = 0; i < rings.size(); i++) {
+        boolean fast = false;
+        for (int i = 0; i < rings.size() && i < ringSprites.length; i++) {
             Ring ring = rings.get(i);
             fast |= ring.shown.step(dt);
-            float x = 18f + i * (cw + gap);
-            boolean low = ring.pct <= LOW_QUOTA;
-            r.set(x, top, x + cw, top + 100f);
-            if (low && pass == PASS_ALL) {
-                float pulse = 0.5f + 0.5f * (float) Math.sin(now / 1600f * 2 * Math.PI);
-                stroke.setStrokeWidth(4f);
-                stroke.setColor(Motion.withAlpha(kErr, 0.35f * pulse));
-                c.drawRoundRect(r.left - 2f, r.top - 2f, r.right + 2f, r.bottom + 2f, 18f, 18f, stroke);
-            }
-            fill.setColor(kSurface);
-            c.drawRoundRect(r, 16f, 16f, fill);
-            float cx = x + 44f, cy = top + 50f, rad = 25f;
-            stroke.setStrokeWidth(7f);
-            stroke.setColor(kTrack);
-            c.drawCircle(cx, cy, rad, stroke);
-            int col = low ? kErr : ring.pct <= 30f ? kWarn : i % 2 == 1 ? kRun : kDone;
-            stroke.setColor(col);
+            fast |= ring.press.step(dt);
+            fast |= ring.pop.step(dt);
+            ringRect(i, ringBox);
             float v = Motion.clamp(ring.shown.value, 0f, 100f);
-            r.set(cx - rad, cy - rad, cx + rad, cy + rad);
-            if (v > 0.3f) {
-                c.drawArc(r, -90f, 360f * v / 100f, false, stroke);
+            long key = Sprite.mix(ring.textKey, Math.round(v * 8f));
+            key = Sprite.mix(key, ringColor(i, ring) * 2L + (dark ? 1 : 0));
+            key = Sprite.mix(key, i);
+            float s = Motion.pressScale(ring.press.value) + 0.5f * ring.pop.value;
+            if (ring.pct <= LOW_QUOTA) {
+                s += 0.035f * Motion.heartbeat(now, 1600L);
             }
-            setText(15f, BOLD, low ? kErr : kInk);
-            drawOdometer(c, v, cx, cy + 5.5f, 1f);
-            setText(14f, BOLD, kInk);
-            drawText(c, ring.name, x + 82f, top + 46f, cw - 92f);
-            setText(12f, REGULAR, kMuted);
-            drawText(c, ring.sub, x + 82f, top + 66f, cw - 92f);
+            ringSprites[i].draw(c, ringBox, key, 0f, 0f, s, s, ringBox.centerX(), ringBox.centerY(), 1f, this);
         }
         return fast;
     }
 
-    /** The low-quota glow around a ring (outside the ring's panel, so drawing it on top is the same). */
+    private void drawRingsEmpty(Canvas c) {
+        fill.setColor(kSurface);
+        c.drawRoundRect(ringsEmptyBox, 16f, 16f, fill);
+        setText(14f, MEDIUM, kMuted);
+        drawTextCentered(c, scene.offline ? "连上电脑后显示额度" : "还没有额度数据", 400f, RING_TOP + 56f, 400f);
+    }
+
+    private void drawRing(Canvas c, int i) {
+        if (i >= rings.size()) {
+            return;
+        }
+        Ring ring = rings.get(i);
+        ringRect(i, r);
+        float x = r.left;
+        float cw = r.width();
+        float top = r.top;
+        boolean low = ring.pct <= LOW_QUOTA;
+        fill.setColor(kSurface);
+        c.drawRoundRect(r, 16f, 16f, fill);
+        float cx = x + 44f, cy = top + 50f, rad = 25f;
+        stroke.setStrokeWidth(7f);
+        stroke.setColor(kTrack);
+        c.drawCircle(cx, cy, rad, stroke);
+        stroke.setColor(ringColor(i, ring));
+        float v = Motion.clamp(ring.shown.value, 0f, 100f);
+        r.set(cx - rad, cy - rad, cx + rad, cy + rad);
+        if (v > 0.3f) {
+            c.drawArc(r, -90f, 360f * v / 100f, false, stroke);
+        }
+        setText(15f, BOLD, low ? kErr : kInk);
+        drawOdometer(c, v, cx, cy + 5.5f, 1f);
+        setText(14f, BOLD, kInk);
+        drawText(c, ring.name, x + 82f, top + 46f, cw - 92f);
+        setText(12f, REGULAR, kMuted);
+        drawText(c, ring.sub, x + 82f, top + 66f, cw - 92f);
+    }
+
+    /** The low-quota glow around a ring (outside the ring's panel, drawn live so it can breathe). */
     private void drawRingsFx(Canvas c, long now) {
         int n = rings.size();
         if (n == 0) {
             return;
         }
-        float gap = 10f;
-        float cw = (764f - gap * (n - 1)) / n;
-        float top = 364f;
         float pulse = 0.5f + 0.5f * (float) Math.sin(now / 1600f * 2 * Math.PI);
         for (int i = 0; i < n; i++) {
             if (rings.get(i).pct > LOW_QUOTA) {
                 continue;
             }
-            float x = 18f + i * (cw + gap);
+            ringRect(i, ringBox);
             stroke.setStrokeWidth(4f);
             stroke.setColor(Motion.withAlpha(kErr, 0.35f * pulse));
-            c.drawRoundRect(x - 2f, top - 2f, x + cw + 2f, top + 102f, 18f, 18f, stroke);
+            c.drawRoundRect(ringBox.left - 2f, ringBox.top - 2f, ringBox.right + 2f, ringBox.bottom + 2f, 18f, 18f, stroke);
         }
+    }
+
+    private int ringAt(float vx, float vy) {
+        for (int i = 0; i < rings.size() && i < ringSprites.length; i++) {
+            ringRect(i, ringBox);
+            if (ringBox.contains(vx, vy)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int rowAt(float vx, float vy) {
+        for (int i = 0; i < 3; i++) {
+            if (rowBox[i].contains(vx, vy)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private boolean drawSaying(Canvas c, long now) {
@@ -1291,13 +1758,17 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             return;
         }
         if (onButton(vx, vy)) {
-            if (card != null && drawnButton != null && drawnButton.equals(card.buttonKey())
-                    && flipAt < 0L && slideAt < 0L && shakeAt < 0L) {
+            if (card != null && drawnButton != null && drawnButton.equals(card.buttonKey())) {
                 pressedButton = drawnButton;
                 btnPressed = true;
+                Motion.pressDown(btnPress);
             }
         } else if (!busy() && CARD.contains(vx, vy)) {
             actor.touchPress(vx, vy);
+        } else if ((pressedRing = ringAt(vx, vy)) >= 0) {
+            Motion.pressDown(rings.get(pressedRing).press);
+        } else if ((pressedRow = rowAt(vx, vy)) >= 0) {
+            Motion.pressDown(rowPress[pressedRow]);
         }
         invalidate();
     }
@@ -1306,6 +1777,15 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
     void onPressEnd() {
         btnPressed = false;
         pressedButton = null;
+        Motion.pressUp(btnPress);
+        if (pressedRing >= 0 && pressedRing < rings.size()) {
+            Motion.pressUp(rings.get(pressedRing).press);
+        }
+        if (pressedRow >= 0) {
+            Motion.pressUp(rowPress[pressedRow]);
+        }
+        pressedRing = -1;
+        pressedRow = -1;
         if (!holdPending && !petting) {
             actor.touchPressEnd();
         }
@@ -1321,6 +1801,16 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         }
         if (card == null) {
             return false;
+        }
+        int ri = ringAt(vx, vy);
+        if (ri >= 0) {
+            tapRing(ri);
+            return true;
+        }
+        int row = rowAt(vx, vy);
+        if (row >= 0) {
+            tapRow(row);
+            return true;
         }
         if (onButton(vx, vy) || pressedButton != null) {
             if (!onButton(vx, vy) || pressedButton == null || !pressedButton.equals(drawnButton)
@@ -1354,6 +1844,12 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
             invalidate();
             return true;
         }
+        if (CARD.contains(vx, vy) && pinnedJob != null && pinnedJob.equals(card.jobId)) {
+            // Tapping a pinned card lets it go back to what matters most.
+            pinnedJob = null;
+            refresh(true);
+            return true;
+        }
         if (CARD.contains(vx, vy) && "wait".equals(card.scene) && card.dots > 1) {
             waitIndex = (waitIndex + 1) % card.dots;
             waitShownAt = SystemClock.uptimeMillis();
@@ -1363,8 +1859,55 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
         return false;
     }
 
+    /** A ring: it pops, sweeps again, and the buddy turns to read it out. */
+    private void tapRing(int i) {
+        Ring ring = rings.get(i);
+        ring.pop.velocity += 2.4f;
+        ring.shown.snap(0f);
+        ring.shown.target = ring.pct;
+        ringRect(i, ringBox);
+        actor.glance(ringBox.centerX(), ringBox.centerY());
+        String line = ring.name + " " + (ring.label == null ? "" : ring.label + " ") + "还剩 " + Math.round(ring.pct) + "%";
+        if (ring.resetIn > 0L) {
+            line += "，" + shortDur(ring.resetIn) + "后重置";
+        }
+        onActorSay(line);
+        sfx(Sfx.TICK, 1.05f + 0.08f * i);
+        invalidate();
+    }
+
+    /** A side job: it flies up onto the big card for a while (tap the card to let it go). */
+    private void tapRow(int i) {
+        RectF box = rowBox[i];
+        actor.glance(box.centerX(), box.centerY());
+        if (i >= side.size()) {
+            onActorSay(scene.offline ? "连上电脑我就能看到啦" : "现在没有别的任务～");
+            sfx(Sfx.BOOP, 1f);
+            return;
+        }
+        Scene.Job j = side.get(i);
+        long now = SystemClock.uptimeMillis();
+        pinnedJob = j.id;
+        pinAt = now;
+        promoteFrom.set(box);
+        promotePending = true;
+        sfx(Sfx.POP, 1.15f);
+        refresh(true);
+        invalidate();
+    }
+
     @Override
     boolean onHold(float vx, float vy) {
+        int ri = ringAt(vx, vy);
+        if (!wheelOpen && ri >= 0 && host != null) {
+            // Hold a ring: off to the quota page for the details.
+            ownedByRing = true;
+            Motion.pressUp(rings.get(ri).press);
+            pressedRing = -1;
+            sfx(Sfx.BOOP, 1.1f);
+            host.sendAction("local:page:quota");
+            return true;
+        }
         if (wheelOpen || busy() || !CARD.contains(vx, vy) || !actor.hitTest(vx, vy)) {
             return false;
         }
@@ -1387,6 +1930,9 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
 
     @Override
     void onOwnedMove(float vx, float vy) {
+        if (ownedByRing) {
+            return;
+        }
         if (wheelOpen) {
             wheelHover = wheelHit(vx, vy);
         } else if (holdPending) {
@@ -1403,6 +1949,10 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener {
 
     @Override
     void onOwnedEnd(float vx, float vy, float velX, float velY) {
+        if (ownedByRing) {
+            ownedByRing = false;
+            return;
+        }
         if (wheelOpen) {
             int i = wheelHit(vx, vy);
             if (i >= 0) {

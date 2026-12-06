@@ -190,6 +190,7 @@ final class ScenePager extends FrameLayout {
     /** Installs the page list, keeping the current page if it still exists. */
     void setPages(List<String> newKeys, List<ScenePage> newPages) {
         String currentKey = keys.isEmpty() ? null : keys.get(settledIndex);
+        ScenePage shownBefore = current();
         // The hero slot can switch between the picture page and the focus card under one key.
         boolean same = newKeys.equals(keys) && newPages.equals(pages);
         if (!same) {
@@ -209,6 +210,11 @@ final class ScenePager extends FrameLayout {
             spring.snap(idx);
         }
         applyTransforms();
+        ScenePage now = current();
+        if (!same && running && now != null && now != shownBefore && shownBefore != null) {
+            // A new layout took this slot (theme switched): play its entrance.
+            now.onEnter();
+        }
     }
 
     ScenePage current() {
@@ -283,6 +289,9 @@ final class ScenePager extends FrameLayout {
             }
             p.setVisibility(VISIBLE);
             p.setActive(running);
+            if (p instanceof HeroPage && ((HeroPage) p).wantsParallax() && d != 0f) {
+                p.invalidate(); // its buddy moves at its own depth while the page slides
+            }
             if (d >= 0f) {
                 p.setTranslationX(d * w);
                 p.setScaleX(1f);
@@ -567,7 +576,44 @@ final class ScenePager extends FrameLayout {
         }
     }
 
+    // Touch ripple for taps nothing on the page handled (they open the control dock), so every
+    // touch visibly lands. One circle for ~0.4 s.
+    private float rippleX;
+    private float rippleY;
+    private long rippleAt = -1L;
+    private final android.graphics.Paint ripplePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    /** Page dots as drawn (x centre per page), so a tap on a visible dot jumps to that page. */
+    private float[] dotX = new float[0];
+    private float dotY;
+    private float dotAlpha;
+
+    private boolean tapDots(float x, float y) {
+        if (dotAlpha < 0.3f || dotX.length < 2 || Math.abs(y - dotY) > 22f * getHeight() / 480f) {
+            return false;
+        }
+        int best = -1;
+        float bestD = 24f * getHeight() / 480f;
+        for (int i = 0; i < dotX.length; i++) {
+            float d = Math.abs(x - dotX[i]);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        if (best < 0) {
+            return false;
+        }
+        if (best != settledIndex) {
+            goTo(keys.get(best), true);
+            dotsShownAt = SystemClock.uptimeMillis(); // settling reports the page as usual
+        }
+        return true;
+    }
+
     private void handleTap(float x, float y) {
+        if (tapDots(x, y)) {
+            return;
+        }
         if (!linkRect.isEmpty() && linkShown()) {
             float slop = 10f * getHeight() / 480f;
             if (x >= linkRect.left - slop && x <= linkRect.right + slop
@@ -595,6 +641,34 @@ final class ScenePager extends FrameLayout {
         }
         singleTapPendingAt = now;
         postDelayed(singleTap, DOUBLE_TAP_MS);
+        rippleX = x;
+        rippleY = y;
+        rippleAt = now;
+        invalidate();
+    }
+
+    private void drawRipple(Canvas canvas) {
+        if (rippleAt < 0L) {
+            return;
+        }
+        float p = (SystemClock.uptimeMillis() - rippleAt) / 420f;
+        if (p >= 1f) {
+            rippleAt = -1L;
+            return;
+        }
+        float unit = getHeight() / 480f;
+        float e = Motion.easeOutCubic(p);
+        ScenePage cur = current();
+        int bg = cur != null ? cur.backgroundColor() : 0xFFFFFFFF;
+        int ink = Motion.isLight(bg) ? 0xFF1A2333 : 0xFFFFFFFF;
+        ripplePaint.setStyle(android.graphics.Paint.Style.FILL);
+        ripplePaint.setColor(Motion.withAlpha(ink, 0.10f * (1f - p)));
+        canvas.drawCircle(rippleX, rippleY, (10f + 44f * e) * unit, ripplePaint);
+        ripplePaint.setStyle(android.graphics.Paint.Style.STROKE);
+        ripplePaint.setStrokeWidth(2f * unit);
+        ripplePaint.setColor(Motion.withAlpha(ink, 0.22f * (1f - p)));
+        canvas.drawCircle(rippleX, rippleY, (10f + 44f * e) * unit, ripplePaint);
+        postInvalidateOnAnimation();
     }
 
     private void endPress() {
@@ -619,7 +693,9 @@ final class ScenePager extends FrameLayout {
         super.dispatchDraw(canvas);
         drawWrapGlow(canvas);
         drawLink(canvas);
+        drawRipple(canvas);
         int n = pages.size();
+        dotAlpha = 0f;
         if (n <= 1 || dotsShownAt < 0L) {
             return;
         }
@@ -629,6 +705,10 @@ final class ScenePager extends FrameLayout {
         float alpha = dragging ? 1f : 1f - Motion.clamp((since - DOTS_HOLD_MS) / (float) DOTS_FADE_MS, 0f, 1f);
         if (alpha <= 0f) {
             return;
+        }
+        dotAlpha = alpha;
+        if (dotX.length != n) {
+            dotX = new float[n];
         }
         float unit = getHeight() / 480f;
         float r = 4.5f * unit;
@@ -652,6 +732,8 @@ final class ScenePager extends FrameLayout {
             float width = r * 2f + (pill - r * 2f) * closeness;
             dotRect.set(x, y - r, x + width, y + r);
             canvas.drawRoundRect(dotRect, r, r, dotPaint);
+            dotX[i] = x + width / 2f;
+            dotY = y;
             x += width + gap;
         }
         if (running && !dragging && since >= DOTS_HOLD_MS) {

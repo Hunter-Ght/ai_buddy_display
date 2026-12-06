@@ -71,6 +71,7 @@ echo "==> [3/7] Compiling & linking resources with aapt2..."
     --version-code 10 \
     --version-name 2.6.0 \
     --auto-add-overlay \
+    -A "$SCRIPT_DIR/assets" \
     "$BUILD_DIR/compiled_res.zip"
 
 echo "==> [4/7] Compiling pure-Java sources with javac --release 8..."

@@ -70,6 +70,31 @@ final class ApprovalView extends View {
         setVisibility(GONE);
     }
 
+    /** The current page shows requests itself: stay hidden (still chimes). */
+    private boolean deferred;
+
+    void setDeferred(boolean d) {
+        if (deferred == d) {
+            return;
+        }
+        deferred = d;
+        if (d) {
+            setVisibility(GONE);
+        } else if (shown != null) {
+            setVisibility(VISIBLE);
+            invalidate();
+        }
+    }
+
+    /** Answered on a page: forget it here. */
+    void answeredElsewhere(String id) {
+        if (shown != null && shown.id.equals(id)) {
+            shown = null;
+            last = 0L;
+            setVisibility(GONE);
+        }
+    }
+
     boolean isShowing() {
         return shown != null;
     }
@@ -83,9 +108,13 @@ final class ApprovalView extends View {
             answered = 0;
             rise.snap(0f);
             rise.target = 1f;
-            setVisibility(VISIBLE);
+            setVisibility(deferred ? GONE : VISIBLE);
             play(Sfx.WAKE, 1f);
             invalidate();
+        } else if (a == null && shown != null && deferred) {
+            shown = null;
+            last = 0L;
+            setVisibility(GONE);
         } else if (a == null && shown != null && answered == 0) {
             // Withdrawn by the Mac (back at the computer, or timed out).
             rise.target = 0f;

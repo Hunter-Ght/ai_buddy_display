@@ -3,6 +3,10 @@ export type DisplayColorMode = "vivid_color" | "warm_paper" | "e_ink_mono";
 export type AppEdition = "lx04";
 export type EInkTheme =
   | "focus_card"
+  | "bento"
+  | "lens"
+  | "lanes"
+  | "hand"
   | "room"
   | "lulu"
   | "board"

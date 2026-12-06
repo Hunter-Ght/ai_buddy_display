@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>音箱新布局 · 4 个主次方案 demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "PingFang SC", "Noto Sans SC", sans-serif; background: #1b1d22; color: #e9edf3; padding: 24px 0 60px; }
+  header { width: 1640px; margin: 0 auto 18px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 22px; font-weight: 700; }
+  header p { color: #9aa3b2; font-size: 14px; flex: 1; }
+  button.ctl { font: inherit; font-size: 15px; font-weight: 600; padding: 10px 18px; border-radius: 12px; border: 0; cursor: pointer;
+    background: #ffb02e; color: #241500; }
+  button.ctl.alt { background: #2c3240; color: #e9edf3; }
+  .grid { width: 1640px; margin: 0 auto; display: grid; grid-template-columns: 800px 800px; gap: 28px 40px; }
+  .cell h2 { font-size: 17px; margin-bottom: 4px; }
+  .cell .hint { font-size: 13px; color: #9aa3b2; margin-bottom: 10px; height: 18px; }
+  .frame { width: 800px; height: 480px; position: relative; overflow: hidden; border-radius: 14px;
+    background: #10141b; box-shadow: 0 0 0 1px #2a2f3a, 0 18px 40px rgba(0,0,0,.35); user-select: none; touch-action: none; }
+  .box { position: absolute; border-radius: 22px; overflow: hidden; cursor: pointer;
+    transition: left .55s cubic-bezier(.2,1.25,.35,1), top .55s cubic-bezier(.2,1.25,.35,1),
+                width .55s cubic-bezier(.2,1.25,.35,1), height .55s cubic-bezier(.2,1.25,.35,1),
+                transform .55s cubic-bezier(.2,1.25,.35,1), background .3s, opacity .35s; }
+  .who { display: flex; align-items: center; gap: 8px; font-size: 15px; color: #9aa3b2; font-weight: 600; white-space: nowrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .t-main { font-size: 34px; font-weight: 800; line-height: 1.15; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t-sec { font-size: 21px; font-weight: 700; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .code { font-family: "SF Mono", Menlo, monospace; font-size: 19px; background: #0b0e13; color: #f2f5f9; border-radius: 12px; padding: 12px 16px; margin-top: 14px; }
+  .btns { display: flex; gap: 14px; margin-top: 16px; }
+  .btns div { flex: 1; text-align: center; border-radius: 16px; padding: 14px 0; font-size: 24px; font-weight: 800; }
+  .deny { border: 2.5px solid #ff5d64; color: #ff5d64; }
+  .allow { background: #2bc26b; color: #fff; }
+  .pill { display: inline-block; font-size: 14px; font-weight: 700; padding: 3px 10px; border-radius: 99px; }
+  .meta { font-size: 15px; color: #9aa3b2; margin-top: 6px; }
+  .quota { display: flex; align-items: center; gap: 18px; white-space: nowrap; font-size: 16px; color: #c5ccd8; font-weight: 600; }
+  .qbar { width: 64px; height: 8px; background: #262c38; border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 8px; }
+  .qbar i { display: block; height: 100%; border-radius: 4px; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255,176,46,.55); } 100% { box-shadow: 0 0 0 16px rgba(255,176,46,0); } }
+  .waiting { animation: pulse 1.6s infinite; }
+  @keyframes drive { from { transform: translateX(-6px); } to { transform: translateX(6px); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>音箱新布局 · 主次方案 demo</h1>
+  <p>每个框都是音箱的 800×480 屏幕。可以直接点、拖。点右边按钮模拟「来了一个审批」，看各方案怎么把它变成主角。</p>
+  <button class="ctl" id="btnAsk">模拟：来了一个审批</button>
+  <button class="ctl alt" id="btnDone">模拟：一个任务完成</button>
+  <button class="ctl alt" id="btnReset">重置</button>
+</header>
+<div class="grid">
+  <div class="cell"><h2>方案 1 · 主次赛道</h2><div class="hint">点下面的小跑道 → 和主跑道换位（超车）</div><div class="frame" id="f1"></div></div>
+  <div class="cell"><h2>方案 2 · 自适应便当盒</h2><div class="hint">点小格子 → 它撑大成主角；审批来时主格撑到约 70%</div><div class="frame" id="f2"></div></div>
+  <div class="cell"><h2>方案 3 · 手牌</h2><div class="hint">点底部的牌 → 打到中央；点中央已完成的牌 → 收进弃牌堆</div><div class="frame" id="f3"></div></div>
+  <div class="cell"><h2>方案 4 · 放大镜列表</h2><div class="hint">上下拖动列表 → 经过中间的那一项会放大，松手吸附</div><div class="frame" id="f4"></div></div>
+</div>
+
+<script>
+const AG = { Claude: '#e0855c', Codex: '#3fc49a', Gemini: '#5b9cff' };
+const ST = {
+  run:  { c: '#4fb6ff', t: '在干活' },
+  wait: { c: '#ffb02e', t: '等你确认' },
+  done: { c: '#39d98a', t: '完成' },
+};
+const QUOTA = [
+  { n: 'Claude 5h', v: 62, c: AG.Claude },
+  { n: 'Claude 周', v: 41, c: AG.Claude },
+  { n: 'Codex', v: 84, c: AG.Codex },
+];
+function fresh() {
+  return [
+    { id: 1, ag: 'Claude', ws: 'ai_display', st: 'run', title: '运行 cargo test', min: 12, p: .62 },
+    { id: 2, ag: 'Codex', ws: 'note4-app', st: 'run', title: '重构 renderer.rs', min: 8, p: .35 },
+    { id: 3, ag: 'Gemini', ws: 'docs', st: 'done', title: '写完 README', min: 21, p: 1 },
+    { id: 4, ag: 'Claude', ws: 'flash-kit', st: 'run', title: '整理刷机脚本', min: 3, p: .15 },
+  ];
+}
+let tasks = fresh();
+let acked = 0;
+const pick = {}; // per-demo chosen main id
+
+function rank(t) { return t.st === 'wait' ? 0 : t.st === 'run' ? 1 : 2; }
+function sorted() { return tasks.slice().sort((a, b) => rank(a) - rank(b) || b.min - a.min); }
+function mainOf(k) {
+  const w = tasks.find(t => t.st === 'wait');
+  if (w) return w;
+  return tasks.find(t => t.id === pick[k]) || sorted()[0];
+}
+const who = t => `<div class="who"><span class="dot" style="background:${AG[t.ag]}"></span>${t.ag} · ${t.ws}<span style="flex:1"></span>
+  <span class="pill" style="background:${ST[t.st].c}22;color:${ST[t.st].c}">${ST[t.st].t}</span></div>`;
+const approval = t => `<div class="code">$ ${t.cmd}</div><div class="btns"><div class="deny" data-act="deny" data-id="${t.id}">拒绝</div><div class="allow" data-act="allow" data-id="${t.id}">允许</div></div>`;
+const quotaRow = () => `<div class="quota">${QUOTA.map(q => `<span>${q.n} ${q.v}%<span class="qbar"><i style="width:${q.v}%;background:${q.v < 20 ? '#ff5d64' : q.c}"></i></span></span>`).join('')}<span style="color:#7d8696">重置 2:14</span></div>`;
+const doneCount = () => tasks.filter(t => t.st === 'done').length;
+
+function box(frame, key, cls = '') {
+  let el = frame.querySelector(`[data-k="${key}"]`);
+  if (!el) { el = document.createElement('div'); el.className = 'box ' + cls; el.dataset.k = key; frame.appendChild(el); }
+  el.dataset.live = '1';
+  return el;
+}
+function place(el, x, y, w, h, extra = {}) {
+  Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' }, extra);
+}
+function sweep(frame) {
+  frame.querySelectorAll('.box').forEach(el => { if (el.dataset.live !== '1') el.remove(); delete el.dataset.live; });
+}
+
+/* ========== 方案 1 主次赛道 ========== */
+function track(t, big) {
+  const c = ST[t.st].c, p = t.st === 'done' ? 1 : t.p;
+  const h = big ? 14 : 8, car = big ? 26 : 16;
+  return `<div style="position:relative;height:${car + 8}px;margin-top:${big ? 22 : 10}px">
+    <div style="position:absolute;left:0;right:0;top:${(car + 8 - h) / 2}px;height:${h}px;border-radius:${h}px;
+      background:repeating-linear-gradient(90deg,#2a3140 0 18px,#232937 18px 30px)"></div>
+    <div style="position:absolute;left:0;width:${p * 100}%;top:${(car + 8 - h) / 2}px;height:${h}px;border-radius:${h}px;background:${c};transition:width .6s"></div>
+    <div style="position:absolute;right:-2px;top:0;font-size:${car}px;line-height:${car + 8}px">🏁</div>
+    <div style="position:absolute;left:calc(${p * 100}% - ${car}px);top:4px;width:${car}px;height:${car}px;border-radius:50%;
+      background:${AG[t.ag]};border:3px solid #10141b;${t.st === 'run' ? 'animation:drive .8s ease-in-out infinite alternate' : ''}"></div>
+  </div>`;
+}
+function render1() {
+  const f = document.getElementById('f1');
+  const m = mainOf('f1');
+  const rest = sorted().filter(t => t !== m && t.st !== 'done').slice(0, 2);
+  const main = box(f, 'main');
+  place(main, 16, 16, 768, 282, { background: m.st === 'wait' ? '#2a2216' : '#181e29', padding: '22px 26px' });
+  main.className = 'box' + (m.st === 'wait' ? ' waiting' : '');
+  const fuel = QUOTA.find(q => q.n.startsWith(m.ag)) || QUOTA[0];
+  main.innerHTML = `${who(m)}<div class="t-main">${m.st === 'wait' ? '想执行 ' + m.cmd : m.title}</div>
+    ${m.st === 'wait' ? approval(m) : `<div class="meta">已用 ${m.min} 分钟 · 油箱 ${fuel.n} ${fuel.v}%</div>${track(m, true)}
+    <div style="display:flex;gap:6px;margin-top:22px">${[0,1,2,3,4,5,6,7,8,9].map(i => `<div style="flex:1;height:22px;border-radius:5px;background:${i < fuel.v / 10 ? fuel.c : '#262c38'}"></div>`).join('')}</div>`}`;
+  rest.forEach((t, i) => {
+    const el = box(f, 'sec' + i);
+    place(el, 16 + i * 392, 310, 376, 106, { background: '#161b25', padding: '12px 18px' });
+    el.innerHTML = `${who(t)}<div style="display:flex;align-items:baseline;gap:10px"><div class="t-sec" style="flex:1">${t.title}</div><span class="meta">${t.min} 分</span></div>${track(t, false)}`;
+    el.onclick = () => { pick.f1 = t.id; renderAll(); };
+  });
+  const bot = box(f, 'bot');
+  place(bot, 22, 428, 756, 40, { background: 'transparent', borderRadius: 0, display: 'flex', alignItems: 'center', cursor: 'default' });
+  bot.innerHTML = quotaRow() + `<span style="flex:1"></span><span style="font-size:16px;font-weight:700;color:#39d98a">✓ ${doneCount()}</span>`;
+  sweep(f);
+}
+
+/* ========== 方案 2 便当盒 ========== */
+function render2() {
+  const f = document.getElementById('f2');
+  const m = mainOf('f2');
+  const rest = sorted().filter(t => t !== m && t.st !== 'done').slice(0, 2);
+  const W = 800, G = 12, botH = 64;
+  const mw = m.st === 'wait' ? 552 : 470;
+  const colX = G + mw + G, colW = W - colX - G;
+  const H = 480 - botH - G * 3;
+  // main
+  const main = box(f, 't' + m.id);
+  main.className = 'box' + (m.st === 'wait' ? ' waiting' : '');
+  place(main, G, G, mw, H, { background: m.st === 'wait' ? '#2a2216' : '#181e29', padding: '24px 26px', zIndex: 2 });
+  main.innerHTML = `${who(m)}<div class="t-main" style="white-space:normal">${m.st === 'wait' ? '想执行 ' + m.cmd : m.title}</div>
+    ${m.st === 'wait' ? approval(m) : `<div class="meta">已用 ${m.min} 分钟</div>
+    <div style="height:12px;background:#262c38;border-radius:6px;margin-top:22px;overflow:hidden"><i style="display:block;height:100%;width:${m.p * 100}%;background:${ST[m.st].c};border-radius:6px"></i></div>
+    <div style="position:absolute;left:26px;right:26px;bottom:22px;font-size:15px;color:#7d8696;line-height:1.7">
+      ✓ 读了 14 个文件<br>✓ 改了 renderer.rs、native.rs<br><span style="color:#c5ccd8">▶ ${m.title}…</span></div>`}`;
+  // right column: up to 2 secondaries + done stack
+  const n = rest.length + 1;
+  const ch = (H - G * (n - 1)) / n;
+  rest.forEach((t, i) => {
+    const el = box(f, 't' + t.id);
+    el.className = 'box';
+    place(el, colX, G + i * (ch + G), colW, ch, { background: '#161b25', padding: '14px 18px', zIndex: 1 });
+    el.innerHTML = `${who(t)}<div class="t-sec">${t.title}</div><div class="meta">${t.min} 分钟</div>`;
+    el.onclick = () => { pick.f2 = t.id; renderAll(); };
+  });
+  const dn = box(f, 'done');
+  place(dn, colX, G + rest.length * (ch + G), colW, ch, { background: '#14201b', padding: '14px 18px' });
+  const done = tasks.filter(t => t.st === 'done');
+  dn.innerHTML = `<div class="who" style="color:#39d98a">已完成 · 点一下全部收下</div>
+    <div style="font-size:${ch > 110 ? 34 : 26}px;font-weight:800;color:#39d98a;margin-top:2px">✓ ${done.length}</div>
+    <div class="meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${done.map(t => t.title).join(' · ') || '—'}</div>`;
+  dn.onclick = () => { tasks = tasks.filter(t => t.st !== 'done'); renderAll(); };
+  const bot = box(f, 'bot');
+  const low = Math.min(...QUOTA.map(q => q.v));
+  place(bot, G, 480 - botH - G, W - G * 2, botH, { background: '#161b25', padding: '0 22px', display: 'flex', alignItems: 'center', cursor: 'default' });
+  bot.innerHTML = quotaRow();
+  sweep(f);
+}
+
+/* ========== 方案 3 手牌 ========== */
+function render3() {
+  const f = document.getElementById('f3');
+  const m = mainOf('f3');
+  const hand = sorted().filter(t => t !== m);
+  // quota crystals
+  const top = box(f, 'top');
+  place(top, 20, 14, 760, 34, { background: 'transparent', borderRadius: 0, display: 'flex', gap: '26px', alignItems: 'center', cursor: 'default', fontSize: '15px', fontWeight: 700, color: '#c5ccd8' });
+  top.innerHTML = QUOTA.map(q => `<span style="display:flex;align-items:center;gap:6px">${q.n}
+    ${[0,1,2,3,4].map(i => `<span style="width:14px;height:14px;transform:rotate(45deg);border-radius:3px;background:${i < Math.round(q.v / 20) ? q.c : '#2a303c'};box-shadow:${i < Math.round(q.v / 20) ? '0 0 8px ' + q.c + '88' : 'none'}"></span>`).join('')}</span>`).join('') +
+    `<span style="flex:1"></span><span style="color:#7d8696">重置 2:14</span>`;
+  // main card
+  const main = box(f, 'c' + m.id);
+  main.className = 'box' + (m.st === 'wait' ? ' waiting' : '');
+  place(main, 170, 56, 460, 250, { background: m.st === 'wait' ? '#fff7ea' : '#f4f6fa', color: '#18202c', padding: '22px 26px', transform: 'rotate(0deg)', zIndex: 5,
+    boxShadow: '0 16px 40px rgba(0,0,0,.5)', borderTop: `8px solid ${AG[m.ag]}` });
+  main.innerHTML = `${who(m)}<div class="t-main" style="font-size:30px;white-space:normal">${m.st === 'wait' ? '想执行 ' + m.cmd : m.title}</div>
+    ${m.st === 'wait' ? approval(m).replace('class="code"', 'class="code" style="margin-top:10px"') : `<div class="meta" style="color:#5d6676">已用 ${m.min} 分钟${m.st === 'done' ? ' · 点这张牌收下' : ''}</div>
+      <div style="height:10px;background:#dde2ea;border-radius:5px;margin-top:20px;overflow:hidden"><i style="display:block;height:100%;width:${m.p * 100}%;background:${ST[m.st].c}"></i></div>`}`;
+  main.onclick = e => { if (!e.target.dataset.act && m.st === 'done') { acked++; tasks = tasks.filter(t => t !== m); delete pick.f3; renderAll(); } };
+  // fanned hand
+  const n = hand.length;
+  hand.forEach((t, i) => {
+    const el = box(f, 'c' + t.id);
+    el.className = 'box';
+    const mid = (n - 1) / 2, d = i - mid;
+    place(el, 400 - 60 + d * 112, 326 + Math.abs(d) * 10, 120, 150, { background: '#f4f6fa', color: '#18202c', padding: '12px 12px', zIndex: 3,
+      transform: `rotate(${d * 7}deg)`, boxShadow: '0 8px 20px rgba(0,0,0,.45)', borderTop: `6px solid ${AG[t.ag]}` });
+    el.innerHTML = `<div style="font-size:13px;font-weight:700;color:#5d6676">${t.ag}</div>
+      <div style="font-size:17px;font-weight:800;line-height:1.2;margin-top:4px;height:42px;overflow:hidden">${t.title}</div>
+      <span class="pill" style="margin-top:6px;background:${ST[t.st].c}33;color:${ST[t.st].c === '#39d98a' ? '#1d9a5c' : ST[t.st].c === '#4fb6ff' ? '#1f7fc4' : '#c47a00'}">${ST[t.st].t}</span>`;
+    el.onclick = () => { pick.f3 = t.id; renderAll(); };
+  });
+  const pile = box(f, 'pile');
+  place(pile, 690, 370, 90, 92, { background: 'transparent', cursor: 'default', textAlign: 'center' });
+  pile.innerHTML = `<div style="position:relative;height:56px">${[0,1,2].map(i => `<div style="position:absolute;left:${18 + i * 3}px;top:${i * -3 + 6}px;width:52px;height:44px;border-radius:8px;background:#2d3a33;border:2px solid #39d98a55"></div>`).join('')}</div>
+    <div style="font-size:15px;font-weight:800;color:#39d98a">弃牌堆 ✓${acked}</div>`;
+  sweep(f);
+}
+
+/* ========== 方案 4 放大镜列表 ========== */
+const fish = { pos: 1, target: 1, vel: 0, drag: false, lastY: 0, target: null };
+function list4() { return sorted(); }
+function render4() {
+  const f = document.getElementById('f4');
+  const L = list4();
+  if (!f.dataset.init) {
+    f.dataset.init = 1;
+    f.addEventListener('pointerdown', e => { if (e.target.dataset.act) return; fish.drag = true; fish.moved = 0; fish.lastY = e.clientY; fish.target = null; f.setPointerCapture(e.pointerId); });
+    f.addEventListener('pointermove', e => { if (!fish.drag) return; const dy = e.clientY - fish.lastY; fish.lastY = e.clientY; fish.moved += Math.abs(dy); fish.pos -= dy / 120; fish.vel = -dy / 120; });
+    f.addEventListener('pointerup', e => { fish.drag = false; if (fish.moved < 6) { const el = e.target.closest('[data-i]'); if (el) fish.target = +el.dataset.i; } });
+  }
+  if (fish.wantWait) { const w = L.findIndex(t => t.st === 'wait'); if (w >= 0) fish.target = w; fish.wantWait = false; }
+  f.querySelectorAll('[data-i]').forEach(el => el.dataset.live = '');
+  const n = L.length, cy = 200;
+  fish.pos = Math.max(-0.3, Math.min(n - 0.7, fish.pos));
+  const hOf = i => { const d = i - fish.pos; return 62 + 178 * Math.exp(-d * d * 1.6); };
+  // y of item centers relative to the focused point
+  const base = Math.floor(Math.max(0, Math.min(n - 1, fish.pos)));
+  const ys = new Array(n);
+  const frac = fish.pos - base;
+  ys[base] = cy - frac * (hOf(base) / 2 + hOf(base + 1) / 2 + 10);
+  for (let i = base + 1; i < n; i++) ys[i] = ys[i - 1] + hOf(i - 1) / 2 + hOf(i) / 2 + 10;
+  for (let i = base - 1; i >= 0; i--) ys[i] = ys[i + 1] - hOf(i + 1) / 2 - hOf(i) / 2 - 10;
+  L.forEach((t, i) => {
+    let el = f.querySelector(`[data-i="${i}"]`);
+    if (!el) { el = document.createElement('div'); el.dataset.i = i; el.style.position = 'absolute'; el.style.borderRadius = '20px'; el.style.overflow = 'hidden'; f.appendChild(el); }
+    el.dataset.live = '1';
+    const d = i - fish.pos, k = Math.exp(-d * d * 1.6), h = hOf(i);
+    const w = 560 + 200 * k;
+    Object.assign(el.style, { left: (400 - w / 2) + 'px', top: (ys[i] - h / 2) + 'px', width: w + 'px', height: h + 'px',
+      background: t.st === 'wait' ? `rgba(58,44,20,${.5 + k * .5})` : `rgba(28,34,46,${.45 + k * .55})`, opacity: .35 + .65 * k,
+      padding: `${8 + 14 * k}px ${18 + 8 * k}px`, boxShadow: t.st === 'wait' && k > .5 ? '0 0 0 2px #ffb02e88' : 'none' });
+    const big = k > .55;
+    const sig = t.st + big + t.id;
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.innerHTML = big
+        ? `${who(t)}<div class="t-main" style="font-size:32px">${t.st === 'wait' ? '想执行 ' + t.cmd : t.title}</div>
+           ${t.st === 'wait' ? approval(t).replace('class="code"', 'class="code" style="margin-top:10px;padding:8px 14px"').replace(/padding:14px 0/g, '') : `<div class="meta">${ST[t.st].t} · 已用 ${t.min} 分钟</div>
+           <div style="height:10px;background:#262c38;border-radius:5px;margin-top:16px;overflow:hidden"><i style="display:block;height:100%;width:${t.p * 100}%;background:${ST[t.st].c}"></i></div>`}`
+        : `<div style="display:flex;align-items:center;gap:12px;height:100%;margin-top:-4px"><span class="dot" style="background:${AG[t.ag]}"></span>
+           <b style="font-size:19px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.title}</b>
+           <span class="pill" style="background:${ST[t.st].c}22;color:${ST[t.st].c}">${ST[t.st].t}</span></div>`;
+    }
+  });
+  f.querySelectorAll('[data-i]').forEach(el => { if (el.dataset.live !== '1') el.remove(); });
+  // quota bar pinned at the bottom
+  let q = f.querySelector('.q4');
+  if (!q) { q = document.createElement('div'); q.className = 'q4'; f.appendChild(q);
+    Object.assign(q.style, { position: 'absolute', left: 0, right: 0, bottom: 0, height: '56px', padding: '0 24px', display: 'flex', alignItems: 'center',
+      background: 'linear-gradient(180deg,rgba(16,20,27,0),#10141b 40%)', zIndex: 9 }); }
+  q.innerHTML = quotaRow();
+}
+function tick4() {
+  if (!fish.drag) {
+    const L = list4();
+    let goal = fish.target != null ? fish.target : Math.round(fish.pos + fish.vel * 4);
+    goal = Math.max(0, Math.min(L.length - 1, goal));
+    if (fish.target == null) fish.vel *= .9;
+    fish.pos += (goal - fish.pos) * .14;
+    if (Math.abs(goal - fish.pos) < .001) { fish.pos = goal; fish.target = null; fish.vel = 0; }
+  }
+  render4();
+  requestAnimationFrame(tick4);
+}
+
+/* ========== 共用 ========== */
+function renderAll() { render1(); render2(); render3(); }
+document.addEventListener('click', e => {
+  const a = e.target.dataset.act; if (!a) return;
+  e.stopPropagation();
+  const t = tasks.find(x => x.id === +e.target.dataset.id);
+  if (a === 'allow') { t.st = 'run'; t.title = t.cmd; t.min = 0; t.p = .05; }
+  else { t.st = 'done'; t.title = '已拒绝：' + t.cmd; }
+  renderAll();
+}, true);
+document.getElementById('btnAsk').onclick = () => {
+  if (tasks.some(t => t.st === 'wait')) return;
+  tasks.push({ id: Date.now(), ag: 'Claude', ws: 'ai_display', st: 'wait', title: '等你确认', cmd: 'git push origin main', min: 0, p: .8 });
+  fish.wantWait = true; renderAll();
+};
+document.getElementById('btnDone').onclick = () => {
+  const t = tasks.find(x => x.st === 'run'); if (!t) return;
+  t.st = 'done'; t.p = 1; renderAll();
+};
+document.getElementById('btnReset').onclick = () => { tasks = fresh(); acked = 0; for (const k in pick) delete pick[k]; fish.pos = 1; fish.target = 1; renderAll(); };
+renderAll();
+if (location.hash === "#ask") document.getElementById("btnAsk").click();
+tick4();
+</script>
+</body>
+</html>

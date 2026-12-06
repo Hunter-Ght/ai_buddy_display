@@ -66,6 +66,34 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
+    id: "bento",
+    title: "便当盒",
+    en: "Bento",
+    sub: "格子大小跟着轻重缓急变 · 等你确认的那格自动撑大，允许 / 拒绝就在格子里 · 点小格换主角，完成的一叠点一下全部收下",
+    color: true,
+  },
+  {
+    id: "lens",
+    title: "放大镜",
+    en: "Lens",
+    sub: "所有任务排成一列 · 上下拖动，经过中间的那一项放大成大卡 · 任务再多也不挤，审批来了自动滚到中间",
+    color: true,
+  },
+  {
+    id: "lanes",
+    title: "主次赛道",
+    en: "Lanes",
+    sub: "最要紧的任务占一条大跑道，小车跑向终点 · 额度是它的油箱 · 点下面的小跑道超车换位，完成的停进 ✓ 口袋",
+    color: true,
+  },
+  {
+    id: "hand",
+    title: "手牌",
+    en: "Hand",
+    sub: "最要紧的任务是打在桌上的大牌，其余是手里的扇形手牌 · 额度是法力水晶 · 审批从牌库翻出来，完成的牌甩进弃牌堆",
+    color: true,
+  },
+  {
     id: "room",
     title: "伙伴小屋",
     en: "Buddy Room",
@@ -131,7 +159,7 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
 ];
 
 /** Must match `EInkTheme::FEATURED_COUNT` on the Rust side (17 curated flagship themes). */
-const FEATURED_THEME_COUNT = 10;
+const FEATURED_THEME_COUNT = 14;
 
 const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boolean }[] = [
   { id: "maison_card", title: "MAISON 香氛卡", sub: "pour 挚友 · 双线框 · 罗马数字日期", photo: false },

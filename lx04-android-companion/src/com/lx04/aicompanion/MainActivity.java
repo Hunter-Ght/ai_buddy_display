@@ -110,6 +110,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private RoomPage roomPage;
     private GardenPage gardenPage;
     private CockpitPage cockpitPage;
+    private LanesPage lanesPage;
+    private BentoPage bentoPage;
+    private HandPage handPage;
+    private LensPage lensPage;
     private NightLamp nightLamp;
     private ApprovalView approvalView;
     /** Debug: a made-up request that stays until answered. */
@@ -450,6 +454,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 if (!fromMac) {
                     reportPage(key);
                 }
+                updateApprovalInline();
             }
 
             @Override
@@ -474,6 +479,20 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                     if (!syncClient.isConnected()) {
                         // Remember it, so it sticks offline and reaches the Mac on reconnect.
                         prefs.setOfflineBuddy(id);
+                        return;
+                    }
+                }
+                if (action != null && action.startsWith("approve:")) {
+                    // Answered inside the layout: the overlay must not show it again.
+                    String id = action.substring(8, Math.max(8, action.lastIndexOf(':')));
+                    if (approvalView != null) {
+                        approvalView.answeredElsewhere(id);
+                    }
+                    if (debugApproval != null && debugApproval.id.equals(id)) {
+                        debugApproval = null;
+                        if (currentScene != null) {
+                            currentScene.approval = null;
+                        }
                         return;
                     }
                 }
@@ -1296,6 +1315,14 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         scenePager.goTo(key, true);
     }
 
+    /** Layouts that answer requests in their main card keep the full-screen overlay away. */
+    private void updateApprovalInline() {
+        if (approvalView == null || scenePager == null) {
+            return;
+        }
+        approvalView.setDeferred("hero".equals(scenePager.currentKey()) && scenePager.current() instanceof DeckPage);
+    }
+
     private void reportPage(String key) {
         if (syncClient != null && syncClient.isConnected() && !prefs.isGiftSealed()
                 && currentScene != null && !currentScene.offline && !TextUtils.isEmpty(key)) {
@@ -1746,6 +1773,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             roomPage = new RoomPage(this, store);
             gardenPage = new GardenPage(this, store);
             cockpitPage = new CockpitPage(this, store);
+            lanesPage = new LanesPage(this, store);
+            bentoPage = new BentoPage(this, store);
+            handPage = new HandPage(this, store);
+            lensPage = new LensPage(this, store);
             todayPage = new TodayPage(this, store);
             quotaPage = new QuotaPage(this, store);
             companionPage = new CompanionPage(this, store);
@@ -1790,6 +1821,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             keys.add("hero");
             pages.add(pageFor("hero"));
         }
+        if (scene.approval == null && debugApproval != null) {
+            scene.approval = debugApproval;
+        }
         for (ScenePage p : pages) {
             p.bind(scene, !first);
         }
@@ -1802,6 +1836,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             if (scene.approval == null && debugApproval != null) {
                 scene.approval = debugApproval;
             }
+            updateApprovalInline();
             approvalView.bind(scene);
             if (scene.approval != null) {
                 // Someone needs an answer: wake from the lamp and stay awake meanwhile.
@@ -1846,6 +1881,14 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                     return gardenPage;
                 case "cockpit":
                     return cockpitPage;
+                case "lanes":
+                    return lanesPage;
+                case "bento":
+                    return bentoPage;
+                case "hand":
+                    return handPage;
+                case "lens":
+                    return lensPage;
                 default:
                     return heroPage;
             }
@@ -2302,7 +2345,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             a.since = currentScene.nowSec(SystemClock.elapsedRealtime()) - 75;
             debugApproval = a;
             currentScene.approval = a;
-            approvalView.bind(currentScene);
+            if (!intent.hasExtra("hero")) {
+                return true; // re-apply, so a layout that shows requests itself picks it up
+            }
         }
         if (intent != null && intent.hasExtra("lamp")) {
             debugLamp = intent.getBooleanExtra("lamp", false);
@@ -2311,7 +2356,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             return false;
         }
         String k = intent.getStringExtra("hero");
-        debugHeroKind = k == null || k.isEmpty() ? null : k;
+        // Only real layouts; anything else (empty, a mangled shell argument) clears the override,
+        // so a test can never leave the hero slot stuck on a still picture.
+        debugHeroKind = k != null && java.util.Arrays.asList("focus", "flap", "terminal", "metro",
+                "board", "room", "garden", "cockpit", "lanes", "bento", "hand", "lens").contains(k) ? k : null;
         android.util.Log.i("LX04Hero", "debug hero = " + debugHeroKind);
         return true;
     }

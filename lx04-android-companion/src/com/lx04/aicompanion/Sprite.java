@@ -97,6 +97,11 @@ final class Sprite {
         return recorded;
     }
 
+    /** True when the recorded content is {@code contentKey} (no re-record needed). */
+    boolean isCurrent(long contentKey) {
+        return key == contentKey;
+    }
+
     void release() {
         layer.release();
         key = Long.MIN_VALUE;

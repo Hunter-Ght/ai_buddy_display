@@ -72,6 +72,15 @@ pub enum EInkTheme {
     Garden,
     /// 驾驶舱: quota gauges, agent lamps and real controls (sound, volume, 全部收下).
     Cockpit,
+    /// 主次赛道: the most important job owns a big lane (its car on a track, its quota as fuel);
+    /// two small lanes below; finished work parks in the ✓ pocket.
+    Lanes,
+    /// 自适应便当盒: compartments sized by urgency; the main one swells for a request.
+    Bento,
+    /// 手牌: the main job is the card in play, the rest a fanned hand, quotas as mana crystals.
+    Hand,
+    /// 放大镜列表: one column; the item in the middle is magnified, the rest shrink with distance.
+    Lens,
     /// Airport split-flap departures board.
     FlapBoard,
     /// Tokyo-night terminal: typed output, process pane, quota meters.
@@ -84,8 +93,12 @@ pub enum EInkTheme {
 
 impl EInkTheme {
     /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 10] = [
+    pub const ALL: [EInkTheme; 14] = [
         EInkTheme::FocusCard,
+        EInkTheme::Bento,
+        EInkTheme::Lens,
+        EInkTheme::Lanes,
+        EInkTheme::Hand,
         EInkTheme::Room,
         EInkTheme::Lulu,
         EInkTheme::Board,
@@ -96,7 +109,7 @@ impl EInkTheme {
         EInkTheme::Metro,
         EInkTheme::EditorialSwiss,
     ];
-    pub const FEATURED_COUNT: usize = 10;
+    pub const FEATURED_COUNT: usize = 14;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -127,6 +140,8 @@ impl EInkTheme {
             EInkTheme::Room => (0xF6, 0xEA, 0xDB),
             EInkTheme::Garden => (0xDD, 0xF3, 0xE8),
             EInkTheme::Cockpit => (0x16, 0x19, 0x1F),
+            EInkTheme::Lanes | EInkTheme::Bento | EInkTheme::Lens => (0xF1, 0xF2, 0xF5),
+            EInkTheme::Hand => (0xDC, 0xE8, 0xE2),
             EInkTheme::FlapBoard => (0x16, 0x18, 0x1D),
             EInkTheme::Terminal => (0x14, 0x17, 0x1C),
             EInkTheme::Metro => (0xFF, 0xFF, 0xFF),
@@ -144,6 +159,10 @@ impl EInkTheme {
             EInkTheme::Room => "伙伴小屋",
             EInkTheme::Garden => "任务花园",
             EInkTheme::Cockpit => "驾驶舱",
+            EInkTheme::Lanes => "主次赛道",
+            EInkTheme::Bento => "便当盒",
+            EInkTheme::Hand => "手牌",
+            EInkTheme::Lens => "放大镜",
             EInkTheme::EditorialSwiss => "瑞士极简杂志",
             EInkTheme::Terminal => "终端",
             EInkTheme::FlapBoard => "翻牌屏",
@@ -162,6 +181,10 @@ impl EInkTheme {
             EInkTheme::Room => "room",
             EInkTheme::Garden => "garden",
             EInkTheme::Cockpit => "cockpit",
+            EInkTheme::Lanes => "lanes",
+            EInkTheme::Bento => "bento",
+            EInkTheme::Hand => "hand",
+            EInkTheme::Lens => "lens",
             EInkTheme::EditorialSwiss => "editorial_swiss",
             EInkTheme::Terminal => "terminal",
             EInkTheme::FlapBoard => "flap_board",

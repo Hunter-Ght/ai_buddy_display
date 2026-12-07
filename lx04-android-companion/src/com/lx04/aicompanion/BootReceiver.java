@@ -21,6 +21,8 @@ public final class BootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)
                 || "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)) {
+            // AirPlay works without the screen app: the speaker is an AirPlay speaker from boot.
+            AirPlayService.start(context);
             PrefsStore prefs = new PrefsStore(context);
             if (prefs.isAutostartEnabled() || prefs.isGiftSealed()) {
                 Log.i(TAG, "Launching MainActivity on boot (autostart="

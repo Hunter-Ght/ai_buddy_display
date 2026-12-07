@@ -87,7 +87,9 @@ final class Sfx {
                 short[] pcm = render(kind, pitch);
                 t = new AudioTrack.Builder()
                         .setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                                // The speaker's one volume (XiaoAi's media volume, the buttons on
+                                // top) governs taps too, like everything else it plays.
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                 .build())
                         .setAudioFormat(new AudioFormat.Builder()
@@ -117,8 +119,11 @@ final class Sfx {
                 t.stop();
                 t.reloadStaticData();
             }
-            float g = Motion.clamp(volume / 100f, 0f, 1f);
-            t.setVolume(g * g);
+            // The level itself follows the speaker's volume; the Mac's sound setting (which pages
+            // pass at 55 %) only trims it, −9 dB at 0 to full at 55 %. Taps then sit about as loud
+            // as the music's average, a little under its peaks (squaring used to put them ~20 dB under).
+            float g = Motion.clamp(volume / 55f, 0f, 1f);
+            t.setVolume((float) Math.pow(10.0, -9.0 * (1.0 - g) / 20.0));
             t.play();
         } catch (Exception ignored) {
             // Audio is a nicety; never let it break the UI.

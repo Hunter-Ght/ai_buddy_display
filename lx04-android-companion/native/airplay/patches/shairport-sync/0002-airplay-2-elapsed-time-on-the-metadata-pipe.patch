@@ -1,0 +1,21 @@
+diff --git a/metadata/metadata_hub_handle_command_plist.c b/metadata/metadata_hub_handle_command_plist.c
+index ec03669..a764d5a 100644
+--- a/metadata/metadata_hub_handle_command_plist.c
++++ b/metadata/metadata_hub_handle_command_plist.c
+@@ -394,6 +394,16 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
+                       metadata_store.npi.elapsedTimeOnReceiptOfNowPlayingInfo.value =
+                           (uint64_t)elapsedTime;
+                       metadata_store.npi.elapsedTimeOnReceiptOfNowPlayingInfo.valid = 1;
++#ifdef CONFIG_METADATA_PIPE
++                      // 'aelp': AirPlay 2 elapsed time, for a reader of the pipe that shows a
++                      // progress bar (AirPlay 2 sends no 'prgr'): "elapsed ms/playback rate x1000",
++                      // valid at the moment the item is sent.
++                      char aelp[64];
++                      int aelp_length =
++                          snprintf(aelp, sizeof(aelp), "%" PRId64 "/%d", elapsedTime / 1000000,
++                                   (int)(playback_rate * 1000.0));
++                      send_metadata_to_pipe_queue('ssnc', 'aelp', aelp, aelp_length, NULL, 0);
++#endif
+                     }
+ #ifdef CONFIG_METADATA_PIPE
+                     send_metadata_to_pipe_queue('ssnc', 'mden', NULL, 0, NULL, 0);

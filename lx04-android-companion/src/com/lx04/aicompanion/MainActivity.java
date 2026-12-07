@@ -115,6 +115,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private HandPage handPage;
     private LensPage lensPage;
     private NightLamp nightLamp;
+    /** 正在播放: the AirPlay receiver's page, over the tasks while music plays. */
+    private NowPlayingView nowPlaying;
     private ApprovalView approvalView;
     /** Debug: a made-up request that stays until answered. */
     private Scene.Approval debugApproval;
@@ -298,6 +300,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
         lanDiscovery.start();
         syncClient.start();
+        AirPlayService.start(this);
         try {
             bleLink.setDeviceId(prefs.getDeviceId());
             bleLink.start();
@@ -507,6 +510,17 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             }
         });
         root.addView(scenePager, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 2c: AirPlay 正在播放 (above the tasks and the clock, under gifts and approvals)
+        nowPlaying = new NowPlayingView(this, new NowPlayingView.Host() {
+            @Override
+            public void onNowPlayingMode(boolean expanded) {
+                updateApprovalInline();
+                updatePrimaryLayerVisibility();
+            }
+        });
+        root.addView(nowPlaying, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Layer 3: Gift Unboxing View
@@ -1320,7 +1334,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (approvalView == null || scenePager == null) {
             return;
         }
-        approvalView.setDeferred("hero".equals(scenePager.currentKey()) && scenePager.current() instanceof DeckPage);
+        boolean music = nowPlaying != null && nowPlaying.isExpanded();
+        approvalView.setDeferred(!music && "hero".equals(scenePager.currentKey())
+                && scenePager.current() instanceof DeckPage);
     }
 
     private void reportPage(String key) {
@@ -1740,7 +1756,12 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (!pagerOn) {
             scenePager.setVisibility(View.GONE);
         }
-        scenePager.setRunning(pagerOn && !isPaused);
+        // 正在播放 covers the whole screen: the pages under it need not draw at all.
+        boolean covered = nowPlaying != null && nowPlaying.isExpanded() && !giftVisible;
+        if (covered && pagerOn) {
+            scenePager.setVisibility(View.INVISIBLE);
+        }
+        scenePager.setRunning(pagerOn && !isPaused && !covered);
     }
 
     // ==================== Layered Scene ====================
@@ -1829,6 +1850,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
         scenePager.setPages(keys, pages);
         currentScene = scene;
+        if (nowPlaying != null) {
+            nowPlaying.setScene(scene);
+        }
         if (nightLamp != null) {
             nightLamp.bind(scene);
         }
@@ -2333,6 +2357,44 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
     }
 
+    private static AirPlay.NowPlaying demoNowPlaying(String spec) {
+        AirPlay.NowPlaying n = AirPlay.now().copy();
+        if (spec == null || spec.isEmpty()) {
+            n.session = false;
+            n.playing = false;
+            n.endedAt = SystemClock.elapsedRealtime();
+            return n;
+        }
+        String[] p = spec.split("\\|", -1);
+        n.session = true;
+        n.playing = !spec.endsWith("|paused");
+        n.title = p[0];
+        n.artist = p.length > 1 ? p[1] : "";
+        n.album = p.length > 2 && !"paused".equals(p[2]) ? p[2] : "";
+        n.sender = "我的 iPhone";
+        n.canControl = true;
+        n.durationMs = 263000L;
+        n.positionMs = 71000L;
+        n.positionAt = SystemClock.elapsedRealtime();
+        if (n.art == null) {
+            Bitmap art = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(art);
+            android.graphics.Paint pa = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            pa.setShader(new android.graphics.LinearGradient(0, 0, 320, 320, 0xFF1F4E5F, 0xFFC8553D,
+                    android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, 320, 320, pa);
+            pa.setShader(null);
+            pa.setColor(0xFFF2D0A4);
+            c.drawCircle(210, 120, 58, pa);
+            pa.setColor(0xCC0B1E26);
+            c.drawRect(0, 230, 320, 320, pa);
+            n.art = art;
+            n.artColor = 0xFF6E5048;
+            n.artVersion++;
+        }
+        return n;
+    }
+
     private boolean readDebugHero(Intent intent) {
         if (intent != null && intent.hasExtra("approval") && currentScene != null && approvalView != null) {
             // Debug: a made-up request, to see the card (answers go nowhere useful).
@@ -2348,6 +2410,17 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             if (!intent.hasExtra("hero")) {
                 return true; // re-apply, so a layout that shows requests itself picks it up
             }
+        }
+        if (intent != null && intent.hasExtra("airplay_log")) {
+            // Debug: `--ei airplay_log 2` restarts the AirPlay engine with that log verbosity.
+            getSharedPreferences("airplay", MODE_PRIVATE).edit()
+                    .putInt("log_verbosity", intent.getIntExtra("airplay_log", 0)).commit();
+            stopService(new Intent(this, AirPlayService.class));
+            AirPlayService.start(this);
+        }
+        if (intent != null && intent.hasExtra("airplay_demo")) {
+            // Debug: `--es airplay_demo "歌名|歌手|专辑"` shows 正在播放 with made-up data ("" ends it).
+            AirPlay.publish(demoNowPlaying(intent.getStringExtra("airplay_demo")));
         }
         if (intent != null && intent.hasExtra("lamp")) {
             debugLamp = intent.getBooleanExtra("lamp", false);

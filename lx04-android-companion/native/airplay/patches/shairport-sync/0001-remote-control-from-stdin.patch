@@ -1,0 +1,167 @@
+diff --git a/Makefile.am b/Makefile.am
+index 242c7f6..6237650 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -49,6 +49,10 @@ if USE_REMOTE_CONTROL
+ shairport_sync_SOURCES +=   remote/remote.c
+ endif
+ 
++if USE_STDIN_REMOTE
++shairport_sync_SOURCES += remote/stdin_remote.c
++endif
++
+ if BUILD_FOR_DARWIN
+   AM_CXXFLAGS = -I/usr/local/include -Wno-multichar -Wall -Wextra -Wno-deprecated-declarations -pthread -DSYSCONFDIR=\"$(sysconfdir)\"
+   AM_CFLAGS = --include=config.h --include=utilities/debug.h -Wno-multichar -Wall -Wextra -Wno-deprecated-declarations -pthread -DSYSCONFDIR=\"$(sysconfdir)\"
+diff --git a/configure.ac b/configure.ac
+index ec87126..5a933ce 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -399,7 +399,14 @@ if test "x$with_mpris_interface" = "xyes" || test "x$with_dbus_interface" = "xye
+   AC_DEFINE([CONFIG_DACP_CLIENT], 1, [DACP client needed for extended metadata support.])
+ fi
+ AM_CONDITIONAL([USE_DACP_CLIENT], [test "x$REQUESTED_EXTENDED_METADATA_AND_REMOTE_CONTROL_SUPPORT" = "x1"])
+-AM_CONDITIONAL([USE_REMOTE_CONTROL], [test "x$REQUESTED_EXTENDED_METADATA_AND_REMOTE_CONTROL_SUPPORT" = "x1"])
++# Look for stdin-remote flag: AirPlay 2 remote control from commands on stdin
++AC_ARG_WITH(stdin-remote, [AS_HELP_STRING([--with-stdin-remote],[control the AirPlay 2 sender with commands read from stdin (needs --with-airplay-2 and --with-metadata)])])
++if test "x$with_stdin_remote" = "xyes" ; then
++  AS_IF([test "x$with_airplay_2" != "xyes"], [AC_MSG_ERROR([--with-stdin-remote needs --with-airplay-2])])
++  AC_DEFINE([CONFIG_STDIN_REMOTE], 1, [Remote control from stdin.])
++fi
++AM_CONDITIONAL([USE_STDIN_REMOTE], [test "x$with_stdin_remote" = "xyes"])
++AM_CONDITIONAL([USE_REMOTE_CONTROL], [test "x$REQUESTED_EXTENDED_METADATA_AND_REMOTE_CONTROL_SUPPORT" = "x1" || test "x$with_stdin_remote" = "xyes"])
+ 
+ 
+ if test "x$REQUESTED_EXTENDED_METADATA_AND_REMOTE_CONTROL_SUPPORT" = "x1" || test "x$with_metadata" = "xyes" || test "x$with_metadata_pipe" = "xyes" || test "x$with_metadata_multicast" = "xyes" ; then
+diff --git a/remote/stdin_remote.c b/remote/stdin_remote.c
+new file mode 100644
+index 0000000..d1430e9
+--- /dev/null
++++ b/remote/stdin_remote.c
+@@ -0,0 +1,90 @@
++/*
++ * Remote control from standard input. This file is part of the LX04 companion
++ * build of Shairport Sync; same terms as Shairport Sync's own files:
++ *
++ * Permission is hereby granted, free of charge, to any person
++ * obtaining a copy of this software and associated documentation
++ * files (the "Software"), to deal in the Software without
++ * restriction, including without limitation the rights to use,
++ * copy, modify, merge, publish, distribute, sublicense, and/or
++ * sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be
++ * included in all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
++ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
++ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
++ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
++ * OTHER DEALINGS IN THE SOFTWARE.
++ */
++
++// The app that starts Shairport Sync drives the AirPlay 2 sender through
++// these one-line commands on stdin (stdout carries the audio):
++//   play | pause | playpause | stop | next | previous | volup | voldown
++//   volume <airplay volume, -30.0 .. 0.0, or -144.0 for mute>
++//   disconnect
++// Classic AirPlay sessions are controlled by the app itself over DACP.
++// End of input ends the thread; nothing else changes.
++
++#include "remote/stdin_remote.h"
++#include "common.h"
++#include "remote/remote.h"
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static pthread_t stdin_remote_thread;
++
++static void handle(char *line) {
++  char *end = line + strlen(line);
++  while (end > line && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' '))
++    *--end = '\0';
++  if (strcmp(line, "play") == 0)
++    remote_simple_command(rcsc_play);
++  else if (strcmp(line, "pause") == 0)
++    remote_simple_command(rcsc_pause);
++  else if (strcmp(line, "playpause") == 0)
++    remote_simple_command(rcsc_play_pause);
++  else if (strcmp(line, "stop") == 0)
++    remote_simple_command(rcsc_stop);
++  else if (strcmp(line, "next") == 0)
++    remote_simple_command(rcsc_next_item);
++  else if (strcmp(line, "previous") == 0)
++    remote_simple_command(rcsc_previous_item);
++  else if (strcmp(line, "volup") == 0)
++    remote_simple_command(rcsc_volume_up);
++  else if (strcmp(line, "voldown") == 0)
++    remote_simple_command(rcsc_volume_down);
++  else if (strcmp(line, "disconnect") == 0)
++    remote_simple_command(rcsc_disconnect);
++  else if (strncmp(line, "volume ", 7) == 0) {
++    double volume = strtod(line + 7, NULL);
++    if (volume < -144.0)
++      volume = -144.0;
++    if (volume > 0.0)
++      volume = 0.0;
++    remote_set_airplay_volume(volume);
++  } else if (*line != '\0')
++    debug(1, "stdin remote: unknown command \"%s\".", line);
++}
++
++static void *stdin_remote_loop(__attribute__((unused)) void *arg) {
++  char line[128];
++  while (fgets(line, sizeof(line), stdin) != NULL)
++    handle(line);
++  debug(1, "stdin remote: end of input.");
++  return NULL;
++}
++
++void stdin_remote_start(void) {
++  if (pthread_create(&stdin_remote_thread, NULL, stdin_remote_loop, NULL) == 0)
++    pthread_detach(stdin_remote_thread);
++  else
++    warn("stdin remote: could not start its thread.");
++}
+diff --git a/remote/stdin_remote.h b/remote/stdin_remote.h
+new file mode 100644
+index 0000000..cf307e0
+--- /dev/null
++++ b/remote/stdin_remote.h
+@@ -0,0 +1,4 @@
++#pragma once
++
++// Starts a thread reading remote-control commands from stdin (see stdin_remote.c).
++void stdin_remote_start(void);
+diff --git a/shairport.c b/shairport.c
+index a9cf7fb..353aa20 100644
+--- a/shairport.c
++++ b/shairport.c
+@@ -104,6 +104,10 @@
+ #include "dbus/dbus-service.h"
+ #endif
+ 
++#ifdef CONFIG_STDIN_REMOTE
++#include "remote/stdin_remote.h"
++#endif
++
+ #ifdef CONFIG_MQTT
+ #include "mqtt.h"
+ #endif
+@@ -3754,6 +3758,10 @@ int main(int argc, char **argv) {
+   metadata_hub_init();
+ #endif
+ 
++#ifdef CONFIG_STDIN_REMOTE
++  stdin_remote_start();
++#endif
++
+ #ifdef CONFIG_DACP_CLIENT
+   // debug(1, "Requesting DACP Monitor");
+   dacp_monitor_start();

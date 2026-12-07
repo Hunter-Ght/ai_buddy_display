@@ -104,6 +104,12 @@ done < <(find "$CLASSES_DIR" -name "*.class" -print0)
 
 echo "==> [6/7] Packaging, zipaligning, and signing APK..."
 (cd "$DEX_DIR" && zip -q -u "$BUILD_DIR/app-unsigned-unaligned.apk" classes.dex)
+# Native executables (the AirPlay engine, see native/airplay): installed into nativeLibraryDir.
+if compgen -G "$SCRIPT_DIR/jniLibs/armeabi-v7a/*.so" > /dev/null; then
+    mkdir -p "$BUILD_DIR/apkroot/lib/armeabi-v7a"
+    cp "$SCRIPT_DIR"/jniLibs/armeabi-v7a/*.so "$BUILD_DIR/apkroot/lib/armeabi-v7a/"
+    (cd "$BUILD_DIR/apkroot" && zip -q -r -9 "$BUILD_DIR/app-unsigned-unaligned.apk" lib)
+fi
 "$ZIPALIGN" -f -p 4 "$BUILD_DIR/app-unsigned-unaligned.apk" "$BUILD_DIR/app-unsigned-aligned.apk"
 "$APKSIGNER" sign \
     --ks "$KEYSTORE" \

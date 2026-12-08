@@ -808,8 +808,9 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
     }
 
     long idleFrameMs() {
-        // 30 fps idle: every block is a GPU sprite, a frame is a few blits plus the buddy.
-        return 33L;
+        // Every block is a GPU sprite, a frame is a few blits plus the buddy: 30 fps, or 20 while
+        // only the buddy's slow breathing moves (the gliding progress glints need 30).
+        return actor.calm() && !glintBarOn && !glintStepOn ? 50L : 33L;
     }
 
     // ---- drawing ----------------------------------------------------------------------------

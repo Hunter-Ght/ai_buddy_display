@@ -96,7 +96,8 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
     }
 
     long idleFrameMs() {
-        return 33L; // idle breathing at 30 fps (static parts are a GPU layer)
+        // Breathing at 30 fps, or 20 when it is the slow idle kind (static parts are a GPU layer).
+        return actor.calm() ? 50L : 33L;
     }
 
     private String pick(String[] pool) {

@@ -336,6 +336,16 @@ final class CharacterActor {
         }
     }
 
+    /**
+     * Only the slow rhythm is playing (idle, done, error, asleep; nobody touching it): its breath
+     * and sway move a few tenths of a pixel per frame even at 20 fps, so pages can redraw at 20
+     * instead of 30 without any visible change. Working, waiting and handling keep 30 or more.
+     */
+    boolean calm() {
+        return !petting && !carrying && !falling
+                && (sleeping || "idle".equals(state) || "done".equals(state) || "error".equals(state));
+    }
+
     boolean isSleeping() {
         return sleeping;
     }

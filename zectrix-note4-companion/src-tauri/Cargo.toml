@@ -22,8 +22,8 @@ required-features = ["preview"]
 
 [features]
 preview = []
-# 挚友's gift edition (see src/edition.rs).
-edition-friend = []
+# A gift edition whose name and music come from the build environment (see src/edition.rs).
+gift-edition = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

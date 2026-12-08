@@ -48,7 +48,7 @@ final class GiftStage extends View {
     private static final float W = 800f, H = 480f;
 
     // Opening timeline, ms after the tap. Bulbs and the star land on beats of the opening music
-    // (a song: first note 0.23 s, half beat 0.418 s); the rest follows from them.
+    // (a ~72 bpm ballad: first note 0.23 s, half beat 0.418 s); the rest follows from them.
     private static final long BOW_POP_AT = 110L, BOW_POP_MS = 640L;
     private static final long DOOR_AT = 380L, DOOR_MS = 950L;
     private static final long BULB_AT = 1070L, BULB_STEP = 418L;

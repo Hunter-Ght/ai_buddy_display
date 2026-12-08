@@ -16,19 +16,31 @@ PRODUCT="$(node -p "require('./src-tauri/tauri.conf.json').productName")"
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 APP_PATH="$BUNDLE_DIR/macos/$PRODUCT.app"
 DMG_DIR="$BUNDLE_DIR/dmg"
-# EDITION=friend builds 挚友's gift edition (see src-tauri/src/edition.rs); default: general.
+# EDITION=<name> builds a gift edition from the git-ignored private/editions/<name>/edition.env
+# (see src-tauri/src/edition.rs); default: general. The file sets, in shell syntax:
+#   GIFT_TITLE="致 某某"           card title
+#   MUSIC_FILE=song_15s.mp3        15 s opening music, next to edition.env
+#   MUSIC_TITLE="歌名"  MUSIC_SUBTITLE="一行说明"  DMG_SUFFIX="_某某定制版"
 EDITION="${EDITION:-general}"
 CARGO_FEATURES=()
 DMG_SUFFIX=""
-case "$EDITION" in
-  general) ;;
-  friend)
-    export VITE_EDITION=friend
-    CARGO_FEATURES=(--features edition-friend)
-    DMG_SUFFIX="_挚友定制版"
-    ;;
-  *) echo "❌ Unknown EDITION: $EDITION (general | friend)"; exit 1 ;;
-esac
+if [[ "$EDITION" != "general" ]]; then
+  EDITION_DIR="$REPO_ROOT/private/editions/$EDITION"
+  if [[ ! -f "$EDITION_DIR/edition.env" ]]; then
+    echo "❌ Unknown EDITION: $EDITION (no $EDITION_DIR/edition.env)"; exit 1
+  fi
+  # shellcheck disable=SC1091
+  source "$EDITION_DIR/edition.env"
+  export GIFT_EDITION_ID="$EDITION"
+  export GIFT_EDITION_TITLE="$GIFT_TITLE"
+  export GIFT_EDITION_MUSIC_FILE="$EDITION_DIR/$MUSIC_FILE"
+  export GIFT_EDITION_MUSIC_TITLE="$MUSIC_TITLE"
+  export GIFT_EDITION_MUSIC_SUBTITLE="${MUSIC_SUBTITLE:-}"
+  export VITE_GIFT_TITLE="$GIFT_TITLE"
+  [[ -f "$GIFT_EDITION_MUSIC_FILE" ]] || { echo "❌ Missing $GIFT_EDITION_MUSIC_FILE"; exit 1; }
+  CARGO_FEATURES=(--features gift-edition)
+  DMG_SUFFIX="${DMG_SUFFIX:-_$EDITION}"
+fi
 echo "==> Edition: $EDITION"
 DMG_PATH="$DMG_DIR/${PRODUCT}_${VERSION}_aarch64${DMG_SUFFIX}.dmg"
 

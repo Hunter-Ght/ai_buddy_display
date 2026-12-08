@@ -1,3 +1,6 @@
+# --- Private, never committed: gift editions (names, music) and local secrets ---
+/private/
+
 # --- OS / editor ---
 .DS_Store
 .vscode/

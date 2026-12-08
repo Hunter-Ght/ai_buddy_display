@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-SDK_ROOT="${ANDROID_SDK_ROOT:-/Users/me/Library/Android/sdk}"
+SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
 BUILD_TOOLS="$SDK_ROOT/build-tools/34.0.0"
 ANDROID_JAR="$SDK_ROOT/platforms/android-35/android.jar"
 
@@ -17,7 +17,24 @@ KEYTOOL="${KEYTOOL:-/usr/bin/keytool}"
 
 KEYSTORE="$SCRIPT_DIR/lx04-release.keystore"
 KEY_ALIAS="lx04companion"
-KEY_PASS="<redacted>"
+# The signing password never lives in the repository: LX04_KEY_PASS from the environment, else
+# from the git-ignored private/signing.env (made with a random password with a new keystore).
+SIGNING_ENV="$REPO_ROOT/private/signing.env"
+if [[ -z "${LX04_KEY_PASS:-}" && -f "$SIGNING_ENV" ]]; then
+    # shellcheck disable=SC1090
+    source "$SIGNING_ENV"
+fi
+if [[ -z "${LX04_KEY_PASS:-}" ]]; then
+    if [[ -f "$KEYSTORE" ]]; then
+        echo "ERROR: set LX04_KEY_PASS (or put it in $SIGNING_ENV) for $KEYSTORE" >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$SIGNING_ENV")"
+    LX04_KEY_PASS="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+    printf 'LX04_KEY_PASS=%s\n' "$LX04_KEY_PASS" > "$SIGNING_ENV"
+    chmod 600 "$SIGNING_ENV"
+fi
+KEY_PASS="$LX04_KEY_PASS"
 
 BUILD_DIR="$SCRIPT_DIR/build"
 FINAL_APK="$BUILD_DIR/lx04-companion.apk"

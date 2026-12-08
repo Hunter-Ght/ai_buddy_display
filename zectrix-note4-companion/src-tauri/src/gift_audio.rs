@@ -24,9 +24,9 @@ static MP3_WINTER_AURORA: &[u8] = include_bytes!("../assets/audio/winter_aurora_
 static MP3_SILK_HORIZON: &[u8] = include_bytes!("../assets/audio/silk_horizon_15s.mp3");
 static MP3_ZEN_MIST: &[u8] = include_bytes!("../assets/audio/zen_mist_15s.mp3");
 static MP3_GLASS_GARDEN: &[u8] = include_bytes!("../assets/audio/glass_garden_15s.mp3");
-/// a song, its first 15 s: only in 挚友's gift edition.
-#[cfg(feature = "edition-friend")]
-static MP3_GIFTSONG: &[u8] = include_bytes!("../assets/audio/friend/giftsong_15s.mp3");
+/// A gift edition's own opening music (see edition.rs); never in the general build.
+#[cfg(feature = "gift-edition")]
+static MP3_EDITION: &[u8] = include_bytes!(env!("GIFT_EDITION_MUSIC_FILE"));
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GiftMusicTrackInfo {
@@ -59,14 +59,14 @@ pub struct PreparedCustomAudio {
 pub fn builtin_tracks() -> Vec<GiftMusicTrackInfo> {
     #[allow(unused_mut)] // only the gift edition adds its own track first
     let mut tracks = Vec::new();
-    #[cfg(feature = "edition-friend")]
+    #[cfg(feature = "gift-edition")]
     tracks.push(GiftMusicTrackInfo {
-        id: "giftsong_15s".into(),
-        title: "a song".into(),
-        subtitle: "a song前奏 · 给挚友的开箱音乐".into(),
+        id: "edition_15s".into(),
+        title: env!("GIFT_EDITION_MUSIC_TITLE").into(),
+        subtitle: env!("GIFT_EDITION_MUSIC_SUBTITLE").into(),
         tag: "专属 · 15s".into(),
         duration_secs: 15.0,
-        size_bytes: MP3_GIFTSONG.len(),
+        size_bytes: MP3_EDITION.len(),
     });
     tracks.extend(vec![
         GiftMusicTrackInfo {
@@ -129,8 +129,8 @@ pub fn builtin_track_bytes(id: &str) -> Option<&'static [u8]> {
         "silk_horizon_15s" => Some(MP3_SILK_HORIZON),
         "zen_mist_15s" => Some(MP3_ZEN_MIST),
         "glass_garden_15s" => Some(MP3_GLASS_GARDEN),
-        #[cfg(feature = "edition-friend")]
-        "giftsong_15s" => Some(MP3_GIFTSONG),
+        #[cfg(feature = "gift-edition")]
+        "edition_15s" => Some(MP3_EDITION),
         _ => None,
     }
 }
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn builtin_catalog_has_every_track_with_the_edition_default_first() {
         let tracks = builtin_tracks();
-        assert_eq!(tracks.len(), if cfg!(feature = "edition-friend") { 7 } else { 6 });
+        assert_eq!(tracks.len(), if cfg!(feature = "gift-edition") { 7 } else { 6 });
         assert_eq!(tracks[0].id, DEFAULT_GIFT_MUSIC_ID);
         for t in &tracks {
             let bytes = builtin_track_bytes(&t.id).expect("embedded bytes");

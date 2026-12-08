@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(request_time_ms("01a24196f8b87d4c98655e2c162cf177"), Some(1_796_396_742_840));
         assert_eq!(request_time_ms("zz"), None);
 
-        assert_eq!(workspace_of("/Users/me/WorkBuddy/2026-12-04-22-56-28"), "WorkBuddy");
-        assert_eq!(workspace_of("/Users/me/Downloads/g1-acq-main"), "g1-acq-main");
+        assert_eq!(workspace_of("/Users/alice/WorkBuddy/2026-12-04-22-56-28"), "WorkBuddy");
+        assert_eq!(workspace_of("/Users/alice/Downloads/g1-acq-main"), "g1-acq-main");
     }
 }

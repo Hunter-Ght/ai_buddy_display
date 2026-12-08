@@ -1,4 +1,4 @@
-package com.lx04.aicompanion;
+package com.lx04.airplay;
 
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -29,8 +29,8 @@ final class AirPlayOutput {
     static final int RATE = 48000;
     /** How long before it is heard Shairport hands over a frame (its desired buffer length). */
     static final int LEAD_MS = 300;
-    /** Largest correction: ±0.25 %, about 4 cents, far below hearing. */
-    private static final double MAX_PPM = 2500.0;
+    /** Largest steady correction: ±0.4 %, about 7 cents, below hearing. */
+    private static final double MAX_PPM = 4000.0;
 
     private final String tag;
     private AudioTrack track;
@@ -39,7 +39,6 @@ final class AirPlayOutput {
     private long written;
     private int targetFrames;
     private int lowFrames;
-    private double queueEma = -1;
     private double integral;
     private double step = 1.0;
     private long lastAdjustNs;
@@ -85,7 +84,15 @@ final class AirPlayOutput {
                 return;
             }
         }
-        int n = resample(pcm, frames);
+        int skip = 0;
+        if (trimFrames > 0) {
+            skip = Math.min(trimFrames, frames);
+            trimFrames -= skip;
+            if (skip == frames) {
+                return;
+            }
+        }
+        int n = resample(pcm, skip, frames - skip);
         int off = 0;
         while (off < n * 2) {
             int w = t.write(out, off, n * 2 - off);
@@ -99,7 +106,7 @@ final class AirPlayOutput {
     }
 
     /** Fills {@link #out} with the chunk resampled by {@link #step}; returns output frames. */
-    private int resample(byte[] pcm, int frames) {
+    private int resample(byte[] pcm, int from, int frames) {
         int total = frames + HIST;
         if (inL.length < total) {
             inL = new float[total];
@@ -108,7 +115,7 @@ final class AirPlayOutput {
         System.arraycopy(histL, 0, inL, 0, HIST);
         System.arraycopy(histR, 0, inR, 0, HIST);
         for (int i = 0; i < frames; i++) {
-            int b = i * 4;
+            int b = (from + i) * 4;
             inL[HIST + i] = (short) ((pcm[b] & 0xFF) | (pcm[b + 1] << 8));
             inR[HIST + i] = (short) ((pcm[b + 2] & 0xFF) | (pcm[b + 3] << 8));
         }
@@ -191,16 +198,27 @@ final class AirPlayOutput {
         return (short) (v > 32767f ? 32767 : v < -32768f ? -32768 : Math.round(v));
     }
 
-    /** Start when full enough; pause on underrun; nudge the ratio to hold the target. */
+    /**
+     * Start when full enough; pause on underrun; nudge the ratio so each frame is heard exactly
+     * {@link #LEAD_MS} after Shairport hands it over.
+     *
+     * <p>The lateness is read off the track's own timestamp (which frame the DAC is playing right
+     * now), so it holds whatever the mixer and HAL add below the track. A lump of extra sound
+     * (Shairport refilling after a gap) is cut out at once rather than drained at 0.4 %, which
+     * took minutes and left the sound a third of a second behind the sender's lyrics.
+     */
     private void steer(AudioTrack t) {
         long head = t.getPlaybackHeadPosition() & 0xFFFFFFFFL;
         long queued = written - head;
+        long now = System.nanoTime();
         if (!started) {
             if (queued >= targetFrames) {
                 t.play();
                 started = true;
-                queueEma = queued;
-                lastAdjustNs = System.nanoTime();
+                startedAtNs = now;
+                lateEma = Double.NaN;
+                lastAdjustNs = now;
+                excessSinceNs = 0L;
             }
             return;
         }
@@ -211,18 +229,68 @@ final class AirPlayOutput {
             underruns++;
             return;
         }
-        long now = System.nanoTime();
+        double late; // frames: how much later than due the frame just written will be heard
+        if (now - startedAtNs > 300_000_000L && t.getTimestamp(stamp) && stamp.nanoTime > startedAtNs
+                && now - stamp.nanoTime < 1_000_000_000L) {
+            double untilHeard = (written - stamp.framePosition) - (now - stamp.nanoTime) * (RATE / 1e9);
+            late = untilHeard - LEAD_MS * RATE / 1000.0;
+            measureDac(stamp.framePosition, stamp.nanoTime);
+        } else {
+            late = queued - targetFrames;
+        }
         double dt = Math.min(0.2, (now - lastAdjustNs) / 1e9);
         lastAdjustNs = now;
-        // The mixer takes ~21 ms bursts: smooth over about two seconds.
-        queueEma += (queued - queueEma) * Math.min(1.0, dt / 2.0);
-        double error = queueEma - targetFrames; // frames; positive = too much queued
-        integral = Math.max(-MAX_PPM / 0.02, Math.min(MAX_PPM / 0.02, integral + error * dt));
+        // The mixer takes ~21 ms bursts: smooth over about a second.
+        lateEma = Double.isNaN(lateEma) ? late : lateEma + (late - lateEma) * Math.min(1.0, dt);
+        if (lateEma > RATE * TRIM_MS / 1000) {
+            if (excessSinceNs == 0L) {
+                excessSinceNs = now;
+            } else if (now - excessSinceNs > 1_000_000_000L) {
+                trimFrames = (int) lateEma;
+                Log.i(tag, "output " + trimFrames * 1000 / RATE + " ms behind: cut");
+                lateEma = 0;
+                excessSinceNs = 0L;
+                return;
+            }
+        } else {
+            excessSinceNs = 0L;
+        }
+        integral = Math.max(-MAX_PPM / 0.02, Math.min(MAX_PPM / 0.02, integral + lateEma * dt));
         // Halve an error in ~10 s; the integral learns the crystals' steady difference.
-        double ppm = error * 2.0 + integral * 0.02;
+        double ppm = lateEma * 2.0 + integral * 0.02;
         ppm = Math.max(-MAX_PPM, Math.min(MAX_PPM, ppm));
         step = 1.0 + ppm * 1e-6;
+        if (Log.isLoggable(tag, Log.DEBUG) && now - lastReportNs > 5_000_000_000L) {
+            lastReportNs = now;
+            Log.d(tag, String.format(java.util.Locale.US,
+                    "output %+.0f ms late (queue %d ms), %.0f ppm, DAC %+.0f ppm",
+                    lateEma * 1000 / RATE, queued * 1000 / RATE, ppm, dacPpm));
+        }
     }
+
+    /** The DAC's rate against the system clock, over 10 s windows (for the log). */
+    private void measureDac(long frames, long ns) {
+        if (dacFrames0 < 0 || frames < dacFrames0 || ns - dacNs0 > 60_000_000_000L) {
+            dacFrames0 = frames;
+            dacNs0 = ns;
+        } else if (ns - dacNs0 > 10_000_000_000L) {
+            dacPpm = ((frames - dacFrames0) * 1e9 / (ns - dacNs0) / RATE - 1.0) * 1e6;
+            dacFrames0 = frames;
+            dacNs0 = ns;
+        }
+    }
+
+    private final android.media.AudioTimestamp stamp = new android.media.AudioTimestamp();
+    /** Cut this much sound off the front of the next writes. */
+    private int trimFrames;
+    /** Lateness beyond this, held for a second, is cut rather than steered away. */
+    private static final int TRIM_MS = 60;
+    private long startedAtNs;
+    private long excessSinceNs;
+    private double lateEma = Double.NaN;
+    private long dacFrames0 = -1, dacNs0;
+    private double dacPpm;
+    private long lastReportNs;
 
     private synchronized AudioTrack open() {
         if (track != null) {
@@ -257,7 +325,9 @@ final class AirPlayOutput {
             lowFrames = RATE / 100;
             written = 0L;
             started = false;
-            queueEma = -1;
+            lateEma = Double.NaN;
+            trimFrames = 0;
+            dacFrames0 = -1;
             integral = 0;
             step = 1.0;
             phase = 0.0;

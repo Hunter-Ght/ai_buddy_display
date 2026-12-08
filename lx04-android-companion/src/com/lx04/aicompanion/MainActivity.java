@@ -300,7 +300,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
         lanDiscovery.start();
         syncClient.start();
-        AirPlayService.start(this);
+        AirPlayLink.start(this);
         try {
             bleLink.setDeviceId(prefs.getDeviceId());
             bleLink.start();
@@ -2413,10 +2413,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
         if (intent != null && intent.hasExtra("airplay_log")) {
             // Debug: `--ei airplay_log 2` restarts the AirPlay engine with that log verbosity.
-            getSharedPreferences("airplay", MODE_PRIVATE).edit()
-                    .putInt("log_verbosity", intent.getIntExtra("airplay_log", 0)).commit();
-            stopService(new Intent(this, AirPlayService.class));
-            AirPlayService.start(this);
+            Bundle b = new Bundle();
+            b.putInt("log_verbosity", intent.getIntExtra("airplay_log", 0));
+            AirPlayLink.start(this, b);
         }
         if (intent != null && intent.hasExtra("airplay_demo")) {
             // Debug: `--es airplay_demo "歌名|歌手|专辑"` shows 正在播放 with made-up data ("" ends it).

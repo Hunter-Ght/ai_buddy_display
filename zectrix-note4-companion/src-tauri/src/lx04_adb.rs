@@ -9,6 +9,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub const LX04_PACKAGE: &str = "com.lx04.aicompanion";
+/// The AirPlay receiver, its own package so XiaoAi's 「退下」 (which force-stops the app on
+/// screen) does not stop the music.
+pub const LX04_AIRPLAY_PACKAGE: &str = "com.lx04.airplay";
 pub const LX04_ACTIVITY: &str = "com.lx04.aicompanion/.MainActivity";
 pub const LX04_SYNC_PORT: u16 = 47891;
 
@@ -101,17 +104,26 @@ pub fn find_adb_binary(resource_dir: Option<&Path>) -> Option<PathBuf> {
 
 /// Locates the bundled `lx04-companion.apk` shipped inside `.app/Contents/Resources` or dev workspace.
 pub fn find_bundled_apk(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    find_bundled_named(resource_dir, "lx04-companion.apk")
+}
+
+/// Locates the bundled `lx04-airplay.apk` (the AirPlay receiver), next to the companion APK.
+pub fn find_bundled_airplay_apk(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    find_bundled_named(resource_dir, "lx04-airplay.apk")
+}
+
+fn find_bundled_named(resource_dir: Option<&Path>, file: &str) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Some(res) = resource_dir {
-        candidates.push(res.join("assets/apk/lx04-companion.apk"));
-        candidates.push(res.join("apk/lx04-companion.apk"));
-        candidates.push(res.join("lx04-companion.apk"));
+        candidates.push(res.join("assets/apk").join(file));
+        candidates.push(res.join("apk").join(file));
+        candidates.push(res.join(file));
     }
 
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    candidates.push(manifest_dir.join("assets/apk/lx04-companion.apk"));
-    candidates.push(manifest_dir.join("../../lx04-android-companion/build/lx04-companion.apk"));
+    candidates.push(manifest_dir.join("assets/apk").join(file));
+    candidates.push(manifest_dir.join("../../lx04-android-companion/build").join(file));
 
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -507,6 +519,27 @@ where
             })?,
     };
 
+    // The AirPlay receiver first: the companion starts it as soon as it runs.
+    if let Some(airplay) = find_bundled_airplay_apk(resource_dir) {
+        emit("install", 38, "正在安装 AirPlay 音箱服务…");
+        let airplay_str = airplay.to_string_lossy().to_string();
+        let out = run_adb_with_timeout(
+            &adb,
+            &["-s", &target_serial, "install", "-r", "-d", &airplay_str],
+            Duration::from_secs(60),
+        )?;
+        if !out.contains("Success") {
+            let retry = run_adb_with_timeout(
+                &adb,
+                &["-s", &target_serial, "install", "-r", &airplay_str],
+                Duration::from_secs(60),
+            )?;
+            if !retry.contains("Success") {
+                bail!("AirPlay APK 安装未返回 Success: {}", retry.trim());
+            }
+        }
+    }
+
     emit(
         "install",
         45,
@@ -569,6 +602,33 @@ where
             "deviceidle",
             "whitelist",
             &format!("+{LX04_PACKAGE}"),
+        ],
+        Duration::from_secs(4),
+    );
+    let _ = run_adb_with_timeout(
+        &adb,
+        &[
+            "-s",
+            &target_serial,
+            "shell",
+            "dumpsys",
+            "deviceidle",
+            "whitelist",
+            &format!("+{LX04_AIRPLAY_PACKAGE}"),
+        ],
+        Duration::from_secs(4),
+    );
+    let _ = run_adb_with_timeout(
+        &adb,
+        &[
+            "-s",
+            &target_serial,
+            "shell",
+            "appops",
+            "set",
+            LX04_AIRPLAY_PACKAGE,
+            "RUN_IN_BACKGROUND",
+            "allow",
         ],
         Duration::from_secs(4),
     );

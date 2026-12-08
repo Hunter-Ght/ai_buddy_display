@@ -8,8 +8,8 @@ import android.os.SystemClock;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * What the AirPlay receiver is playing, shared between {@link AirPlayService} (which fills it)
- * and the screen (which shows it). Listeners are called on the main thread.
+ * What the AirPlay receiver is playing, mirrored from its own app by {@link AirPlayLink}, for the
+ * screen (which shows it). Listeners are called on the main thread.
  */
 final class AirPlay {
     /** Immutable snapshot; a new one is published on every change. */

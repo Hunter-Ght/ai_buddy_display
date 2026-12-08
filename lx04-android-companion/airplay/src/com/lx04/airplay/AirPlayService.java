@@ -1,4 +1,4 @@
-package com.lx04.aicompanion;
+package com.lx04.airplay;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -97,20 +97,170 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
     private String activeRemote = "";
     private String clientIp = "";
 
-    static void start(Context context) {
-        if (!context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("enabled", true)) {
-            return;
+    // ---- the companion app (another package: XiaoAi force-stops whatever app is on screen
+    // when told 「退下」, and the music must not go with it) --------------------------------
+
+    /** Client → service: register {@code replyTo} for state. */
+    static final int MSG_REGISTER = 1;
+    static final int MSG_UNREGISTER = 2;
+    /** Client → service: {@code data.cmd} for the sender ("next", "pause", ...). */
+    static final int MSG_COMMAND = 3;
+    /** Service → client: the now-playing state ({@link #toBundle}). */
+    static final int MSG_STATE = 4;
+
+    /** Main thread only. */
+    private final java.util.ArrayList<android.os.Messenger> clients = new java.util.ArrayList<>();
+    /** The art version each client already holds (art crosses only when it changes). */
+    private final java.util.ArrayList<Integer> clientArt = new java.util.ArrayList<>();
+
+    private final android.os.Messenger messenger = new android.os.Messenger(
+            new Handler(android.os.Looper.getMainLooper()) {
+                @Override
+                public void handleMessage(android.os.Message m) {
+                    switch (m.what) {
+                        case MSG_REGISTER:
+                            if (m.replyTo != null && !clients.contains(m.replyTo)) {
+                                clients.add(m.replyTo);
+                                clientArt.add(-1);
+                                sendState(clients.size() - 1, AirPlay.now());
+                                watchCompanion(m.replyTo);
+                            }
+                            break;
+                        case MSG_UNREGISTER: {
+                            int i = clients.indexOf(m.replyTo);
+                            if (i >= 0) {
+                                clients.remove(i);
+                                clientArt.remove(i);
+                            }
+                            break;
+                        }
+                        case MSG_COMMAND: {
+                            String cmd = m.getData().getString("cmd");
+                            if (cmd != null) {
+                                AirPlay.command(cmd);
+                            }
+                            break;
+                        }
+                        default:
+                            super.handleMessage(m);
+                    }
+                }
+            });
+
+    private final AirPlay.Listener forward = new AirPlay.Listener() {
+        @Override
+        public void onNowPlaying(AirPlay.NowPlaying np) {
+            for (int i = clients.size() - 1; i >= 0; i--) {
+                sendState(i, np);
+            }
         }
+    };
+
+    // ---- bringing the companion back -------------------------------------------------------
+
+    private static final android.content.ComponentName COMPANION = new android.content.ComponentName(
+            "com.lx04.aicompanion", "com.lx04.aicompanion.MainActivity");
+    private final java.util.ArrayDeque<Long> relaunches = new java.util.ArrayDeque<>();
+    /** This time round, the companion was started from here. Main thread. */
+    private boolean broughtBack;
+
+    /**
+     * 「退下」 force-stops the companion and XiaoAi goes to its own home or lock screen: the speaker
+     * screen is the companion, so put it back (twice, in case XiaoAi's screen lands after ours).
+     */
+    private void watchCompanion(final android.os.Messenger client) {
         try {
-            context.startService(new Intent(context, AirPlayService.class));
-        } catch (RuntimeException e) {
-            Log.w(TAG, "could not start the AirPlay receiver", e);
+            client.getBinder().linkToDeath(new IBinder.DeathRecipient() {
+                @Override
+                public void binderDied() {
+                    Handler main = new Handler(android.os.Looper.getMainLooper());
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            int i = clients.indexOf(client);
+                            if (i >= 0) {
+                                clients.remove(i);
+                                clientArt.remove(i);
+                            }
+                            broughtBack = false;
+                        }
+                    });
+                    main.postDelayed(relaunchCompanion, 2500L);
+                    main.postDelayed(relaunchCompanion, 7000L);
+                }
+            }, 0);
+        } catch (android.os.RemoteException e) {
+            // already gone
         }
+    }
+
+    private final Runnable relaunchCompanion = new Runnable() {
+        @Override
+        public void run() {
+            if (stopping || (!clients.isEmpty() && !broughtBack)) {
+                return; // it came back by itself (the second call re-fronts one we started)
+            }
+            long now = SystemClock.elapsedRealtime();
+            while (!relaunches.isEmpty() && now - relaunches.peekFirst() > 60000L) {
+                relaunches.pollFirst();
+            }
+            if (relaunches.size() >= 4) {
+                return; // it keeps dying: leave it
+            }
+            relaunches.addLast(now);
+            broughtBack = true;
+            try {
+                startActivity(new Intent().setComponent(COMPANION)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Log.i(TAG, "companion stopped: brought it back");
+            } catch (RuntimeException e) {
+                Log.w(TAG, "could not bring the companion back: " + e);
+            }
+        }
+    };
+
+    private void sendState(int i, AirPlay.NowPlaying np) {
+        boolean withArt = clientArt.get(i) != np.artVersion;
+        android.os.Message m = android.os.Message.obtain(null, MSG_STATE);
+        m.setData(toBundle(np, withArt));
+        try {
+            clients.get(i).send(m);
+            if (withArt) {
+                clientArt.set(i, np.artVersion);
+            }
+        } catch (android.os.RemoteException e) {
+            clients.remove(i); // the companion died (or was force-stopped): it registers again
+            clientArt.remove(i);
+        }
+    }
+
+    static android.os.Bundle toBundle(AirPlay.NowPlaying n, boolean withArt) {
+        android.os.Bundle b = new android.os.Bundle();
+        b.putBoolean("session", n.session);
+        b.putBoolean("playing", n.playing);
+        b.putString("title", n.title);
+        b.putString("artist", n.artist);
+        b.putString("album", n.album);
+        b.putInt("artVersion", n.artVersion);
+        b.putInt("artColor", n.artColor);
+        b.putBoolean("hasArt", withArt);
+        if (withArt) {
+            b.putParcelable("art", n.art);
+        }
+        b.putLong("durationMs", n.durationMs);
+        b.putLong("positionMs", n.positionMs);
+        b.putLong("positionAt", n.positionAt); // elapsedRealtime: the same clock in every process
+        b.putString("sender", n.sender);
+        b.putBoolean("airplay2", n.airplay2);
+        b.putBoolean("canControl", n.canControl);
+        b.putFloat("volume", n.volume);
+        b.putLong("endedAt", n.endedAt);
+        return b;
     }
 
     @Override
     public IBinder onBind(Intent intent) {
-        return null;
+        return messenger.getBinder();
     }
 
     @Override
@@ -139,6 +289,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
                 });
             }
         });
+        AirPlay.addListener(forward);
         worker.post(startEngine);
         worker.postDelayed(tick, 500L);
         registerReceiver(volumeReceiver, new android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
@@ -146,12 +297,51 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null) {
+            adopt(intent);
+        }
         return START_STICKY;
+    }
+
+    /**
+     * Settings handed over by the companion: on first start the identity AirPlay had when it
+     * lived in the companion (so the iPhone sees the same speaker, pairings and name), and the
+     * debug log verbosity (`--ei airplay_log N` on the companion), which restarts the engine.
+     */
+    private void adopt(Intent intent) {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        SharedPreferences.Editor e = p.edit();
+        if (!p.contains("device_id") && intent.getLongExtra("device_id", 0L) != 0L) {
+            e.putLong("device_id", intent.getLongExtra("device_id", 0L));
+        }
+        if (!p.contains("name") && intent.hasExtra("name")) {
+            e.putString("name", intent.getStringExtra("name"));
+        }
+        if (!p.contains("airplay2") && intent.hasExtra("airplay2")) {
+            e.putBoolean("airplay2", intent.getBooleanExtra("airplay2", true));
+        }
+        boolean restart = false;
+        if (intent.hasExtra("log_verbosity")) {
+            int v = intent.getIntExtra("log_verbosity", 0);
+            restart = v != p.getInt("log_verbosity", 0);
+            e.putInt("log_verbosity", v);
+        }
+        e.commit();
+        if (restart) {
+            worker.post(new Runnable() {
+                @Override
+                public void run() {
+                    killEngine();
+                    scheduleRestart();
+                }
+            });
+        }
     }
 
     @Override
     public void onDestroy() {
         stopping = true;
+        AirPlay.removeListener(forward);
         AirPlay.setRemote(null);
         try {
             unregisterReceiver(volumeReceiver);
@@ -335,6 +525,9 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
         String d = "'" + clockDir.getAbsolutePath() + "'";
         int uid = android.os.Process.myUid();
         String cmd = "d=" + d + "; f=$d/nqptp; u=" + uid + "; "
+                // One left running for another directory (AirPlay lived in the companion before):
+                + "p=$(pidof libnqptp.so); if [ -n \"$p\" ] && ! grep -qaF \"NQPTP_SHM_DIR=$d\" "
+                + "/proc/$p/environ; then kill $p; sleep 0.2; fi; "
                 + "if [ -e $f ] && [ \"$(stat -c %u $f)\" != \"$u\" ]; then "
                 + "p=$(pidof libnqptp.so); [ -n \"$p\" ] && kill $p; sleep 0.2; rm -f $f; fi; "
                 + "if [ ! -e $f ]; then : > $f; chown $u:$u $f; chmod 666 $f; "

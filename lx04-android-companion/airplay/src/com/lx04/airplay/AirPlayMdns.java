@@ -1,4 +1,4 @@
-package com.lx04.aicompanion;
+package com.lx04.airplay;
 
 import android.content.Context;
 import android.net.nsd.NsdManager;

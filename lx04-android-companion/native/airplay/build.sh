@@ -5,7 +5,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT="$HERE/../../jniLibs/armeabi-v7a"
+OUT="$HERE/../../airplay/jniLibs/armeabi-v7a"
 mkdir -p "$OUT"
 
 docker ${DOCKER_CONTEXT:+--context "$DOCKER_CONTEXT"} build \

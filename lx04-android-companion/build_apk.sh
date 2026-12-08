@@ -20,11 +20,10 @@ KEY_ALIAS="lx04companion"
 KEY_PASS="<redacted>"
 
 BUILD_DIR="$SCRIPT_DIR/build"
-GEN_DIR="$BUILD_DIR/gen"
-CLASSES_DIR="$BUILD_DIR/classes"
-DEX_DIR="$BUILD_DIR/dex"
 FINAL_APK="$BUILD_DIR/lx04-companion.apk"
 TAURI_APK="$REPO_ROOT/zectrix-note4-companion/src-tauri/assets/apk/lx04-companion.apk"
+AIRPLAY_APK="$BUILD_DIR/lx04-airplay.apk"
+TAURI_AIRPLAY_APK="$REPO_ROOT/zectrix-note4-companion/src-tauri/assets/apk/lx04-airplay.apk"
 
 for tool in "$AAPT2" "$D8" "$ZIPALIGN" "$APKSIGNER" "$JAVAC" "$KEYTOOL"; do
     if [[ ! -x "$tool" ]]; then
@@ -55,78 +54,77 @@ else
     echo "    Using existing keystore: $KEYSTORE"
 fi
 
-echo "==> [2/7] Cleaning build workspace..."
+# build_one NAME MODULE_DIR OUT_APK: one APK from MODULE_DIR (AndroidManifest.xml, src/, and
+# optionally res/, assets/, jniLibs/), in $BUILD_DIR/NAME.
+build_one() {
+    local name="$1" module="$2" out_apk="$3"
+    local work="$BUILD_DIR/$name"
+    local gen="$work/gen" classes="$work/classes" dex="$work/dex"
+    local unaligned="$work/app-unsigned-unaligned.apk" aligned="$work/app-unsigned-aligned.apk"
+    mkdir -p "$gen" "$classes" "$dex"
+
+    echo "==> [$name] Compiling & linking resources with aapt2..."
+    local link_args=(-o "$unaligned" -I "$ANDROID_JAR" --manifest "$module/AndroidManifest.xml"
+        --java "$gen" --min-sdk-version 24 --target-sdk-version 27 --auto-add-overlay)
+    if [[ -d "$module/res" ]]; then
+        "$AAPT2" compile --dir "$module/res" -o "$work/compiled_res.zip"
+        link_args+=("$work/compiled_res.zip")
+    fi
+    if [[ -d "$module/assets" ]]; then
+        link_args+=(-A "$module/assets")
+    fi
+    "$AAPT2" link "${link_args[@]}"
+
+    echo "==> [$name] Compiling pure-Java sources with javac --release 8..."
+    local sources=()
+    while IFS= read -r -d '' file; do
+        sources+=("$file")
+    done < <(find "$module/src" "$gen" -name "*.java" -print0)
+    "$JAVAC" --release 8 -encoding UTF-8 -Xlint:unchecked -Xlint:deprecation \
+        -classpath "$ANDROID_JAR" -d "$classes" "${sources[@]}"
+
+    echo "==> [$name] Dexing bytecode with d8 (--min-api 24)..."
+    local class_files=()
+    while IFS= read -r -d '' file; do
+        class_files+=("$file")
+    done < <(find "$classes" -name "*.class" -print0)
+    "$D8" --release --min-api 24 --lib "$ANDROID_JAR" --output "$dex" "${class_files[@]}"
+
+    echo "==> [$name] Packaging, zipaligning, and signing APK..."
+    (cd "$dex" && zip -q -u "$unaligned" classes.dex)
+    # Native executables (the AirPlay engine, see native/airplay): installed into nativeLibraryDir.
+    if compgen -G "$module/jniLibs/armeabi-v7a/*.so" > /dev/null; then
+        mkdir -p "$work/apkroot/lib/armeabi-v7a"
+        cp "$module"/jniLibs/armeabi-v7a/*.so "$work/apkroot/lib/armeabi-v7a/"
+        (cd "$work/apkroot" && zip -q -r -9 "$unaligned" lib)
+    fi
+    "$ZIPALIGN" -f -p 4 "$unaligned" "$aligned"
+    "$APKSIGNER" sign \
+        --ks "$KEYSTORE" \
+        --ks-key-alias "$KEY_ALIAS" \
+        --ks-pass "pass:$KEY_PASS" \
+        --key-pass "pass:$KEY_PASS" \
+        --v1-signing-enabled true \
+        --v2-signing-enabled true \
+        --v3-signing-enabled true \
+        --out "$out_apk" \
+        "$aligned"
+    "$APKSIGNER" verify "$out_apk"
+}
+
+echo "==> Cleaning build workspace..."
 rm -rf "$BUILD_DIR"
-mkdir -p "$GEN_DIR" "$CLASSES_DIR" "$DEX_DIR"
+mkdir -p "$BUILD_DIR"
 
-echo "==> [3/7] Compiling & linking resources with aapt2..."
-"$AAPT2" compile --dir "$SCRIPT_DIR/res" -o "$BUILD_DIR/compiled_res.zip"
-"$AAPT2" link \
-    -o "$BUILD_DIR/app-unsigned-unaligned.apk" \
-    -I "$ANDROID_JAR" \
-    --manifest "$SCRIPT_DIR/AndroidManifest.xml" \
-    --java "$GEN_DIR" \
-    --min-sdk-version 24 \
-    --target-sdk-version 27 \
-    --version-code 10 \
-    --version-name 2.6.0 \
-    --auto-add-overlay \
-    -A "$SCRIPT_DIR/assets" \
-    "$BUILD_DIR/compiled_res.zip"
+# The companion (screen) and the AirPlay receiver (its own package, so XiaoAi's 「退下」, which
+# force-stops the app on screen, does not stop the music). Same key: they trust each other.
+build_one companion "$SCRIPT_DIR" "$FINAL_APK"
+build_one airplay "$SCRIPT_DIR/airplay" "$AIRPLAY_APK"
 
-echo "==> [4/7] Compiling pure-Java sources with javac --release 8..."
-JAVA_SOURCES=()
-while IFS= read -r -d '' file; do
-    JAVA_SOURCES+=("$file")
-done < <(find "$SCRIPT_DIR/src" "$GEN_DIR" -name "*.java" -print0)
-
-"$JAVAC" \
-    --release 8 \
-    -encoding UTF-8 \
-    -Xlint:unchecked \
-    -Xlint:deprecation \
-    -classpath "$ANDROID_JAR" \
-    -d "$CLASSES_DIR" \
-    "${JAVA_SOURCES[@]}"
-
-echo "==> [5/7] Dexing bytecode with d8 (--min-api 24)..."
-CLASS_FILES=()
-while IFS= read -r -d '' file; do
-    CLASS_FILES+=("$file")
-done < <(find "$CLASSES_DIR" -name "*.class" -print0)
-
-"$D8" \
-    --release \
-    --min-api 24 \
-    --lib "$ANDROID_JAR" \
-    --output "$DEX_DIR" \
-    "${CLASS_FILES[@]}"
-
-echo "==> [6/7] Packaging, zipaligning, and signing APK..."
-(cd "$DEX_DIR" && zip -q -u "$BUILD_DIR/app-unsigned-unaligned.apk" classes.dex)
-# Native executables (the AirPlay engine, see native/airplay): installed into nativeLibraryDir.
-if compgen -G "$SCRIPT_DIR/jniLibs/armeabi-v7a/*.so" > /dev/null; then
-    mkdir -p "$BUILD_DIR/apkroot/lib/armeabi-v7a"
-    cp "$SCRIPT_DIR"/jniLibs/armeabi-v7a/*.so "$BUILD_DIR/apkroot/lib/armeabi-v7a/"
-    (cd "$BUILD_DIR/apkroot" && zip -q -r -9 "$BUILD_DIR/app-unsigned-unaligned.apk" lib)
-fi
-"$ZIPALIGN" -f -p 4 "$BUILD_DIR/app-unsigned-unaligned.apk" "$BUILD_DIR/app-unsigned-aligned.apk"
-"$APKSIGNER" sign \
-    --ks "$KEYSTORE" \
-    --ks-key-alias "$KEY_ALIAS" \
-    --ks-pass "pass:$KEY_PASS" \
-    --key-pass "pass:$KEY_PASS" \
-    --v1-signing-enabled true \
-    --v2-signing-enabled true \
-    --v3-signing-enabled true \
-    --out "$FINAL_APK" \
-    "$BUILD_DIR/app-unsigned-aligned.apk"
-
-echo "==> [7/7] Verifying APK & copying to Tauri assets..."
-"$APKSIGNER" verify --verbose "$FINAL_APK"
-
+echo "==> Copying to Tauri assets..."
 mkdir -p "$(dirname "$TAURI_APK")"
 cp "$FINAL_APK" "$TAURI_APK"
+cp "$AIRPLAY_APK" "$TAURI_AIRPLAY_APK"
 
 APK_SIZE_BYTES="$(stat -f%z "$FINAL_APK")"
 APK_SIZE_KB="$(( (APK_SIZE_BYTES + 1023) / 1024 ))"
@@ -134,4 +132,5 @@ echo ""
 echo "BUILD SUCCEEDED!"
 echo "  APK Path:  $FINAL_APK"
 echo "  Tauri APK: $TAURI_APK"
+echo "  AirPlay:   $AIRPLAY_APK"
 echo "  APK Size:  ${APK_SIZE_BYTES} bytes (~${APK_SIZE_KB} KB)"

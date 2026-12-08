@@ -1,6 +1,6 @@
 # AirPlay engine (Shairport Sync + NQPTP for the LX04)
 
-`./build.sh` (Docker or OrbStack with arm/v7 emulation) rebuilds `../../jniLibs/armeabi-v7a/`:
+`./build.sh` (Docker or OrbStack with arm/v7 emulation) rebuilds `../../airplay/jniLibs/armeabi-v7a/`:
 
 | file | what | licence |
 |---|---|---|
@@ -21,7 +21,11 @@ Why it is built this way:
   on stdin; `0002` AirPlay 2 elapsed time on the metadata pipe (`aelp`, AirPlay 2 sends no
   `prgr`), for the progress bar.
 
-The app side: `AirPlayService` (process, mDNS through Android's NSD from the `metadata` mDNS
+The app side lives in its own package, `com.lx04.airplay` (`../../airplay/`, built with the
+companion by `build_apk.sh`): told 「退下」, XiaoAi force-stops whatever third-party app is on screen,
+so the receiver must not be the companion. The companion mirrors its state and sends the remote
+commands over a Messenger (`AirPlayLink`); when the companion is stopped, the receiver starts it
+again. `AirPlayService` (process, mDNS through Android's NSD from the `metadata` mDNS
 backend, metadata, volume, audio focus), `AirPlayOutput` (48 kHz AudioTrack with smooth
 clock-drift resampling instead of Shairport's frame stuffing), `RootShell` (starts NQPTP through
 the ROM's root adbd), `NowPlayingView` (the 正在播放 page).

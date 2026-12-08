@@ -1,4 +1,4 @@
-package com.lx04.aicompanion;
+package com.lx04.airplay;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The AirPlay receiver, a package of its own: told 「退下」, XiaoAi force-stops whatever
+  third-party app is on screen (the companion), and the music must keep playing through that.
+  It has no screen; the companion shows what plays and sends the remote commands.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.lx04.airplay"
+    android:versionCode="1"
+    android:versionName="1.0.0">
+
+    <uses-sdk
+        android:minSdkVersion="24"
+        android:targetSdkVersion="27" />
+
+    <!-- Only apps signed like this one (the companion) may bind or start the receiver. -->
+    <permission
+        android:name="com.lx04.permission.AIRPLAY"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application
+        android:allowBackup="false"
+        android:extractNativeLibs="true"
+        android:label="LX04 AirPlay">
+
+        <service
+            android:name=".AirPlayService"
+            android:exported="true"
+            android:permission="com.lx04.permission.AIRPLAY" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <!-- Back at once after an update. -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

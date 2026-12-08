@@ -2498,7 +2498,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             a.agent = "Claude Code";
             a.title = "想运行命令";
             a.summary = intent.getStringExtra("approval");
-            a.ws = "ai_display";
+            a.ws = "photo-diary";
             a.since = currentScene.nowSec(SystemClock.elapsedRealtime()) - 75;
             debugApproval = a;
             currentScene.approval = a;

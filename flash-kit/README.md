@@ -26,5 +26,7 @@ are never copied (see `template/docs/03-partition-policy.md`).
 python3 flash-kit/tests/run_tests.py                                   # logic, ~5 s
 python3 flash-kit/tests/simulate_real.py ~/LX04-backup/<id> ~/LX04-flash-kit/LX04-flash-kit-v1.0.0   # real sizes, ~1 min
 ```
-Neither touches a speaker. What is **not** verified yet: the real `mtkclient` command syntax and behaviour on a
-second physical unit (taken from its documentation). The first friend's run should be treated as the real test.
+Neither touches a speaker. The procedure has also been run on a second physical unit from a Mac (stock LX04,
+Toshiba 3.69 GiB eMMC, factory A/B layout → plan B; see `template/docs/08-provenance.md`). A real-size rehearsal of
+that run: `python3 flash-kit/tests/rehearse_unit.py <that unit's backup> <built kit>` replays the flow against a copy
+of its dump with the fake mtkclient.

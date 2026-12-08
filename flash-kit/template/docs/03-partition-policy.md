@@ -15,15 +15,25 @@ Reference table: `reference/partitions.reference.txt` (27 partitions, 3.64 GB eM
 
 * **PLAN A** — the unit's own partition table equals the reference exactly. Only the FLASH partitions and the WIPE
   set are written (`mtk wl`). The partition table is untouched.
-* **PLAN B** — every per-unit/kept partition is exactly where the reference has it, but some other partitions differ
-  (typically a stock layout with different system/vendor/userdata sizes). The tool builds a complete new flash image
-  *offline* from the unit's own dump (new partition table + FLASH images; per-unit regions copied byte-identical and
-  proven identical before anything is written) and writes it with `mtk wf`.
-* **STOP** — anything else: a per-unit partition missing or somewhere else, the disk has a different size, or the
-  unit has partitions the reference does not know. The tool will not guess. A human decides:
-  - *extra partitions*: if they certainly hold nothing per-unit, `plan --allow-extra name1,name2`
-  - *kept partitions moved*: `plan --allow-untouched-move`
-  - *per-unit partition moved or different disk size*: do not flash with this kit.
+* **PLAN B** — every per-unit partition is exactly where the reference has it, but other partitions differ
+  (typically a stock full A/B layout), the disk has another size, or a kept partition sits elsewhere. The tool builds
+  a complete new flash image *offline* from the unit's own dump: **the unit's own partition table** with the kit's
+  partitions moved to their reference places, the FLASH images, slot b cleared, the WIPE set zeroed; per-unit and
+  kept regions are copied byte-identical and proven identical before anything is written. It is written with
+  `mtk wf` and read back in the same session; the read-back must equal the composed image byte for byte.
+* **STOP** — a per-unit partition missing or somewhere else, a disk too small for the layout, or partitions the
+  reference does not know. The tool will not guess. A human decides:
+  - *extra partitions*: if they certainly hold nothing per-unit, `plan --allow-extra name1,name2` (they stay where
+    they are, like kept partitions)
+  - *per-unit partition moved*: do not flash with this kit.
+  - *different disk size*: fine. Plan B rewrites **the unit's own** partition table (its own disk/partition GUIDs,
+    names, attributes): every partition the kit writes, wipes or clears goes to its reference position, every
+    per-unit and kept partition (incl. `flashinfo` at the end of the disk) stays exactly where the unit has it, and
+    `userdata` runs from its reference start up to the next kept partition. A bigger eMMC simply gives a bigger
+    `userdata`; a disk too small for that layout (overlap, or `userdata` below half the reference) is a STOP.
+    Seen on a real second unit: Toshiba eMMC, 3.69 GiB (reference 3.64 GiB), stock full A/B layout
+    (`system_b` 896 MiB, `vendor_b` 256 MiB, `userdata` 1.2 GiB) → plan B → `userdata` 2.3 GiB, booted on its own
+    preloader, 1.9 GB free after first boot.
 
 ## Preloader
 Both eMMC boot areas hold a preloader (first-stage bootloader; it also carries RAM/eMMC timing tables and the

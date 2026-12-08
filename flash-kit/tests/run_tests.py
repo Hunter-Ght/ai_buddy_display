@@ -23,8 +23,9 @@ ORDER = ["proinfo", "nvram", "protect1", "protect2", "persist", "seccfg", "lk_a"
          "system_b", "vendor_a", "vendor_b", "userdata", "flashinfo"]
 
 
-def layout(sizes, tail="flashinfo", moved=None):
+def layout(sizes, tail="flashinfo", moved=None, disk=None):
     """name->(start,sectors); flashinfo pinned at the end so a bigger/smaller userdata only moves the middle."""
+    disk = disk or DISK
     out, pos = {}, 34
     for n in ORDER:
         if n == tail:
@@ -32,14 +33,15 @@ def layout(sizes, tail="flashinfo", moved=None):
         sz = sizes.get(n, 16)
         out[n] = (pos, sz); pos += sz
     fs = sizes.get(tail, 16)
-    out[tail] = (DISK - 33 - fs, fs)
+    out[tail] = (disk - 33 - fs, fs)
     assert pos <= out[tail][0], (pos, out[tail])
     for k, v in (moved or {}).items():
         out[k] = v
     return out
 
 
-def mkgpt(lay):
+def mkgpt(lay, disk=None):
+    DISK_ = disk or DISK
     ents = bytearray(128 * 128)
     for i, (n, (s, l)) in enumerate(sorted(lay.items(), key=lambda kv: kv[1][0])):
         e = bytearray(128)
@@ -48,25 +50,26 @@ def mkgpt(lay):
         e[56:56 + 2 * len(n)] = n.encode("utf-16-le")
         ents[i * 128:(i + 1) * 128] = e
     h = bytearray(92)
-    struct.pack_into("<8sIIIIQQQQ", h, 0, b"EFI PART", 0x10000, 92, 0, 0, 1, DISK - 1, 34, DISK - 34)
+    struct.pack_into("<8sIIIIQQQQ", h, 0, b"EFI PART", 0x10000, 92, 0, 0, 1, DISK_ - 1, 34, DISK_ - 34)
     h[56:72] = uuid.uuid4().bytes
     struct.pack_into("<QIII", h, 72, 2, 128, 128, zlib.crc32(bytes(ents)) & 0xFFFFFFFF)
     struct.pack_into("<I", h, 16, zlib.crc32(bytes(h)) & 0xFFFFFFFF)
     primary = bytes(512) + bytes(h) + bytes(512 - 92) + bytes(ents)
-    hb = bytearray(h); struct.pack_into("<QQQ", hb, 24, DISK - 1, 1, 34)
-    struct.pack_into("<Q", hb, 72, DISK - 33); struct.pack_into("<I", hb, 16, 0)
+    hb = bytearray(h); struct.pack_into("<QQQ", hb, 24, DISK_ - 1, 1, 34)
+    struct.pack_into("<Q", hb, 72, DISK_ - 33); struct.pack_into("<I", hb, 16, 0)
     struct.pack_into("<I", hb, 16, zlib.crc32(bytes(hb)) & 0xFFFFFFFF)
     backup = bytes(ents) + bytes(hb) + bytes(512 - 92)
     return primary, backup
 
 
-def make_disk(path, lay, seed, boot=b"A"):
+def make_disk(path, lay, seed, boot=b"A", disk=None):
+    disk = disk or DISK
     rnd = random.Random(seed)
-    p, b = mkgpt(lay)
+    p, b = mkgpt(lay, disk)
     with open(path, "wb") as f:
-        f.truncate(DISK * S)
+        f.truncate(disk * S)
         f.seek(0); f.write(p)
-        f.seek((DISK - 33) * S); f.write(b)
+        f.seek((disk - 33) * S); f.write(b)
         for n, (s, l) in lay.items():
             f.seek(s * S); f.write(rnd.randbytes(l * S) if hasattr(rnd, "randbytes") else bytes(rnd.getrandbits(8) for _ in range(l * S)))
     for pt in ("boot1", "boot2"):
@@ -99,7 +102,8 @@ def make_kit(dest):
            "gpt": {"primary": "reference/gpt_primary.bin", "backup": "reference/gpt_backup.bin"},
            "mtk": {"read_flash": ["rf", "{file}"], "read_preloader": ["r", "preloader", "{file}", "--parttype", "{parttype}"],
                    "write_dir": ["wl", "{dir}"], "write_flash": ["wf", "{file}"],
-                   "write_preloader": ["w", "preloader", "{file}", "--parttype", "{parttype}"]},
+                   "write_preloader": ["w", "preloader", "{file}", "--parttype", "{parttype}"],
+                   "multi": ["multi", "{commands}"]},
            "expect_after_boot": {}}
     (dest / "kit.json").write_text(json.dumps(cfg))
     return lay
@@ -204,6 +208,40 @@ def scenario_backup_faults(tmp):
     e4.run("flash", "--backup", str(e4.bk), expect=1, stdin="no\n"); ok("no confirmation -> nothing written")
 
 
+def scenario_bigger_emmc(tmp):
+    print("I) bigger eMMC, stock full A/B layout (like a second real unit) -> plan B on the unit's own table")
+    big = DISK + 400
+    stock = layout({"system_a": 200, "vendor_a": 100, "system_b": 200, "vendor_b": 100, "userdata": 300}, disk=big)
+    e = Env(tmp / "i", None, layout({"system_a": 200, "vendor_a": 100, "userdata": 300}))
+    make_disk(e.disk, stock, 11, disk=big)
+    before = e.sha()
+    e.run("backup", "--out", str(e.bk)); ok("backup accepts the unit's own (bigger) disk size")
+    r = e.run("plan", "--backup", str(e.bk)); assert "PLAN B" in r.stdout and "eMMC size differs" in r.stdout, r.stdout
+    ok("verdict B, size difference noted")
+    r = e.run("flash", "--backup", str(e.bk), "--yes"); assert "ALL PASS" in r.stdout, r.stdout[-1500:]
+    ok("flash + read-back in one go: ALL PASS")
+    g = T.read_flash_gpt(e.disk); by = {p["name"]: p for p in g["parts"]}
+    orig = {p["name"]: p for p in T.read_flash_gpt(e.bk / "flash.bin")["parts"]}
+    assert by["flashinfo"]["start"] == orig["flashinfo"]["start"]; ok("flashinfo stays at the end of the bigger disk")
+    assert by["userdata"]["start"] + by["userdata"]["sectors"] == by["flashinfo"]["start"]
+    assert by["userdata"]["sectors"] > orig["userdata"]["sectors"]; ok("userdata grows up to flashinfo")
+    pg, og = T.read_flash_gpt(e.disk), T.read_flash_gpt(e.bk / "flash.bin")
+    assert [p["guid"] for p in pg["parts"]] == [p["guid"] for p in og["parts"]]; ok("the unit keeps its own partition GUIDs")
+    d0, o0 = e.disk.read_bytes(), (e.bk / "flash.bin").read_bytes()
+    for n in PRIV + UNT:
+        st, ln = orig[n]["start"], orig[n]["sectors"]
+        assert d0[st * S:(st + ln) * S] == o0[st * S:(st + ln) * S], n
+    ok("every per-unit partition byte-identical")
+    e.run("restore", "--backup", str(e.bk), "--yes"); assert e.sha() == before; ok("restore returns the exact original disk")
+    print("J) eMMC too small for the reference layout -> STOP")
+    small = 800
+    tiny = layout({"system_a": 60, "vendor_a": 30, "userdata": 100}, disk=small)
+    e2 = Env(tmp / "j", None, layout({"system_a": 200, "vendor_a": 100, "userdata": 300}))
+    make_disk(e2.disk, tiny, 12, disk=small)
+    e2.run("backup", "--out", str(e2.bk))
+    r = e2.run("plan", "--backup", str(e2.bk), expect=3); assert "STOP" in r.stdout; ok("plan says STOP")
+
+
 def scenario_negative(tmp):
     print("H) the checks really fail when something is wrong (negative tests)")
     lay = layout({"system_a": 200, "vendor_a": 100, "userdata": 300})
@@ -228,7 +266,7 @@ def scenario_negative(tmp):
 if __name__ == "__main__":
     tmp = Path(tempfile.mkdtemp(prefix="lx04kit-"))
     try:
-        scenario_a(tmp); scenario_b(tmp); scenario_stop(tmp); scenario_backup_faults(tmp); scenario_negative(tmp)
+        scenario_a(tmp); scenario_b(tmp); scenario_stop(tmp); scenario_backup_faults(tmp); scenario_bigger_emmc(tmp); scenario_negative(tmp)
         print("\nALL SCENARIOS PASSED")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

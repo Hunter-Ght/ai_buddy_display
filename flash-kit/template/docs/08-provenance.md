@@ -12,3 +12,9 @@
 * **No guarantees**: flashing can render a device unusable. The tool is built around a verified full backup and a
   read-back check for that reason; it has been tested against a simulated disk, not yet on a second real unit.
 * `getprop.sanitized.txt` in `reference/` is an allow-listed subset of the source unit's properties.
+
+## Field test (second unit)
+A stock LX04 (never flashed, USB debugging off) with a Toshiba eMMC of 3.69 GiB and the factory full A/B layout was
+flashed from a Mac with this procedure: backup (two identical reads + boot areas), plan B on its own partition table,
+write + read-back identical to the composed image, booted on its own preloader, `adb` root at first boot, every
+per-unit partition byte-identical to its backup afterwards.

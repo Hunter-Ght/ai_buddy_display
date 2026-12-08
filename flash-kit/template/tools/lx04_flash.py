@@ -10,9 +10,10 @@ position on the unit differs from the reference.
 Commands (run them in this order):
   doctor        check python / mtkclient / adb / free space / kit integrity
   backup        read the whole eMMC user area (twice) + both preloaders into a backup folder
+                (one download-mode session; on macOS mtkclient runs as root through a password dialog)
   plan          parse the backup, compare layouts, decide plan A / plan B / STOP
-  flash         write the plan (needs --yes)
-  verify-flash  read the unit back and compare it byte for byte with what should be there
+  flash         write the plan (needs --yes), then read the unit back and verify it in the same session
+  verify-flash  (again) read the unit back and compare it byte for byte with what should be there
   report        write a report that is safe to send back (no serial numbers / MAC)
   verify-boot   after the first boot, check the system over adb and that per-unit data is intact
   restore       write the backup back (undo)
@@ -132,29 +133,79 @@ class Mtk:
         self.dry = args.dry_run
         self.log = Path(args.work) / "logs"
         self.templates = kit["mtk"]
+        # On macOS the BROM exploit needs raw USB access, which libusb only gets as root
+        # ("[Errno 13] Access denied"). Run mtkclient through the system password dialog.
+        self.as_root = (platform.system() == "Darwin" and os.geteuid() != 0 and not args.no_root
+                        and not os.environ.get("LX04_NO_ROOT"))
+
+    def argv(self, key, **fmt):
+        return [self.fill(a, fmt) for a in self.templates[key]]
+
+    def session(self, steps, owned=()):
+        """Several operations in ONE download-mode session (`mtk multi`), so the human plugs in once.
+        steps: [(template key, fmt)]. Falls back to one run per step when a path has a space
+        (mtkclient splits multi commands on spaces). Returns the exit code."""
+        parts = [self.argv(k, **f) for k, f in steps]
+        if len(parts) == 1 or any(" " in a for p in parts for a in p) or "multi" not in self.templates:
+            rc = 0
+            for (k, f) in steps:
+                rc = rc or self.run(k, _owned=owned, **f)
+            return rc
+        return self.run("multi", _owned=owned, commands=";".join(" ".join(p) for p in parts))
 
     def available(self):
         return bool(self.base)
 
-    def run(self, key, **fmt):
+    def run(self, key, _owned=(), **fmt):
         if not self.base:
             die("mtkclient not found. Install it (docs/01-install.md) or pass --mtk '<command>' / set MTK_CMD.")
-        argv = [self.fill(a, fmt) for a in self.templates[key]]
-        full = self.base + argv + self.extra
-        print("\n$ " + " ".join(shlex.quote(a) for a in full))
+        full = self.base + self.argv(key, **fmt) + self.extra
+        print("\n$ " + ("(as root) " if self.as_root else "") + " ".join(shlex.quote(a) for a in full))
         if self.dry:
             print("  (dry run: not executed)")
             return 0
         self.log.mkdir(parents=True, exist_ok=True)
         logf = self.log / ("%s-%s.log" % (time.strftime("%Y%m%d-%H%M%S"), key))
-        with open(logf, "w", encoding="utf-8") as lf:
-            p = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-            for line in p.stdout:
-                sys.stdout.write(line)
-                lf.write(line)
-            rc = p.wait()
+        if self.as_root:
+            rc = self._run_as_root(full, logf, _owned)
+        else:
+            # cwd = the work folder: mtkclient writes hwparam.json (chip IDs) and .state where it runs
+            with open(logf, "w", encoding="utf-8") as lf:
+                p = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                     cwd=str(self.log.parent))
+                for line in p.stdout:
+                    sys.stdout.write(line)
+                    lf.write(line)
+                rc = p.wait()
         print("  exit code %d (log: %s)" % (rc, logf))
         return rc
+
+    def _run_as_root(self, full, logf, owned):
+        """macOS: run through `osascript ... with administrator privileges` (a password dialog),
+        stream the log, then give every file written back to the user."""
+        mine = "%d:%d" % (os.getuid(), os.getgid())
+        targets = " ".join(shlex.quote(str(t)) for t in [self.log] + [Path(o) for o in owned])
+        script = "cd %s && %s > %s 2>&1; rc=$?; chown -R %s %s; exit $rc" % (
+            shlex.quote(str(self.log.parent)), " ".join(shlex.quote(a) for a in full), shlex.quote(str(logf)), mine,
+            targets + " " + shlex.quote(str(self.log.parent)))
+        esc = script.replace("\\", "\\\\").replace('"', '\\"')
+        print("  macOS asks for your login password now (mtkclient needs root for USB access).")
+        p = subprocess.Popen(["osascript", "-e", 'do shell script "%s" with administrator privileges with prompt '
+                              '"LX04 flash kit: mtkclient needs administrator access to the speaker over USB"' % esc])
+        pos = 0
+        while True:
+            done = p.poll() is not None
+            if logf.exists():
+                with open(logf, "r", encoding="utf-8", errors="replace") as lf:
+                    lf.seek(pos)
+                    chunk = lf.read()
+                    pos = lf.tell()
+                if chunk:
+                    sys.stdout.write(chunk)
+                    sys.stdout.flush()
+            if done:
+                return p.returncode
+            time.sleep(1)
 
     @staticmethod
     def fill(a, fmt):
@@ -167,6 +218,15 @@ def need_unit(what):
     print("\n>>> %s" % what)
     print(">>> Unplug the USB cable and power. Hold VOLUME UP, then plug the USB cable in, keep holding until")
     print(">>> mtkclient says the device was found (see docs/02-download-mode.md).")
+    print(">>> If it keeps saying 'Handshake failed' after an earlier failed attempt, unplug and do it again.")
+
+
+def wait_replug(msg):
+    """Ask the human to replug; without a terminal (an agent running us) stop cleanly instead."""
+    try:
+        input(msg)
+    except EOFError:
+        die("needs the unit replugged in download mode; run the same command again (complete files are kept)")
 
 
 # ---------------------------------------------------------------- commands
@@ -180,12 +240,17 @@ def cmd_doctor(a, kit):
             r = subprocess.run(m.base + ["-h"], capture_output=True, text=True, timeout=120)
             text = (r.stdout or "") + (r.stderr or "")
             for verb in sorted({t[0] for t in kit["mtk"].values()}):
+                if verb == "multi" and verb not in text:
+                    print("  verb %-8s: not available (each step will need its own replug)" % verb)
+                    continue
                 print("  verb %-8s: %s" % (verb, "ok" if verb in text else "NOT MENTIONED in `mtk -h` (check docs/07-troubleshooting.md)"))
         except Exception as e:
             print("  could not run mtkclient:", e)
             ok = False
     else:
         ok = False
+    if m.as_root:
+        print("macOS         : mtkclient will run as root through a password dialog (needed for USB access)")
     print("adb           :", shutil.which("adb") or "not found (only needed for verify-boot)")
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
@@ -221,44 +286,66 @@ def check_manifest(quick=False):
     return bad
 
 
+def disk_bytes_of(flash_bin):
+    """The unit's disk size as its own GPT says (backup header at the last LBA), or None."""
+    try:
+        g = read_flash_gpt(flash_bin)
+    except OSError:
+        return None
+    return g["disk_sectors"] * SECTOR if g.get("ok") else None
+
+
+def read_complete(p):
+    """A full read: as long as the disk its own GPT describes."""
+    if not p.exists() or p.stat().st_size < 34 * SECTOR:
+        return False
+    want = disk_bytes_of(p)
+    return want is not None and p.stat().st_size == want
+
+
 def cmd_backup(a, kit):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    want = kit["device"]["disk_sectors"] * SECTOR
     m = Mtk(a, kit)
-    need_unit("STEP 1: read the whole eMMC (about %s). Nothing is written to the unit." % human(want))
     reads = ["flash.bin"] + ([] if a.once else ["flash_second_read.bin"])
-    for name in reads:
-        if (out / name).exists() and (out / name).stat().st_size == want and not a.dry_run:
-            print("keeping existing", name)
+    pre = [("boot1", "preloader_mmcblk0boot0.bin"), ("boot2", "preloader_mmcblk0boot1.bin")]
+    for attempt in (1, 2, 3):
+        steps = [("read_flash", {"file": out / n}) for n in reads if a.dry_run or not read_complete(out / n)]
+        steps += [("read_preloader", {"file": out / fn, "parttype": pt}) for pt, fn in pre
+                  if a.dry_run or not ((out / fn).exists() and (out / fn).stat().st_size > 0)]
+        if not steps:
+            break
+        for _, f in steps:
+            if Path(f["file"]).exists():
+                Path(f["file"]).unlink()
+        need_unit("STEP 1: read the whole eMMC twice and both boot areas (one session, about 40 minutes). "
+                  "Nothing is written to the unit.")
+        m.session(steps, owned=[out])
+        if a.dry_run:
+            return 0
+        missing = [n for n in reads if not read_complete(out / n)]
+        if not missing:
             continue
-        for attempt in (1, 2, 3):
-            rc = m.run("read_flash", file=out / name)
-            if a.dry_run or (rc == 0 and (out / name).exists() and (out / name).stat().st_size == want):
-                break
-            print("read incomplete (attempt %d/3). Replug with VOLUME UP held and it will be retried." % attempt)
-            if attempt == 3:
-                die("could not read the whole flash; see docs/07-troubleshooting.md")
-            input("Press Enter when the unit is replugged in download mode... ")
-    for pt, label in (("boot1", "preloader_mmcblk0boot0.bin"), ("boot2", "preloader_mmcblk0boot1.bin")):
-        if (out / label).exists() and (out / label).stat().st_size > 0:
-            continue
-        m.run("read_preloader", file=out / label, parttype=pt)
-    if a.dry_run:
-        return 0
+        print("read incomplete: %s (attempt %d/3). Complete files are kept." % (", ".join(missing), attempt))
+        if attempt == 3:
+            die("could not read the whole flash; see docs/07-troubleshooting.md")
+        wait_replug("Replug with VOLUME UP held, then press Enter... ")
     return cmd_check_backup(a, kit, out)
 
 
 def cmd_check_backup(a, kit, out=None):
     out = Path(out or a.backup)
-    want = kit["device"]["disk_sectors"] * SECTOR
     fb = out / "flash.bin"
     if not fb.exists():
         die("%s not found" % fb)
-    if fb.stat().st_size != want:
-        die("flash.bin is %d bytes, the reference unit is %d bytes. Different eMMC size: stop and ask the human "
-            "(docs/03-partition-policy.md, 'different disk size')." % (fb.stat().st_size, want))
+    if not read_complete(fb):
+        die("flash.bin is not a complete read of the unit (its size does not match the disk its own partition "
+            "table describes). Run backup again.")
     g = read_flash_gpt(fb)
+    ref_bytes = kit["device"]["disk_sectors"] * SECTOR
+    if fb.stat().st_size != ref_bytes:
+        print("note: this unit's eMMC is %s, the reference's %s (fine; `plan` adapts the layout)." %
+              (human(fb.stat().st_size), human(ref_bytes)))
     if not g["ok"]:
         die("the unit's partition table could not be read: " + "; ".join(g["problems"]))
     names = [p["name"] for p in g["parts"]]
@@ -303,13 +390,51 @@ def load_backup(out, kit):
     return info, fb
 
 
+def target_layout(kit, gpt):
+    """Where everything goes on THIS unit: partitions the kit writes, wipes or clears take the reference
+    positions; per-unit and kept partitions (and extras) stay exactly where the unit has them; userdata
+    runs from its reference start up to the next kept partition (on a bigger eMMC it simply grows).
+    Returns ({name: [start, sectors]}, problems)."""
+    ref = {p["name"]: p for p in kit["layout"]}
+    cls = kit["classes"]
+    fr = {p["name"]: p for p in gpt["parts"]}
+    kept = set(cls["unit_private"]) | set(cls["untouched"])
+    lay, problems = {}, []
+    for n, p in fr.items():
+        if n in kept or n not in ref:
+            lay[n] = [p["start"], p["sectors"]]
+    for n, r in ref.items():
+        if n in kept:
+            continue
+        if n not in fr:
+            problems.append("partition '%s' is missing on this unit" % n)
+            continue
+        lay[n] = [r["start"], r["sectors"]]
+    if "userdata" in lay and "userdata" not in kept:
+        u0 = lay["userdata"][0]
+        nxt = min([v[0] for k, v in lay.items() if k != "userdata" and v[0] > u0] + [gpt["last_usable"] + 1])
+        lay["userdata"][1] = nxt - u0
+        if lay["userdata"][1] < ref["userdata"]["sectors"] // 2:
+            problems.append("userdata would shrink to %s" % human(lay["userdata"][1] * SECTOR))
+    spans = sorted((v[0], v[0] + v[1] - 1, k) for k, v in lay.items())
+    for (s0, e0, n0), (s1, e1, n1) in zip(spans, spans[1:]):
+        if s1 <= e0:
+            problems.append("'%s' would overlap '%s' (the unit's disk is too small or laid out differently)" % (n0, n1))
+    for s0, e0, n0 in spans:
+        if s0 < gpt["first_usable"] or e0 > gpt["last_usable"]:
+            problems.append("'%s' would fall outside the unit's usable disk area" % n0)
+    return lay, problems
+
+
 def make_plan(kit, gpt, allow_extra=(), allow_untouched_move=False):
     ref = {p["name"]: p for p in kit["layout"]}
     cls = kit["classes"]
     fr = {p["name"]: p for p in gpt["parts"]}
     reasons, notes = [], []
     if gpt["disk_sectors"] != kit["device"]["disk_sectors"]:
-        reasons.append("disk size differs (%d vs %d sectors)" % (gpt["disk_sectors"], kit["device"]["disk_sectors"]))
+        notes.append("eMMC size differs from the reference (%s vs %s): the unit's own partition table is adapted, "
+                     "userdata takes the difference" % (human(gpt["disk_sectors"] * SECTOR),
+                                                       human(kit["device"]["disk_sectors"] * SECTOR)))
     same = lambda n: n in fr and fr[n]["start"] == ref[n]["start"] and fr[n]["sectors"] == ref[n]["sectors"]
     for n in cls["unit_private"]:
         if n not in ref:
@@ -321,21 +446,59 @@ def make_plan(kit, gpt, allow_extra=(), allow_untouched_move=False):
                 n, fr[n]["start"], fr[n]["sectors"], ref[n]["start"], ref[n]["sectors"]))
     for n in cls["untouched"]:
         if n in ref and not same(n):
-            (notes if allow_untouched_move else reasons).append(
-                "partition '%s' (kept as is) sits somewhere else on this unit" % n)
+            notes.append("partition '%s' (kept as is) sits elsewhere on this unit; it stays where it is" % n)
     extra = [n for n in fr if n not in ref and n not in allow_extra]
     if extra:
         reasons.append("this unit has partitions the reference does not: %s (pass --allow-extra NAME once a human "
                        "has checked they hold nothing per-unit)" % ", ".join(extra))
+    lay, problems = target_layout(kit, gpt)
+    reasons += problems
     layout_equal = all(same(n) for n in ref) and not [n for n in fr if n not in ref]
     if reasons:
         return {"verdict": "STOP", "reasons": reasons, "notes": notes}
     if layout_equal:
         return {"verdict": "A", "reasons": [], "notes": ["layout identical to the reference: only partitions are written, "
-                                                         "the partition table is left alone"]}
-    diff = [n for n in ref if not same(n)]
-    return {"verdict": "B", "reasons": [], "notes": notes + ["layout differs for: " + ", ".join(diff) +
-                                                              ". The partition table will be replaced; per-unit partitions stay where they are."]}
+                                                         "the partition table is left alone"],
+                "layout": {n: [p["start"], p["sectors"]] for n, p in fr.items()}}
+    moved = [n for n in lay if n in fr and (fr[n]["start"], fr[n]["sectors"]) != tuple(lay[n])]
+    notes.append("the unit's own partition table is rewritten for: " + ", ".join(moved) +
+                 "; every per-unit and kept partition stays where it is")
+    notes.append("userdata becomes %s (was %s)" % (human(lay["userdata"][1] * SECTOR), human(fr["userdata"]["sectors"] * SECTOR)))
+    return {"verdict": "B", "reasons": [], "notes": notes, "layout": lay}
+
+
+def build_gpt(fb, lay):
+    """The unit's own GPT (its GUIDs, names, attributes) with entries moved to `lay`.
+    Returns (primary bytes for LBA 0.., backup bytes for the last LBAs, backup start LBA)."""
+    with open(fb, "rb") as f:
+        head = bytearray(f.read(34 * SECTOR))
+        hdr = bytearray(head[SECTOR:2 * SECTOR])
+        hsize, = struct.unpack_from("<I", hdr, 12)
+        my, alt = struct.unpack_from("<QQ", hdr, 24)
+        ent_lba, n, esz = struct.unpack_from("<QII", hdr, 72)
+        nsec = (n * esz + SECTOR - 1) // SECTOR
+        f.seek(ent_lba * SECTOR)
+        ents = bytearray(f.read(nsec * SECTOR))
+    for i in range(n):
+        e = ents[i * esz:(i + 1) * esz]
+        if e[:16] == b"\0" * 16:
+            continue
+        name = bytes(e[56:128]).decode("utf-16-le", "ignore").split("\0")[0]
+        if name in lay:
+            s0, l0 = lay[name]
+            struct.pack_into("<QQ", ents, i * esz + 32, s0, s0 + l0 - 1)
+    ecrc = zlib.crc32(bytes(ents[:n * esz])) & 0xFFFFFFFF
+    def header(cur, other, entries_at):
+        h = bytearray(hdr)
+        struct.pack_into("<QQ", h, 24, cur, other)
+        struct.pack_into("<Q", h, 72, entries_at)
+        struct.pack_into("<I", h, 88, ecrc)
+        struct.pack_into("<I", h, 16, 0)
+        struct.pack_into("<I", h, 16, zlib.crc32(bytes(h[:hsize])) & 0xFFFFFFFF)
+        return h
+    primary = bytes(head[:SECTOR]) + bytes(header(1, alt, ent_lba)) + bytes(ents)
+    backup = bytes(ents) + bytes(header(alt, 1, alt - nsec))
+    return primary, backup, alt - nsec
 
 
 def cmd_plan(a, kit):
@@ -415,27 +578,33 @@ def zero_files(kit, stage, names):
     return out
 
 
-def compose(kit, fb, dest, images, wipes):
-    ref = {p["name"]: p for p in kit["layout"]}
+def compose(kit, fb, dest, images, wipes, lay):
+    """The unit's own dump + its adapted partition table + the kit images at their new places.
+    Proves every per-unit / kept region is still byte-identical to the dump."""
     print("composing the new flash image (%s) ..." % human(Path(fb).stat().st_size))
     shutil.copyfile(fb, dest)
+    primary, backup, backup_lba = build_gpt(fb, lay)
     with open(dest, "r+b") as f:
         f.seek(0)
-        f.write((KIT / kit["gpt"]["primary"]).read_bytes())
-        tail = (KIT / kit["gpt"]["backup"]).read_bytes()
-        f.seek((kit["device"]["disk_sectors"] - len(tail) // SECTOR) * SECTOR)
-        f.write(tail)
+        f.write(primary)
+        f.seek(backup_lba * SECTOR)
+        f.write(backup)
         for name, p in list(images.items()) + list(wipes.items()):
-            f.seek(ref[name]["start"] * SECTOR)
+            f.seek(lay[name][0] * SECTOR)
             with open(p, "rb") as src:
                 shutil.copyfileobj(src, f, 8 * MIB)
-    # safety proof: every per-unit/untouched region is byte-identical to the unit's own dump
+    g = read_flash_gpt(dest)
+    if not g["ok"] or g["problems"]:
+        die("internal check failed: the composed partition table does not parse cleanly. Nothing was written.")
+    if {p["name"]: [p["start"], p["sectors"]] for p in g["parts"]} != {k: list(v) for k, v in lay.items()}:
+        die("internal check failed: the composed partition table is not the planned one. Nothing was written.")
     for n in kit["classes"]["unit_private"] + kit["classes"]["untouched"]:
-        if n in ref:
-            r = ref[n]
-            if slice_sha(fb, r["start"], r["sectors"]) != slice_sha(dest, r["start"], r["sectors"]):
+        if n in lay:
+            s0, l0 = lay[n]
+            if slice_sha(fb, s0, l0) != slice_sha(dest, s0, l0):
                 die("internal check failed: composed image changes %s. Nothing was written." % n)
     print("composed image keeps every per-unit partition identical to the unit's own dump: OK")
+    return sha256_file(dest)
 
 
 def cmd_flash(a, kit):
@@ -457,13 +626,17 @@ def cmd_flash(a, kit):
     if not a.dry_run and not ask("Write to the unit now?", a.yes):
         die("not confirmed", 1)
     g = read_flash_gpt(fb)
+    lay = {k: list(v) for k, v in plan["layout"].items()}
     stage = Path(a.work) / "stage"
     images = stage_images(kit, stage, {p["name"]: p for p in g["parts"]})
     wipes = wipe_files(kit, stage)
     if plan["verdict"] == "B":
         wipes.update(zero_files(kit, stage, kit["classes"]["slot_b"]))
     m = Mtk(a, kit)
-    need_unit("STEP 2: write the firmware")
+    after = Path(a.work) / "after.bin"
+    if after.exists():
+        after.unlink()
+    st = {"flashed_plan": plan["verdict"], "with_preloader": bool(a.with_preloader), "time": time.strftime("%F %T")}
     if plan["verdict"] == "A":
         sd = stage / "write"
         shutil.rmtree(sd, ignore_errors=True)
@@ -472,32 +645,37 @@ def cmd_flash(a, kit):
             if name in kit["classes"]["unit_private"] or name in kit["classes"]["untouched"]:
                 die("guard: refusing to write %s" % name)
             shutil.copyfile(p, sd / ("%s.%s" % (name, a.ext)))
-        rc = m.run("write_dir", dir=sd)
+        write = ("write_dir", {"dir": sd})
     else:
         dest = Path(a.work) / "composed_flash.bin"
         if not a.dry_run:
-            compose(kit, fb, dest, images, wipes)
-        rc = m.run("write_flash", file=dest)
+            st["composed_sha256"] = compose(kit, fb, dest, images, wipes, lay)
+        write = ("write_flash", {"file": dest})
+    write_json(Path(a.work) / "flash_state.json", st)
+    steps = [write]
+    if a.with_preloader:
+        for pt, fn in (("boot1", "preloader_mmcblk0boot0.bin"), ("boot2", "preloader_mmcblk0boot1.bin")):
+            steps.append(("write_preloader", {"file": stage_preloader(kit, Path(a.work), fn), "parttype": pt}))
+    steps.append(("read_flash", {"file": after}))
+    need_unit("STEP 2: write the firmware, then read the whole unit back (one session, about 40 minutes)")
+    rc = m.session(steps, owned=[Path(a.work)])
     if rc != 0 and not a.dry_run:
         print("mtkclient reported an error. Do NOT unplug yet: run verify-flash to see what is on the unit.")
-    if a.with_preloader:
-        need_unit("STEP 2b: write the preloader (only because --with-preloader was given)")
-        for pt, fn in (("boot1", "preloader_mmcblk0boot0.bin"), ("boot2", "preloader_mmcblk0boot1.bin")):
-            write_preloader(a, kit, m, pt, fn)
-    st = {"flashed_plan": plan["verdict"], "with_preloader": bool(a.with_preloader), "time": time.strftime("%F %T")}
-    write_json(Path(a.work) / "flash_state.json", st)
-    print("\nWrite finished. Now run `verify-flash` (replug in download mode again), then unplug and boot normally.")
-    return 0
+    if a.dry_run:
+        return 0
+    print("\nWrite finished. Checking the read-back ...")
+    a.reuse = True
+    return cmd_verify_flash(a, kit)
 
 
-def write_preloader(a, kit, m, pt, fn):
+def stage_preloader(kit, work, fn):
     meta = kit["preloader"][fn]
-    dst = Path(a.work) / "stage" / fn
+    dst = work / "stage" / fn
     with gzip.open(KIT / meta["file"], "rb") as s, open(dst, "wb") as o:
         shutil.copyfileobj(s, o)
     if sha256_file(dst) != meta["sha256"]:
         die("preloader image damaged")
-    return m.run("write_preloader", file=dst, parttype=pt)
+    return dst
 
 
 def cmd_verify_flash(a, kit):
@@ -506,46 +684,50 @@ def cmd_verify_flash(a, kit):
     fs = read_json(Path(a.work) / "flash_state.json") if (Path(a.work) / "flash_state.json").exists() else {}
     m = Mtk(a, kit)
     after = Path(a.work) / "after.bin"
-    if not a.reuse:
+    if not a.reuse or not after.exists():
         need_unit("STEP 3: read the unit back to prove what was written")
         if after.exists():
             after.unlink()
-        m.run("read_flash", file=after)
+        m.session([("read_flash", {"file": after})], owned=[Path(a.work)])
     if a.dry_run:
         return 0
-    want = kit["device"]["disk_sectors"] * SECTOR
-    if not after.exists() or after.stat().st_size != want:
-        die("read-back is incomplete")
-    ref = {p["name"]: p for p in kit["layout"]}
+    if not after.exists() or after.stat().st_size != fb.stat().st_size:
+        die("read-back is incomplete (replug in download mode and run verify-flash again)")
+    lay = {k: list(v) for k, v in plan["layout"].items()}
     fails, passes = [], []
     def check(label, cond):
         (passes if cond else fails).append(label)
     ver = fs.get("flashed_plan", plan["verdict"])
-    if ver == "B":
-        pg = read_flash_gpt(after)
-        check("partition table now matches the reference", [(p["name"], p["start"], p["sectors"]) for p in pg["parts"]]
-              == [(p["name"], p["start"], p["sectors"]) for p in parse_gpt((KIT / kit["gpt"]["primary"]).read_bytes())["parts"]])
+    if fs.get("composed_sha256"):
+        check("whole disk equals the composed image", sha256_file(after) == fs["composed_sha256"])
+    pg = read_flash_gpt(after)
+    check("partition table is the planned one", pg["ok"] and
+          {p["name"]: [p["start"], p["sectors"]] for p in pg["parts"]} == lay)
     for n in kit["classes"]["unit_private"] + kit["classes"]["untouched"]:
-        if n in ref:
-            r = ref[n]
-            check("%-10s unchanged (per-unit/untouched)" % n, slice_sha(fb, r["start"], r["sectors"]) == slice_sha(after, r["start"], r["sectors"]))
+        if n in lay:
+            s0, l0 = lay[n]
+            check("%-10s unchanged (per-unit/untouched)" % n, slice_sha(fb, s0, l0) == slice_sha(after, s0, l0))
     for n in kit["classes"]["flash"]:
-        r, meta = ref[n], kit["images"][n]
-        check("%-10s equals the kit image" % n, slice_sha(after, r["start"], r["sectors"]) == meta["sha256"])
+        s0, l0 = lay[n]
+        meta = kit["images"][n]
+        check("%-10s equals the kit image" % n, sha256_file(after, s0 * SECTOR, meta["bytes"]) == meta["sha256"])
     for n in (kit["classes"]["slot_b"] if ver == "B" else []):
-        r = ref[n]
-        check("%-10s cleared (unused slot b)" % n, sha256_file(after, r["start"] * SECTOR, r["sectors"] * SECTOR) ==
-              hashlib.sha256(b"\0" * (r["sectors"] * SECTOR)).hexdigest())
+        s0, l0 = lay[n]
+        check("%-10s cleared (unused slot b)" % n, sha256_file(after, s0 * SECTOR, l0 * SECTOR) ==
+              hashlib.sha256(b"\0" * (l0 * SECTOR)).hexdigest())
+    ref = {p["name"]: p for p in kit["layout"]}
     for n in kit["classes"]["wipe"]:
-        r = ref[n]
-        z = min(r["sectors"] * SECTOR, kit["wipe_bytes"].get(n, r["sectors"] * SECTOR))
-        check("%-10s wiped" % n, sha256_file(after, r["start"] * SECTOR, z) == hashlib.sha256(b"\0" * z).hexdigest())
+        s0, l0 = lay[n]
+        # same amount wipe_files() writes
+        z = min(ref[n]["sectors"] * SECTOR, kit["wipe_bytes"].get(n, ref[n]["sectors"] * SECTOR), l0 * SECTOR)
+        check("%-10s wiped" % n, sha256_file(after, s0 * SECTOR, z) == hashlib.sha256(b"\0" * z).hexdigest())
     for line in passes:
         print("  PASS", line)
     for line in fails:
         print("  FAIL", line)
     write_json(Path(a.work) / "verify_flash.json", {"pass": passes, "fail": fails, "time": time.strftime("%F %T")})
-    print("\n" + ("verify-flash: ALL PASS. Unplug, power on normally." if not fails else
+    print("\n" + ("verify-flash: ALL PASS. Unplug, connect power, then the USB cable without any button "
+                  "(first boot takes up to 10 minutes)." if not fails else
                   "verify-flash: %d FAIL. Do not give up the backup. See docs/07-troubleshooting.md; "
                   "re-run `flash` once, or `restore`." % len(fails)))
     return 0 if not fails else 4
@@ -579,6 +761,9 @@ def cmd_verify_boot(a, kit):
             good = hashlib.sha256(h).hexdigest() == info["private_fingerprint"][n]
             ok &= good
             print("  %s %-10s still identical to the unit's own backup" % ("PASS" if good else "FAIL", n))
+    df = sh(["shell", "df", "-h", "/data"]).stdout.strip().splitlines()
+    if len(df) >= 2:
+        print("  info /data (size used avail):", " ".join(df[-1].split()[1:4]))
     write_json(Path(a.work) / "verify_boot.json", {"ok": bool(ok), "time": time.strftime("%F %T")})
     print("\n" + ("verify-boot: ALL PASS" if ok else "verify-boot: something is off, see docs/05-first-boot.md"))
     return 0 if ok else 5
@@ -615,20 +800,19 @@ def cmd_restore(a, kit):
     if not a.dry_run and not ask("Restore the original firmware now?", a.yes):
         die("not confirmed", 1)
     m = Mtk(a, kit)
-    need_unit("RESTORE")
-    m.run("write_flash", file=fb)
+    back = Path(a.work) / "restored.bin"
+    if back.exists() and not a.dry_run:
+        back.unlink()
+    steps = [("write_flash", {"file": fb})]
     if a.with_preloader:
-        need_unit("RESTORE the preloader")
         for pt, fn in (("boot1", "preloader_mmcblk0boot0.bin"), ("boot2", "preloader_mmcblk0boot1.bin")):
             if (Path(a.backup) / fn).exists():
-                m.run("write_preloader", file=Path(a.backup) / fn, parttype=pt)
+                steps.append(("write_preloader", {"file": Path(a.backup) / fn, "parttype": pt}))
+    steps.append(("read_flash", {"file": back}))
+    need_unit("RESTORE: write the unit's own backup back, then read it back to compare (one session)")
+    m.session(steps, owned=[Path(a.work)])
     if a.dry_run:
         return 0
-    need_unit("RESTORE CHECK: read the unit back and compare with the backup")
-    back = Path(a.work) / "restored.bin"
-    if back.exists():
-        back.unlink()
-    m.run("read_flash", file=back)
     good = back.exists() and sha256_file(back) == info["flash_sha256"]
     print("\nrestore: %s" % ("the unit is byte-identical to the backup again." if good else
           "the read-back differs from the backup. Run restore again (see docs/06-recovery.md)."))
@@ -642,6 +826,8 @@ def main():
     ap.add_argument("--mtk", help="mtkclient command, e.g. 'python3 /path/to/mtkclient/mtk.py'")
     ap.add_argument("--mtk-extra", help="extra arguments appended to every mtk call")
     ap.add_argument("--dry-run", action="store_true", help="print the mtk commands, do not run them")
+    ap.add_argument("--no-root", action="store_true", help="macOS: do not run mtkclient as root (it then cannot "
+                    "reach the speaker unless this whole tool already runs as root)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("doctor"); p.add_argument("--quick", action="store_true", help="skip hashing the big images")
     p = sub.add_parser("backup"); p.add_argument("--out", required=True); p.add_argument("--once", action="store_true")

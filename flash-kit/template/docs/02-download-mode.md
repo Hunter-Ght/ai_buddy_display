@@ -9,8 +9,18 @@ is what `mtkclient` uses. It does **not** need an unlocked bootloader, a custom 
 3. Keep holding it and plug the USB **data** cable into the computer.
 4. The command you started (`mtk ...` via the kit) should say it found the device. **Release the button then.**
 
-The kit's tool prints this reminder before every step that needs it. Each separate `mtk` invocation needs the unit in
-download mode again, so you may be asked to replug between steps. That is normal.
+The kit's tool prints this reminder before every step that needs it. It bundles the work into as few download-mode
+sessions as possible (`mtk multi`): **one** for the backup (two full reads + both boot areas, ~40 min), **one** for the
+write + read-back (~40 min). Each session needs the button routine once.
+
+On macOS a password dialog appears at the start of each session (mtkclient needs root there, see `01-install.md`):
+type the login password, then do the button routine.
+
+## If it keeps printing "Handshake failed"
+A session that stopped half-way (e.g. the exploit failed because mtkclient had no root) leaves the chip in a state
+where the next handshake fails forever, although the Mac still lists a "Generic CDC" MediaTek device (vid 0x0e8d,
+pid 0x0003). Unplug, wait 5 s, and do the button routine again. While mtkclient is simply waiting with no unit in
+download mode, an occasional "Handshake failed, retrying" is normal: it is probing the plugged-in speaker.
 
 ## If it is not detected
 * Start the command **first**, then do the button routine (the tool waits).

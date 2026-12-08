@@ -7,10 +7,10 @@ steps (buttons, cables). Your job is to run the steps below **in order**, stop w
 **Read this whole file first. Then `docs/03-partition-policy.md`.** Everything else is on demand.
 
 > Status of this kit: the logic (backup → compare → plan → write → read back → verify → restore) is covered by
-> offline tests against a simulated disk (`tests/`). **It has not yet been run on a second physical unit**, and
-> the exact `mtkclient` command names were taken from its documentation, not from a live run. That is why the
-> flow is built around a mandatory full backup and read-back verification. Report anything that behaves
-> differently from this document.
+> offline tests against a simulated disk (`tests/`), and the whole procedure has been **run on a second physical
+> unit from a Mac**: a stock LX04 with a different eMMC (Toshiba, 3.69 GiB vs the reference's 3.64 GiB) and the
+> factory A/B layout → plan B → verified write → booted, root `adb`, its own serial/MAC intact, 1.9 GB free.
+> Still built around a mandatory full backup and read-back verification. Report anything that behaves differently.
 
 ## Hard rules (never break these)
 
@@ -23,7 +23,7 @@ steps (buttons, cables). Your job is to run the steps below **in order**, stop w
 3. **Never run `flash` without the human's explicit OK**, given after you showed them the `plan` output.
 4. **Never use another unit's backup to restore** (it would copy that unit's identity). Name backup folders clearly.
 5. **Never upload, commit or send** this kit, a backup folder, or `work/` anywhere. They contain Xiaomi/PATECH firmware
-   and (backup, work) the unit's serial/MAC. `report` is the only thing that is safe to send back.
+   and (backup, work) the unit's serial/MAC; `work/hwparam.json` (written by mtkclient) holds its chip and eMMC IDs. `report` is the only thing that is safe to send back.
 6. Do not unplug the unit while `mtkclient` is writing. Do not use a USB hub.
 7. If a step fails and you are not sure why: **stop, keep the backup, report**. Do not improvise writes.
 
@@ -38,6 +38,7 @@ images/*.img.gz          the common partitions of the working unit (lk_a boot_a 
 images/preloader_*.gz    both eMMC boot-area preloaders (only used with --with-preloader, see below)
 reference/               reference partition table, sanitized getprop, hardware of the source unit
 tools/lx04_flash.py      the orchestrator (python3.8+, stdlib only)
+tools/setup_mtkclient_macos.sh   installs mtkclient on a Mac (no Homebrew needed), see docs/01-install.md
 docs/                    01 install - 02 download mode - 03 partition policy - 04 procedure - 05 first boot -
                          06 recovery - 07 troubleshooting - 08 provenance
 tests/                   offline tests (fake mtkclient); run them if you modify the tool
@@ -49,17 +50,22 @@ NOT in the kit, by design: any per-unit partition, `metadata`, `userdata`, the s
 
 Work from the kit folder. Use a folder with ~12 GB free as `--work` (default `./work`).
 Set the mtkclient command once: `export MTK_CMD="python3 /path/to/mtkclient/mtk.py"` (or put `mtk` on PATH).
+On a Mac: `bash tools/setup_mtkclient_macos.sh`, then `export MTK_CMD="$HOME/LX04-tools/mtk"`. There every mtkclient
+session starts with a **password dialog** (it needs root for USB): tell the human to type their login password.
+
+The human does the button routine (`docs/02`) **twice in all**: once for the backup, once for the write. Each
+session takes about 40 minutes; tell them not to touch the cable meanwhile.
 
 | # | Command | What it does | Expected | If not |
 |---|---------|--------------|----------|--------|
 | 0 | `python3 tools/lx04_flash.py doctor` | checks python, mtkclient, space, kit hashes | `doctor: ready` | install per `docs/01-install.md` |
-| 1 | `python3 tools/lx04_flash.py backup --out ~/LX04-friend-backup` | **reads** the whole eMMC twice + both preloaders; asks the human to put the unit in download mode (`docs/02`) | `two independent reads are identical` and `backup OK` | reads differ → other cable/port, repeat. Nothing was written. |
-| 2 | `python3 tools/lx04_flash.py plan --backup ~/LX04-friend-backup` | parses the unit's own partition table, compares with the reference | `PLAN A` or `PLAN B` | `STOP` → **do not flash**; go to "Decision tree" |
-| 3 | show the `plan` output to the human; **get a clear yes** | | | |
-| 4 | `python3 tools/lx04_flash.py flash --backup ~/LX04-friend-backup --yes` | A: writes only the common partitions + wipes `metadata`/`userdata`. B: replaces the partition table too (composed offline from the unit's own dump) | `Write finished` | on error do NOT unplug; run step 5 |
-| 5 | `python3 tools/lx04_flash.py verify-flash --backup ~/LX04-friend-backup` | reads the unit back and compares byte for byte | `verify-flash: ALL PASS` | any `FAIL` → `docs/07-troubleshooting.md`; re-run step 4 once, else `restore` |
-| 6 | unplug, connect the normal power adapter, wait up to **10 minutes** (first boot formats user data) | | boot animation, then the ROM's home screen | `docs/05-first-boot.md` |
-| 7 | human enables USB debugging (`docs/05`); then `python3 tools/lx04_flash.py verify-boot --backup ~/LX04-friend-backup` | checks the ROM identity over adb and re-reads the per-unit partitions | `verify-boot: ALL PASS` | |
+| 1 | `python3 tools/lx04_flash.py backup --out ~/LX04-friend-backup` | **reads** the whole eMMC twice + both preloaders in one download-mode session (~40 min; `docs/02`) | `two independent reads are identical` and `backup OK` | reads differ → other cable/port, repeat. Nothing was written. |
+| 2 | `python3 tools/lx04_flash.py plan --backup ~/LX04-friend-backup` | parses the unit's own partition table, works out the layout for this unit | `PLAN A` or `PLAN B` (a different eMMC size is fine, see 03) | `STOP` → **do not flash**; go to "Decision tree" |
+| 3 | show the `plan` output to the human (incl. the new `userdata` size); **get a clear yes** | | | |
+| 4 | `python3 tools/lx04_flash.py flash --backup ~/LX04-friend-backup --yes` | A: writes only the common partitions + wipes `metadata`/`userdata`. B: rewrites the unit's own partition table too (composed offline from its dump). Then reads the whole unit back **in the same session** and verifies it | `verify-flash: ALL PASS` | any `FAIL` → `docs/07-troubleshooting.md`; `verify-flash` re-reads; re-run step 4 once, else `restore` |
+| 5 | (only if step 4 could not finish its read-back) `python3 tools/lx04_flash.py verify-flash --backup ~/LX04-friend-backup` | reads the unit back and compares byte for byte | `verify-flash: ALL PASS` | as above |
+| 6 | unplug, connect the normal power adapter, plug the USB cable back in **without** a button; wait up to **10 minutes** (first boot formats user data) | | boot animation, then the ROM's home screen | `docs/05-first-boot.md` |
+| 7 | `python3 tools/lx04_flash.py verify-boot --backup ~/LX04-friend-backup` (adb usually comes up by itself, already root; else `docs/05`) | checks the ROM identity over adb, re-reads the per-unit partitions, prints the free space | `verify-boot: ALL PASS` | |
 | 8 | `python3 tools/lx04_flash.py report --backup ~/LX04-friend-backup` | writes `work/report.txt` | safe to send back | |
 
 `--dry-run` (before the subcommand) prints the `mtk` commands without running them.

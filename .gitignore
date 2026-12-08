@@ -47,3 +47,7 @@ preview_gallery/gift_red_envelope_*.png
 # --- Python caches ---
 __pycache__/
 *.pyc
+
+# --- mtkclient writes chip IDs (hwparam.json) and session state into its working folder ---
+hwparam.json
+.state

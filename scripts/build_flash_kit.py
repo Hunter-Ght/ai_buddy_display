@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "flash-kit" / "template"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 FLASH = ["lk_a", "boot_a", "tee_a", "odmdtbo_a", "logo", "para", "system_a", "vendor_a"]
 UNIT_PRIVATE = ["proinfo", "nvram", "persist", "protect1", "protect2", "seccfg", "frp"]
@@ -126,6 +126,8 @@ def main():
             "write_dir": ["wl", "{dir}"],
             "write_flash": ["wf", "{file}"],
             "write_preloader": ["w", "preloader", "{file}", "--parttype", "{parttype}"],
+            # several of the above in one download-mode session (commands joined with ';')
+            "multi": ["multi", "{commands}"],
         },
         "expect_after_boot": {"ro.build.display.id": "PATECH MOD ROM V3", "ro.product.model": "LX04",
                               "ro.product.device": "mi_lx04", "ro.boot.slot_suffix": "_a", "ro.hardware": "mt8167"},

@@ -66,10 +66,10 @@ echo "==> 3/6 Building React + Vite frontend..."
 npm run build
 
 echo "==> 4/6 Running Rust unit tests..."
-(cd src-tauri && cargo test --lib "${CARGO_FEATURES[@]}")
+(cd src-tauri && cargo test --lib ${CARGO_FEATURES[@]+"${CARGO_FEATURES[@]}"})
 
 echo "==> 5/6 Building macOS Apple Silicon .app..."
-npx tauri build --target "$TARGET" --bundles app "${CARGO_FEATURES[@]}"
+npx tauri build --target "$TARGET" --bundles app ${CARGO_FEATURES[@]+"${CARGO_FEATURES[@]}"}
 
 echo "==> 6/6 Packaging .dmg with hdiutil..."
 STAGING="$(mktemp -d -t lx04-dmg)"

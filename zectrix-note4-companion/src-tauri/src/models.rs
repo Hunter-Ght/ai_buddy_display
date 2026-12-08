@@ -724,7 +724,7 @@ pub struct Settings {
     pub auto_connect: bool,
     pub theme: EInkTheme,
     /// The companion character shown by every layout that has one (`lulu`, `doujie`, `mochi`,
-    /// `capy`, `clawd`). Independent of the layout so any layout can host any buddy.
+    /// `capy`, `clawd`, `codex`). Independent of the layout so any layout can host any buddy.
     #[serde(default = "default_buddy")]
     pub buddy: String,
     /// Light / dark for layouts the speaker draws itself; `auto` darkens during the night window.
@@ -780,7 +780,7 @@ pub struct Settings {
 }
 
 /// Buddy keys in picker order.
-pub const BUDDIES: [&str; 5] = ["lulu", "doujie", "mochi", "capy", "clawd"];
+pub const BUDDIES: [&str; 6] = ["lulu", "doujie", "mochi", "capy", "clawd", "codex"];
 
 fn default_buddy() -> String {
     "lulu".into()

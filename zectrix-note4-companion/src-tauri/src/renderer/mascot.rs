@@ -56,6 +56,13 @@ static CLAWD_DONE: &[u8] = include_bytes!("../../assets/characters/clawd_done.pn
 static CLAWD_ERROR: &[u8] = include_bytes!("../../assets/characters/clawd_error.png");
 static CLAWD_IDLE: &[u8] = include_bytes!("../../assets/characters/clawd_idle.png");
 
+// Codex 奶白云 (480×394, same framing as Clawd)
+static CODEX_WORKING: &[u8] = include_bytes!("../../assets/characters/codex_working.png");
+static CODEX_WAITING: &[u8] = include_bytes!("../../assets/characters/codex_waiting.png");
+static CODEX_DONE: &[u8] = include_bytes!("../../assets/characters/codex_done.png");
+static CODEX_ERROR: &[u8] = include_bytes!("../../assets/characters/codex_error.png");
+static CODEX_IDLE: &[u8] = include_bytes!("../../assets/characters/codex_idle.png");
+
 fn data_uri(cell: &'static OnceLock<String>, bytes: &[u8]) -> &'static str {
     cell.get_or_init(|| {
         format!(
@@ -83,6 +90,7 @@ enum CharacterId {
     MochiCat,
     Capybara,
     Clawd,
+    Codex,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,13 +266,40 @@ const SPEC_CLAWD: CharacterSpec = CharacterSpec {
     idle: &["在这儿陪你", "歇一小会儿", "随时叫我"],
 };
 
+const SPEC_CODEX: CharacterSpec = CharacterSpec {
+    id: CharacterId::Codex,
+    rect: (10.0, 103.0, 218.0, 179.0),
+    prop_anchor: (196.0, 105.0),
+    bubble: BubbleStyle::Pill,
+    palette: CharacterPalette {
+        paper: "#F8F7F4",
+        halo: "#E4E7FA",
+        ink: "#1B1E33",
+        muted: "#6E7186",
+        hairline: "#DDDFEA",
+        accent: "#2A3AE0",
+        waiting_bg: "#2230B8",
+        done_color: "#2F7A55",
+        error_color: "#C0413A",
+        bar_fill: "#2A3AE0",
+        bar_track: "#E6E8F4",
+    },
+    quota_suffix: "剩余",
+    multi_suffix: "朵云在跑",
+    working: &["光标闪闪，在写呢", "飘过来敲代码", "跑一下试试…"],
+    waiting: &["等你回个 y", "这步要你点头", "停在这儿等你"],
+    done: &["跑通啦！", "提交好啦，眨个眼", "这件搞定了"],
+    error: &["报错了，来看看？", "云有点塌了…", "卡在这一步了"],
+    idle: &["> 随时待命_", "飘着陪你", "敲我就来"],
+};
+
 // ---------------------------------------------------------------------------
 // Buddy: which character every layout uses (independent of the layout)
 // ---------------------------------------------------------------------------
 
 static BUDDY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Sets the buddy from settings (`lulu`, `doujie`, `mochi`, `capy`, `clawd`); unknown keys fall back to lulu.
+/// Sets the buddy from settings (`lulu`, `doujie`, `mochi`, `capy`, `clawd`, `codex`); unknown keys fall back to lulu.
 pub fn set_buddy(key: &str) {
     let i = ALL_SPECS.iter().position(|s| char_key(s.id) == key).unwrap_or(0);
     BUDDY.store(i as u8, std::sync::atomic::Ordering::Relaxed);
@@ -330,6 +365,11 @@ fn sticker_uri(id: CharacterId, status: AgentStatus) -> &'static str {
         (CharacterId::Clawd, AgentStatus::Done) => cached_uri!(CLAWD_DONE),
         (CharacterId::Clawd, AgentStatus::Error) => cached_uri!(CLAWD_ERROR),
         (CharacterId::Clawd, AgentStatus::Idle) => cached_uri!(CLAWD_IDLE),
+        (CharacterId::Codex, AgentStatus::Working) => cached_uri!(CODEX_WORKING),
+        (CharacterId::Codex, AgentStatus::Waiting) => cached_uri!(CODEX_WAITING),
+        (CharacterId::Codex, AgentStatus::Done) => cached_uri!(CODEX_DONE),
+        (CharacterId::Codex, AgentStatus::Error) => cached_uri!(CODEX_ERROR),
+        (CharacterId::Codex, AgentStatus::Idle) => cached_uri!(CODEX_IDLE),
     }
 }
 
@@ -354,8 +394,8 @@ pub fn with_layered_character<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-const ALL_SPECS: [&CharacterSpec; 5] = [
-    &SPEC_LULU, &SPEC_DOUJIE, &SPEC_MOCHI, &SPEC_CAPY, &SPEC_CLAWD,
+const ALL_SPECS: [&CharacterSpec; 6] = [
+    &SPEC_LULU, &SPEC_DOUJIE, &SPEC_MOCHI, &SPEC_CAPY, &SPEC_CLAWD, &SPEC_CODEX,
 ];
 
 fn char_key(id: CharacterId) -> &'static str {
@@ -365,6 +405,7 @@ fn char_key(id: CharacterId) -> &'static str {
         CharacterId::MochiCat => "mochi",
         CharacterId::Capybara => "capy",
         CharacterId::Clawd => "clawd",
+        CharacterId::Codex => "codex",
     }
 }
 
@@ -375,6 +416,7 @@ fn char_name(id: CharacterId) -> &'static str {
         CharacterId::MochiCat => "团子",
         CharacterId::Capybara => "水豚",
         CharacterId::Clawd => "Clawd",
+        CharacterId::Codex => "Codex",
     }
 }
 
@@ -424,6 +466,11 @@ fn sprite_file(id: CharacterId, status: AgentStatus) -> &'static str {
         (CharacterId::Clawd, AgentStatus::Done) => "clawd_done.png",
         (CharacterId::Clawd, AgentStatus::Error) => "clawd_error.png",
         (CharacterId::Clawd, AgentStatus::Idle) => "clawd_idle.png",
+        (CharacterId::Codex, AgentStatus::Working) => "codex_working.png",
+        (CharacterId::Codex, AgentStatus::Waiting) => "codex_waiting.png",
+        (CharacterId::Codex, AgentStatus::Done) => "codex_done.png",
+        (CharacterId::Codex, AgentStatus::Error) => "codex_error.png",
+        (CharacterId::Codex, AgentStatus::Idle) => "codex_idle.png",
     }
 }
 
@@ -454,6 +501,11 @@ fn sprite_bytes(id: CharacterId, status: AgentStatus) -> &'static [u8] {
         (CharacterId::Clawd, AgentStatus::Done) => CLAWD_DONE,
         (CharacterId::Clawd, AgentStatus::Error) => CLAWD_ERROR,
         (CharacterId::Clawd, AgentStatus::Idle) => CLAWD_IDLE,
+        (CharacterId::Codex, AgentStatus::Working) => CODEX_WORKING,
+        (CharacterId::Codex, AgentStatus::Waiting) => CODEX_WAITING,
+        (CharacterId::Codex, AgentStatus::Done) => CODEX_DONE,
+        (CharacterId::Codex, AgentStatus::Error) => CODEX_ERROR,
+        (CharacterId::Codex, AgentStatus::Idle) => CODEX_IDLE,
     }
 }
 
@@ -471,6 +523,7 @@ static BLINK_PATCHES: &[(&str, &[u8])] = blink_assets!(
     "doujie_working_0.png", "doujie_working_1.png", "capy_waiting_0.png",
     "clawd_idle_0.png", "clawd_idle_1.png", "clawd_working_0.png", "clawd_working_1.png",
     "clawd_waiting_0.png", "clawd_waiting_1.png",
+    "codex_idle_0.png", "codex_waiting_0.png", "codex_waiting_1.png",
 );
 
 /// Character asset bytes served to the LX04 (`lulu_working.png`, `blink/lulu_0.png`, …).

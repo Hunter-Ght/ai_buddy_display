@@ -32,7 +32,7 @@ import java.util.Set;
  * goes back to the Mac so every layout follows.
  */
 final class FocusPage extends ScenePage implements CharacterActor.Listener, Sprite.Painter {
-    static final String[] BUDDIES = {"lulu", "doujie", "mochi", "capy", "clawd"};
+    static final String[] BUDDIES = {"lulu", "doujie", "mochi", "capy", "clawd", "codex"};
 
     private static final float LOW_QUOTA = 10f;
     private static final long DONE_SHOW_MS = 45000L;
@@ -1597,12 +1597,15 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
 
     // ---- buddy wheel ------------------------------------------------------------------------
 
+    /** Buddies fan out evenly over the upper half circle, left to right. */
+    private static final float WHEEL_STEP = 180f / (BUDDIES.length - 1);
+
     private float wheelX(int i) {
-        return ACTOR_BOX.centerX() + (float) Math.cos(Math.toRadians(180 + i * 40)) * 175f;
+        return ACTOR_BOX.centerX() + (float) Math.cos(Math.toRadians(180 + i * WHEEL_STEP)) * 175f;
     }
 
     private float wheelY(int i) {
-        return ACTOR_BOX.centerY() + 6f + (float) Math.sin(Math.toRadians(180 + i * 40)) * 175f;
+        return ACTOR_BOX.centerY() + 6f + (float) Math.sin(Math.toRadians(180 + i * WHEEL_STEP)) * 175f;
     }
 
     private void openWheel() {

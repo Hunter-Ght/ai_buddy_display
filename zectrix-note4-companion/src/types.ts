@@ -16,7 +16,7 @@ export type EInkTheme =
   | "terminal"
   | "metro"
   | "editorial_swiss";
-export type Buddy = "lulu" | "doujie" | "mochi" | "capy" | "clawd";
+export type Buddy = "lulu" | "doujie" | "mochi" | "capy" | "clawd" | "codex";
 export type ColorScheme = "auto" | "light" | "dark";
 export type EInkImageFormat = "mono" | "gray4" | "gray16";
 export type PageKind = "overview" | "timeline" | "quota_detail" | "gallery" | "gift_card";
@@ -159,7 +159,7 @@ export interface Settings {
   connection_mode: ConnectionMode;
   auto_connect: boolean;
   theme: EInkTheme;
-  /** Companion character used by every layout: lulu, doujie, mochi, capy, clawd. */
+  /** Companion character used by every layout: lulu, doujie, mochi, capy, clawd, codex. */
   buddy: Buddy;
   /** Light / dark for layouts the speaker draws itself. */
   color_scheme: ColorScheme;

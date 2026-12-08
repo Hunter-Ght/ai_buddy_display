@@ -705,7 +705,8 @@ final class CharacterActor {
         float dt = lastFrame == 0L ? 0.016f : Math.min(0.064f, (now - lastFrame) / 1000f);
         lastFrame = now;
 
-        boolean clawd = "clawd".equals(def.id);
+        // Clawd and Codex both type on a little laptop, so they share the gentle two-tap bob.
+        boolean laptop = "clawd".equals(def.id) || "codex".equals(def.id);
         String idleSprite = settledErrorFace(now) ? def.spriteFor("idle") : null;
         Bitmap idle = idleSprite != null ? store.get(idleSprite) : null;
         String displayedSprite = idle != null ? idleSprite : sprite;
@@ -770,7 +771,7 @@ final class CharacterActor {
             breathAmp = 0.014f;
             swayDeg = 0.9f;
             swayPeriod = 2.5f;
-            if (clawd) {
+            if (laptop) {
                 // Tap twice, then pause. Keep the laptop nearly level.
                 float beat = ((now - stateSince) % 2000L) / 220f;
                 bob = beat < 2f ? 2.5f * (float) Math.sin(Math.PI * (beat % 1f)) : 0f;

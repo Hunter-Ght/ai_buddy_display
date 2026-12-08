@@ -6,7 +6,7 @@ import { assets, CharacterDef, Job, jobHeadline, jobWho, Scene, sceneIsNight, sc
 import { clamp, Confetti, easeInOutSine, easeOutBack, easeOutCubic, heartbeat, lerp, pressDown, pressScale, pressSpring, pressUp, progress, RGBA, rgba, Spring } from "./motion";
 import { Ctx, fit, font, H, hhmm, odometer, Page, roundRect, text, W } from "./pages";
 
-export const BUDDIES = ["lulu", "doujie", "mochi", "capy", "clawd"];
+export const BUDDIES = ["lulu", "doujie", "mochi", "capy", "clawd", "codex"];
 
 const LOW_QUOTA = 10;
 /** Text column left of the buddy. */
@@ -1333,7 +1333,8 @@ export class FocusPage extends Page {
   // ---- buddy wheel -----------------------------------------------------------------------------
 
   private wheelPos(i: number) {
-    const a = ((180 + i * 40) * Math.PI) / 180;
+    // Buddies fan out evenly over the upper half circle, left to right (same as FocusPage.java).
+    const a = ((180 + (i * 180) / (BUDDIES.length - 1)) * Math.PI) / 180;
     return { x: ACTOR.x + ACTOR.w / 2 + Math.cos(a) * 175, y: ACTOR.y + ACTOR.h / 2 + 6 + Math.sin(a) * 175 };
   }
 

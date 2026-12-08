@@ -535,7 +535,8 @@ export class CharacterActor {
     if (!this.def || !this.sprite) return;
     const dt = this.lastFrame === 0 ? 0.016 : Math.min(0.064, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
-    const clawd = this.def.id === "clawd";
+    // Clawd and Codex both type on a little laptop, so they share the gentle two-tap bob.
+    const laptop = this.def.id === "clawd" || this.def.id === "codex";
     const idle = this.settledErrorFace(now) ? assets.get(this.def.sprites.idle) : null;
     const displayedSprite = idle ? this.def.sprites.idle : this.sprite;
     const bmp = idle ?? assets.get(this.sprite);
@@ -593,7 +594,7 @@ export class CharacterActor {
       breathAmp = 0.014;
       swayDeg = 0.9;
       swayPeriod = 2.5;
-      if (clawd) {
+      if (laptop) {
         // Tap twice, then pause. Keep the laptop nearly level.
         const beat = ((now - this.stateSince) % 2000) / 220;
         bob = beat < 2 ? 2.5 * Math.sin(Math.PI * (beat % 1)) : 0;

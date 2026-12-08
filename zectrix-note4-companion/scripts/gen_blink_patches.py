@@ -8,10 +8,12 @@ blink, so the character never needs a second full-size image per state.
 Output: src-tauri/assets/characters/blink/<sticker>_<n>.png and rig.json (patch placement).
 
     python3 -m venv /tmp/v && /tmp/v/bin/pip install opencv-python-headless numpy pillow
-    /tmp/v/bin/python scripts/gen_blink_patches.py
+    /tmp/v/bin/python scripts/gen_blink_patches.py              # every sticker
+    /tmp/v/bin/python scripts/gen_blink_patches.py codex_idle   # only these, keep the rest of rig.json
 """
 import json
 import os
+import sys
 
 import cv2
 import numpy as np
@@ -30,6 +32,9 @@ EYES = {
     "clawd_idle": dict(eyes=[(147, 109, 17, 18), (302, 109, 17, 18)], lid=(21, 33, 51), w=5, sag=0.24),
     "clawd_working": dict(eyes=[(134, 168, 17, 18), (248, 155, 17, 19)], lid=(21, 33, 51), w=5, sag=0.22),
     "clawd_waiting": dict(eyes=[(146, 111, 20, 21), (302, 106, 20, 22)], lid=(21, 33, 51), w=5, sag=0.24),
+    # Codex winks with its ">" eye, so only the bead eye blinks; the closed lid uses the cobalt face colour.
+    "codex_idle": dict(eyes=[(287, 205, 16, 15)], lid=(224, 58, 42), w=5, sag=0.24),
+    "codex_waiting": dict(eyes=[(198, 198, 15, 15), (282, 186, 15, 15)], lid=(224, 58, 42), w=5, sag=0.24),
 }
 
 
@@ -100,8 +105,14 @@ def make_patch(img, cx, cy, rx, ry, lid, w, sag, lashes=False, side=0):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    only = sys.argv[1:]
     rig = {}
+    if only:
+        with open(os.path.join(ROOT, "rig.json")) as f:
+            rig = json.load(f)["blink"]
     for name, spec in EYES.items():
+        if only and name not in only:
+            continue
         img = cv2.imread(os.path.join(ROOT, name + ".png"), cv2.IMREAD_UNCHANGED)
         patches = []
         for i, (cx, cy, rx, ry) in enumerate(spec["eyes"]):
@@ -113,7 +124,7 @@ def main():
         rig[name] = patches
     with open(os.path.join(ROOT, "rig.json"), "w") as f:
         json.dump({"blink": rig}, f, indent=1, sort_keys=True)
-    print("wrote", sum(len(v) for v in rig.values()), "patches")
+    print("wrote", sum(len(rig[n]) for n in (only or rig)), "patches")
 
 
 if __name__ == "__main__":

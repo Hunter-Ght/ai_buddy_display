@@ -43,6 +43,25 @@
     "y": 120
    }
   ],
+  "codex_idle": [
+   {
+    "file": "blink/codex_idle_0.png",
+    "x": 255,
+    "y": 174
+   }
+  ],
+  "codex_waiting": [
+   {
+    "file": "blink/codex_waiting_0.png",
+    "x": 167,
+    "y": 167
+   },
+   {
+    "file": "blink/codex_waiting_1.png",
+    "x": 251,
+    "y": 155
+   }
+  ],
   "doujie": [
    {
     "file": "blink/doujie_0.png",

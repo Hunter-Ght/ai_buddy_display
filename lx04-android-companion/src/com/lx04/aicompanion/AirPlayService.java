@@ -384,7 +384,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
         c.append(String.format(Locale.US, "  audio_backend_buffer_desired_length_in_seconds = %.3f;\n",
                 AirPlayOutput.LEAD_MS / 1000f));
         c.append(String.format(Locale.US, "  airplay_device_id = 0x%012XL;\n", deviceId()));
-        c.append("  default_airplay_volume = -15.0;\n");
+        c.append("  default_airplay_volume = -22.5;\n"); // a quarter, as FIRST_VOLUME
         c.append("};\n");
         // 16-bit stereo at the mixer's 48 kHz (AirPlay 2 builds default to S32).
         c.append("stdout = {\n");
@@ -640,9 +640,12 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
     /**
      * The iPhone / Mac slider moved (0..1): set the speaker's media volume to match, on the same
      * scale XiaoAi uses for its own music (STREAM_MUSIC, 20 steps; full slider = XiaoAi's 100 %).
-     * A session's first volume is capped at the louder of what the speaker was already set to and
-     * half way, so connecting never blasts; the slider is moved back to match.
+     * A session's first volume is capped at a quarter (5 of 20 steps), so connecting never blasts;
+     * the slider is moved back to match. A quieter slider is kept as it is.
      */
+    /** Where a new session's volume starts at most: a quarter of the slider. */
+    private static final float FIRST_VOLUME = 0.25f;
+
     private void applySenderVolume(float v, boolean first) {
         int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         int idx = Math.round(v * max);
@@ -650,7 +653,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             idx = 1;
         }
         if (first) {
-            int cap = Math.max(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC), max / 2);
+            int cap = Math.max(1, Math.round(max * FIRST_VOLUME));
             if (idx > cap) {
                 idx = cap;
                 final float db = -30f + 30f * idx / Math.max(1, max);

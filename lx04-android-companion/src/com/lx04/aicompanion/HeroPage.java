@@ -166,7 +166,14 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener, JobSh
 
     @Override
     long idleFrameMs() {
-        return hasCharacter || waitingSince >= 0L ? 33L : 0L;
+        if (waitingSince >= 0L) {
+            return 33L; // the 等你 pill pulses
+        }
+        if (!hasCharacter) {
+            return 0L;
+        }
+        // The buddy at 30 fps, or 20 while it only breathes slowly (idle, done, error, asleep).
+        return actor.calm() ? 50L : 33L;
     }
 
     @Override

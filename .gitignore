@@ -43,3 +43,7 @@ preview_gallery/lx04_*.png
 preview_gallery/theme_*.png
 preview_gallery/gift_christmas_*.png
 preview_gallery/gift_red_envelope_*.png
+
+# --- Python caches ---
+__pycache__/
+*.pyc

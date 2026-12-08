@@ -173,7 +173,7 @@ const FRAME_OPTIONS: { id: GiftCardFrame; title: string; sub: string; photo: boo
   { id: "ribbon_box", title: "缎带礼盒", sub: "十字缎带 + 蝴蝶结 + 吊牌", photo: true },
   { id: "vertical_letter", title: "竖排信笺", sub: "从右往左竖排 + 名章", photo: false },
   { id: "red_envelope", title: "新春红包", sub: "红包封舌 + 福字封印 · 适合春节", photo: false },
-  { id: "christmas", title: "圣诞树礼卡", sub: "满屏雪景彩灯松树 + 红丝带蝴蝶结署名吊牌（四季通用）", photo: true },
+  { id: "christmas", title: "圣诞树礼卡", sub: "音箱上会动：先拆礼盒，随音乐点亮彩灯、落雪；点树、星星、彩灯、吊牌都有彩蛋（点「试演」看）", photo: true },
   { id: "minimal_stamp", title: "极简邮票信笺", sub: "双线框 + 复古邮票", photo: true },
   { id: "botanical_ink", title: "和风墨枝留白", sub: "手绘墨色枝叶 + 留白", photo: true },
   { id: "tech_blueprint", title: "博朗工业蓝图", sub: "设备铭牌 + 规格坐标", photo: true },

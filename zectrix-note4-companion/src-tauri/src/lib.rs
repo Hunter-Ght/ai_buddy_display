@@ -1424,9 +1424,16 @@ async fn seal_gift_card_to_lx04(
     ctx.gift_card = gift_card;
     let renderer = ctrl.renderer.clone();
     let color_mode = ctrl.core.read().await.settings.display_color_mode;
-    let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+    let (png, layers) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, Option<Vec<u8>>)> {
         let raw = renderer.render_png(&ctx)?;
-        apply_display_color_mode(&raw, color_mode)
+        let png = apply_display_color_mode(&raw, color_mode)?;
+        // The card still works as one picture if its layers cannot be made.
+        let layers = renderer
+            .render_gift_layers(&ctx.gift_card, color_mode)
+            .map_err(|e| tracing::warn!("gift layers: {e:#}"))
+            .ok()
+            .flatten();
+        Ok((png, layers))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1444,6 +1451,7 @@ async fn seal_gift_card_to_lx04(
             title,
             signature,
             audio: resolved_audio,
+            layers,
         })
         .await;
 
@@ -1478,9 +1486,16 @@ async fn rehearse_gift_on_lx04(
     ctx.gift_card = gift_card;
     let renderer = ctrl.renderer.clone();
     let color_mode = ctrl.core.read().await.settings.display_color_mode;
-    let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+    let (png, layers) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, Option<Vec<u8>>)> {
         let raw = renderer.render_png(&ctx)?;
-        apply_display_color_mode(&raw, color_mode)
+        let png = apply_display_color_mode(&raw, color_mode)?;
+        // The card still works as one picture if its layers cannot be made.
+        let layers = renderer
+            .render_gift_layers(&ctx.gift_card, color_mode)
+            .map_err(|e| tracing::warn!("gift layers: {e:#}"))
+            .ok()
+            .flatten();
+        Ok((png, layers))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1492,6 +1507,7 @@ async fn rehearse_gift_on_lx04(
             title,
             signature,
             audio: resolved_audio,
+            layers,
         })
         .await;
 

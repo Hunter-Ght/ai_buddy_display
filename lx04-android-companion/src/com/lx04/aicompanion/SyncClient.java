@@ -502,9 +502,11 @@ public final class SyncClient {
                 int audioVol = obj.optInt("gift_audio_volume", prefs.getGiftAudioVolume());
                 String giftTitle = obj.optString("gift_title", "");
                 String giftSignature = obj.optString("gift_signature", "");
+                boolean hasLayers = obj.optBoolean("gift_has_layers", false);
                 handleGiftSeal(target,
                         giftTitle.isEmpty() ? prefs.getGiftTitle() : giftTitle,
                         giftSignature.isEmpty() ? prefs.getGiftSignature() : giftSignature,
+                        hasLayers,
                         hasAudio, audioExt, audioVol);
             } else if (!prefs.isGiftSealed() && frameSeq > 0L) {
                 fetchAndDeliverFrame(target.ip, target.port, frameSeq, page, theme);
@@ -623,14 +625,14 @@ public final class SyncClient {
                 boolean hasAudio = ev.optBoolean("has_audio", false);
                 String audioExt = ev.optString("audio_ext", "mp3");
                 int audioVol = ev.optInt("audio_volume", 55);
-                handleGiftSeal(target, title, signature, hasAudio, audioExt, audioVol);
+                handleGiftSeal(target, title, signature, ev.optBoolean("has_layers", false), hasAudio, audioExt, audioVol);
             } else if ("gift_rehearse".equals(type)) {
                 String title = ev.optString("title", "");
                 String signature = ev.optString("signature", "");
                 boolean hasAudio = ev.optBoolean("has_audio", false);
                 String audioExt = ev.optString("audio_ext", "mp3");
                 int audioVol = ev.optInt("audio_volume", 55);
-                handleGiftRehearse(target, title, signature, hasAudio, audioExt, audioVol);
+                handleGiftRehearse(target, title, signature, ev.optBoolean("has_layers", false), hasAudio, audioExt, audioVol);
             } else if ("gift_clear".equals(type)) {
                 prefs.setGiftSealed(false);
                 listener.onGiftCleared();
@@ -650,7 +652,7 @@ public final class SyncClient {
         }
     }
 
-    private void handleGiftSeal(HostTarget target, String title, String signature,
+    private void handleGiftSeal(HostTarget target, String title, String signature, boolean hasLayers,
                                 boolean hasAudio, String audioExt, int audioVolume) {
         byte[] pngBytes = downloadBytes("http://" + target.ip + ":" + target.port + "/lx04/gift", MAX_IMAGE_BYTES);
         Bitmap giftBmp = null;
@@ -659,6 +661,7 @@ public final class SyncClient {
                 giftBmp = decodeRgb565(pngBytes);
             }
         }
+        syncGiftLayers(target, hasLayers, prefs.getGiftLayersFile());
         boolean audioSaved = syncGiftAudioFromHost(target, hasAudio, audioExt, audioVolume);
 
         assetBase = "http://" + target.ip + ":" + target.port;
@@ -672,8 +675,9 @@ public final class SyncClient {
         listener.onGiftSealed(title, signature, giftBmp, audioSaved);
     }
 
-    private void handleGiftRehearse(HostTarget target, String title, String signature,
+    private void handleGiftRehearse(HostTarget target, String title, String signature, boolean hasLayers,
                                     boolean hasAudio, String audioExt, int audioVolume) {
+        syncGiftLayers(target, hasLayers, prefs.getRehearsalLayersFile());
         // Rehearsal is a preview only: keep the card in memory and the audio in cache so it can
         // never overwrite a sealed gift (gift_card.png / gift_audio.*) that "重温开箱贺卡" replays.
         byte[] pngBytes = downloadBytes("http://" + target.ip + ":" + target.port + "/lx04/gift", MAX_IMAGE_BYTES);
@@ -696,6 +700,17 @@ public final class SyncClient {
         }
         // Do NOT lock gift_sealed or clear pairing during live rehearsal!
         listener.onGiftRehearse(title, signature, giftBmp, rehearsalAudio, audioVolume);
+    }
+
+    /** Fetches the card's animated parts into {@code dest}, or removes stale ones. */
+    private void syncGiftLayers(HostTarget target, boolean hasLayers, File dest) {
+        byte[] bytes = hasLayers
+                ? downloadBytes("http://" + target.ip + ":" + target.port + "/lx04/gift_layers", MAX_IMAGE_BYTES)
+                : null;
+        if (bytes == null || bytes.length == 0 || !writeFileAtomically(dest, bytes)) {
+            //noinspection ResultOfMethodCallIgnored
+            dest.delete();
+        }
     }
 
     private boolean syncGiftAudioFromHost(HostTarget target, boolean hasAudio, String audioExt, int audioVolume) {

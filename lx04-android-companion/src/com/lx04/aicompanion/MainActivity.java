@@ -157,6 +157,12 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private TextView giftFallbackSig;
     private TextView giftUnboxPill;
     private TextView giftAudioPill;
+    /** The animated card (layered gifts); null-safe, hidden for single-picture cards. */
+    private GiftStage giftStage;
+    /** True while the animated card is still wrapped or opening: its controls wait. */
+    private boolean giftStageIntro = false;
+    /** When the present on screen was unwrapped (wall clock ms), 0 while still wrapped. */
+    private long giftCoverOpenedAt = 0L;
     private Bitmap giftBitmap;
     private boolean giftVisible = false;
     private boolean giftReplayMode = false;
@@ -381,6 +387,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         Sfx.shutdown();
         if (chimePlayer != null) {
             chimePlayer.release();
+        }
+        if (giftStage != null) {
+            giftStage.stop();
         }
         if (giftAudioPlayer != null) {
             giftAudioPlayer.release();
@@ -686,6 +695,11 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         giftFallbackBox.addView(giftFallbackSig);
 
         container.addView(giftFallbackBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        giftStage = new GiftStage(this);
+        giftStage.setVisibility(View.GONE);
+        container.addView(giftStage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Compact bottom-center translucent pill so it never covers corner seals or text
@@ -1607,6 +1621,24 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             giftFallbackSig.setText(TextUtils.isEmpty(signature) ? "轻触底部拆封并配对你的 Mac" : signature);
         }
 
+        // Layered cards play on the stage: wrapped first, the music starts when it is opened.
+        giftCoverOpenedAt = 0L;
+        GiftLayers layers = GiftLayers.load(rehearseMode ? prefs.getRehearsalLayersFile() : prefs.getGiftLayersFile());
+        if (layers != null) {
+            giftImageView.setVisibility(View.GONE);
+            giftFallbackBox.setVisibility(View.GONE);
+            giftStageIntro = true;
+            giftUnboxPill.setVisibility(View.GONE);
+            giftStage.start(layers, giftStageListener);
+            autoPlayAudio = false;
+        } else {
+            giftStageIntro = false;
+            giftStage.stop();
+            giftStage.setVisibility(View.GONE);
+            giftUnboxPill.setAlpha(1f);
+            giftUnboxPill.setVisibility(View.VISIBLE);
+        }
+
         if (rehearseMode) {
             giftUnboxPill.setText("结束试演 · 返回看板");
         } else if (replayMode) {
@@ -1630,6 +1662,31 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             updateGiftAudioPill();
         }
     }
+
+    private final GiftStage.Listener giftStageListener = new GiftStage.Listener() {
+        @Override
+        public long onGiftOpened() {
+            long now = System.currentTimeMillis();
+            long stored = giftRehearseMode ? 0L : prefs.getGiftOpenedAt();
+            giftCoverOpenedAt = stored > 0L ? stored : now;
+            if (currentGiftAudioFile() != null && currentGiftAudioVolume() > 0) {
+                startGiftAudioPlayback(0L);
+            }
+            return giftCoverOpenedAt;
+        }
+
+        @Override
+        public void onGiftIntroDone() {
+            giftStageIntro = false;
+            if (!giftVisible) {
+                return;
+            }
+            giftUnboxPill.setAlpha(0f);
+            giftUnboxPill.setVisibility(View.VISIBLE);
+            giftUnboxPill.animate().alpha(1f).setDuration(700L).start();
+            updateGiftAudioPill();
+        }
+    };
 
     private void startGiftAudioPlayback(long delayMs) {
         File audioFile = currentGiftAudioFile();
@@ -1686,7 +1743,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             return;
         }
         boolean hasAudio = currentGiftAudioFile() != null && currentGiftAudioVolume() > 0;
-        if (!giftVisible || !hasAudio) {
+        if (!giftVisible || !hasAudio || giftStageIntro) {
             giftAudioPill.setVisibility(View.GONE);
             return;
         }
@@ -1702,7 +1759,11 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             exitGiftScreen();
             return;
         }
-        // Unbox sealed gift card: exit sealed lock while keeping gift_card.png & gift_audio for replay
+        // Unbox sealed gift card: exit sealed lock while keeping gift_card.png & gift_audio for replay.
+        // This is the real unboxing, so it fixes the date the tag's stamp shows from now on.
+        if (prefs.getGiftOpenedAt() <= 0L) {
+            prefs.setGiftOpenedAt(giftCoverOpenedAt > 0L ? giftCoverOpenedAt : System.currentTimeMillis());
+        }
         prefs.setGiftSealed(false);
         pendingUnboxNotify = true;
         if (syncClient.isConnected()) {
@@ -1716,6 +1777,16 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
 
     private void exitGiftScreen() {
         giftVisible = false;
+        giftStageIntro = false;
+        if (giftStage != null) {
+            giftStage.stop();
+            giftStage.setVisibility(View.GONE);
+        }
+        if (giftUnboxPill != null) {
+            giftUnboxPill.animate().cancel();
+            giftUnboxPill.setAlpha(1f);
+            giftUnboxPill.setVisibility(View.VISIBLE);
+        }
         giftReplayMode = false;
         giftRehearseMode = false;
         rehearsalAudioFile = null;
@@ -2357,6 +2428,30 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
     }
 
+    private static boolean copyFile(File from, File to) {
+        java.io.InputStream in = null;
+        java.io.OutputStream out = null;
+        try {
+            in = new java.io.FileInputStream(from);
+            out = new java.io.FileOutputStream(to);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return true;
+        } catch (java.io.IOException e) {
+            android.util.Log.w("LX04Main", "copy " + from + ": " + e);
+            return false;
+        } finally {
+            try {
+                if (in != null) in.close();
+                if (out != null) out.close();
+            } catch (java.io.IOException ignored) {
+            }
+        }
+    }
+
     private static AirPlay.NowPlaying demoNowPlaying(String spec) {
         AirPlay.NowPlaying n = AirPlay.now().copy();
         if (spec == null || spec.isEmpty()) {
@@ -2423,6 +2518,19 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         }
         if (intent != null && intent.hasExtra("lamp")) {
             debugLamp = intent.getBooleanExtra("lamp", false);
+        }
+        if (intent != null && intent.hasExtra("gift_demo")) {
+            // Debug: `--es gift_demo /data/local/tmp/gift_layers.bin [--es gift_demo_audio x.mp3]`
+            // rehearses a layered gift card without a Mac.
+            File layers = prefs.getRehearsalLayersFile();
+            File audio = null;
+            if (copyFile(new File(intent.getStringExtra("gift_demo")), layers)) {
+                if (intent.hasExtra("gift_demo_audio")) {
+                    File a = prefs.getRehearsalAudioFileForExt("mp3");
+                    audio = copyFile(new File(intent.getStringExtra("gift_demo_audio")), a) ? a : null;
+                }
+                onGiftRehearse("", "", null, audio, audio != null ? 40 : 0);
+            }
         }
         if (intent == null || !intent.hasExtra("hero")) {
             return false;

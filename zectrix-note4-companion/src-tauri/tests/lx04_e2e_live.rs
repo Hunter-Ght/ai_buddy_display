@@ -244,7 +244,7 @@ async fn live_android_emulator_e2e_and_gallery_render() {
 
     // 7. Test Gift Card Sealing -> persists gift_card.png + single selected gift_audio.mp3 + displays offline after cold restart!
     let gift_audio = zectrix_note4_companion_lib::gift_audio::resolve_gift_audio_payload(&gift_ctx.gift_card);
-    srv.seal_gift_card(gift_png, "致 挚友".into(), "你的朋友 · 2026".into(), gift_audio)
+    srv.seal_gift_card(gift_png, "致 挚友".into(), "你的朋友 · 2026".into(), gift_audio, None)
         .await;
     tokio::time::sleep(Duration::from_secs(2)).await;
 

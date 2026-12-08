@@ -48,12 +48,15 @@ pub enum DeviceCommand {
         title: String,
         signature: String,
         audio: Option<crate::gift_audio::ResolvedGiftAudio>,
+        /// Animated parts for speakers that compose the card themselves (`/lx04/gift_layers`).
+        layers: Option<Vec<u8>>,
     },
     RehearseGiftCard {
         png: Vec<u8>,
         title: String,
         signature: String,
         audio: Option<crate::gift_audio::ResolvedGiftAudio>,
+        layers: Option<Vec<u8>>,
     },
     ClearGiftCard,
     Disconnect,
@@ -245,15 +248,15 @@ async fn run_device_loop(
                         server.update_config(cfg).await;
                     }
 
-                    DeviceCommand::SealGiftCard { png, title, signature, audio } => {
-                        server.seal_gift_card(png, title, signature, audio).await;
+                    DeviceCommand::SealGiftCard { png, title, signature, audio, layers } => {
+                        server.seal_gift_card(png, title, signature, audio, layers).await;
                         let mut st = state_tx.borrow().clone();
                         st.gift_sealed = true;
                         update_state(st, &state_tx, &event_tx);
                     }
 
-                    DeviceCommand::RehearseGiftCard { png, title, signature, audio } => {
-                        server.rehearse_gift_card(png, title, signature, audio).await;
+                    DeviceCommand::RehearseGiftCard { png, title, signature, audio, layers } => {
+                        server.rehearse_gift_card(png, title, signature, audio, layers).await;
                     }
 
                     DeviceCommand::ClearGiftCard => {

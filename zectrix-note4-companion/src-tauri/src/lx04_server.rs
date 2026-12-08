@@ -96,6 +96,7 @@ struct FrameSlot {
 struct GiftSlot {
     seq: u64,
     png: Vec<u8>,
+    layers: Option<Vec<u8>>,
     audio: Option<Vec<u8>>,
     audio_mime: String,
     audio_ext: String,
@@ -291,7 +292,9 @@ impl Lx04SyncServer {
         title: String,
         signature: String,
         audio: Option<crate::gift_audio::ResolvedGiftAudio>,
+        layers: Option<Vec<u8>>,
     ) -> u64 {
+        let has_layers = layers.is_some();
         let seq = self.frame_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let (has_audio, audio_ext, audio_volume, audio_mime, audio_bytes) = match audio {
             Some(a) => (true, a.ext, a.volume.min(100), a.mime, Some(a.bytes)),
@@ -302,6 +305,7 @@ impl Lx04SyncServer {
             *g = Some(GiftSlot {
                 seq,
                 png,
+                layers,
                 audio: audio_bytes,
                 audio_mime,
                 audio_ext: audio_ext.clone(),
@@ -322,6 +326,7 @@ impl Lx04SyncServer {
             "has_audio": has_audio,
             "audio_ext": audio_ext,
             "audio_volume": audio_volume,
+            "has_layers": has_layers,
         });
         let _ = self.event_tx.send(format!("{msg}\n"));
         seq
@@ -333,7 +338,9 @@ impl Lx04SyncServer {
         title: String,
         signature: String,
         audio: Option<crate::gift_audio::ResolvedGiftAudio>,
+        layers: Option<Vec<u8>>,
     ) -> u64 {
+        let has_layers = layers.is_some();
         let seq = self.frame_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let (has_audio, audio_ext, audio_volume, audio_mime, audio_bytes) = match audio {
             Some(a) => (true, a.ext, a.volume.min(100), a.mime, Some(a.bytes)),
@@ -344,6 +351,7 @@ impl Lx04SyncServer {
             *g = Some(GiftSlot {
                 seq,
                 png,
+                layers,
                 audio: audio_bytes,
                 audio_mime,
                 audio_ext: audio_ext.clone(),
@@ -360,6 +368,7 @@ impl Lx04SyncServer {
             "has_audio": has_audio,
             "audio_ext": audio_ext,
             "audio_volume": audio_volume,
+            "has_layers": has_layers,
         });
         let _ = self.event_tx.send(format!("{msg}\n"));
         seq
@@ -393,6 +402,7 @@ impl Lx04SyncServer {
                             "has_audio": g.audio.is_some(),
                             "audio_ext": g.audio_ext,
                             "audio_volume": g.audio_volume,
+                            "has_layers": g.layers.is_some(),
                         })
                     ));
                 }
@@ -476,6 +486,7 @@ pub fn build_router(state: Arc<Lx04SyncServer>) -> Router {
         .route("/lx04/asset/*path", get(handle_asset))
         .route("/lx04/gift", get(handle_gift))
         .route("/lx04/gift_audio", get(handle_gift_audio))
+        .route("/lx04/gift_layers", get(handle_gift_layers))
         .route("/lx04/action", post(handle_action))
         .with_state(state)
 }
@@ -533,6 +544,7 @@ async fn handle_hello(
     let cfg = srv.config.read().await.clone();
     let frame = srv.latest_frame.read().await;
     let gift = srv.latest_gift.read().await;
+    let gift_has_layers = gift.as_ref().is_some_and(|g| g.layers.is_some());
     let (gift_has_audio, gift_audio_ext, gift_audio_volume, gift_title, gift_signature) =
         match gift.as_ref() {
             Some(g) => (
@@ -555,6 +567,7 @@ async fn handle_hello(
         "standby_mode": cfg.standby_mode,
         "gift_sealed": cfg.gift_sealed,
         "gift_has_audio": gift_has_audio,
+        "gift_has_layers": gift_has_layers,
         "gift_audio_ext": gift_audio_ext,
         "gift_audio_volume": gift_audio_volume,
         "gift_title": gift_title,
@@ -846,6 +859,19 @@ async fn handle_gift(State(srv): State<Arc<Lx04SyncServer>>) -> Response {
         resp.headers_mut().insert("X-Frame-Seq", val);
     }
     resp
+}
+
+async fn handle_gift_layers(State(srv): State<Arc<Lx04SyncServer>>) -> Response {
+    let slot = srv.latest_gift.read().await;
+    let Some(layers) = slot.as_ref().and_then(|g| g.layers.as_ref()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(layers.clone()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn handle_gift_audio(State(srv): State<Arc<Lx04SyncServer>>) -> Response {

@@ -29,6 +29,7 @@ public final class PrefsStore {
     private static final String KEY_GIFT_SIGNATURE = "gift_signature";
     private static final String KEY_GIFT_AUDIO_EXT = "gift_audio_ext";
     private static final String KEY_GIFT_AUDIO_VOLUME = "gift_audio_volume";
+    private static final String KEY_GIFT_OPENED_AT = "gift_opened_at";
 
     public static final String GIFT_CARD_FILENAME = "gift_card.png";
     private static final String[] GIFT_AUDIO_EXTS = {"mp3", "m4a", "ogg", "wav"};
@@ -239,6 +240,7 @@ public final class PrefsStore {
     public void setGiftSealedMetadata(boolean sealed, String title, String signature) {
         prefs.edit()
                 .putBoolean(KEY_GIFT_SEALED, sealed)
+                .remove(KEY_GIFT_OPENED_AT)
                 .putString(KEY_GIFT_TITLE, title == null ? "" : title)
                 .putString(KEY_GIFT_SIGNATURE, signature == null ? "" : signature)
                 .apply();
@@ -303,6 +305,25 @@ public final class PrefsStore {
                 f.delete();
             }
         }
+    }
+
+    /** Animated parts of the sealed gift card (see GiftLayers); absent for single-picture cards. */
+    public File getGiftLayersFile() {
+        return new File(appContext.getFilesDir(), "gift_layers.bin");
+    }
+
+    /** Animated parts for a live rehearsal; never touches the sealed gift's. */
+    public File getRehearsalLayersFile() {
+        return new File(appContext.getCacheDir(), "rehearsal_layers.bin");
+    }
+
+    /** When the sealed present was first unwrapped (wall clock ms), or 0. */
+    public long getGiftOpenedAt() {
+        return prefs.getLong(KEY_GIFT_OPENED_AT, 0L);
+    }
+
+    public void setGiftOpenedAt(long ms) {
+        prefs.edit().putLong(KEY_GIFT_OPENED_AT, ms).apply();
     }
 
     public void clearGiftAudioFiles() {

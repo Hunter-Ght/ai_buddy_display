@@ -15,6 +15,7 @@ pub mod ink;
 pub mod mascot;
 pub mod gallery;
 mod gifts;
+mod xmas;
 pub mod hotspots;
 pub mod native;
 mod kit;
@@ -113,6 +114,71 @@ impl EInkRenderer {
         };
         resvg::render(&tree, transform, &mut pixmap.as_mut());
         pixmap.encode_png().context("PNG 编码失败")
+    }
+
+    /// The animated parts of a gift card the speaker composes itself (see `xmas::layers`),
+    /// packed for `/lx04/gift_layers`, or None when the card's design has no layered form.
+    ///
+    /// Bundle: `LXGL`, version byte 1, u32 BE manifest length, the manifest JSON, then for every
+    /// manifest layer in order a u32 BE length and its PNG.
+    pub fn render_gift_layers(&self, cfg: &GiftCardConfig, mode: DisplayColorMode) -> Result<Option<Vec<u8>>> {
+        if cfg.frame != GiftCardFrame::Christmas {
+            return Ok(None);
+        }
+        let (layers, anchors) = xmas::layers(cfg);
+        let mut entries = Vec::with_capacity(layers.len());
+        let mut blobs = Vec::with_capacity(layers.len());
+        for layer in &layers {
+            let (png, x, y, w, h) = self.rasterize_layer(&layer.svg, layer.opaque, mode)?;
+            entries.push(serde_json::json!({ "name": layer.name, "x": x, "y": y, "w": w, "h": h }));
+            blobs.push(png);
+        }
+        let manifest = serde_json::json!({
+            "kind": "christmas",
+            "layers": entries,
+            "anchors": anchors,
+        })
+        .to_string();
+        let mut out = Vec::with_capacity(blobs.iter().map(|b| b.len() + 4).sum::<usize>() + manifest.len() + 9);
+        out.extend_from_slice(b"LXGL");
+        out.push(1);
+        out.extend_from_slice(&(manifest.len() as u32).to_be_bytes());
+        out.extend_from_slice(manifest.as_bytes());
+        for b in blobs {
+            out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            out.extend_from_slice(&b);
+        }
+        Ok(Some(out))
+    }
+
+    /// Rasterises a 500×300 layer at 800×480. Transparent layers are cropped to what they draw;
+    /// returns the PNG and where it sits.
+    fn rasterize_layer(&self, svg: &str, opaque: bool, mode: DisplayColorMode) -> Result<(Vec<u8>, u32, u32, u32, u32)> {
+        let mut opt = Options::default();
+        opt.fontdb = self.fontdb.clone();
+        opt.font_family = "Noto Sans CJK SC".into();
+        let tree = Tree::from_str(svg, &opt).context("SVG 解析失败")?;
+        let mut pixmap = Pixmap::new(CANVAS_W, CANVAS_H).context("创建 800x480 画布失败")?;
+        resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(1.6, 1.6), &mut pixmap.as_mut());
+        let mut img = image::RgbaImage::new(CANVAS_W, CANVAS_H);
+        for (dst, src) in img.pixels_mut().zip(pixmap.pixels()) {
+            let c = src.demultiply();
+            *dst = image::Rgba([c.red(), c.green(), c.blue(), c.alpha()]);
+        }
+        tint_rgba(&mut img, mode);
+        let (x, y, w, h) = if opaque {
+            (0, 0, CANVAS_W, CANVAS_H)
+        } else {
+            alpha_bounds(&img).unwrap_or((0, 0, 1, 1))
+        };
+        let mut out = std::io::Cursor::new(Vec::new());
+        if opaque {
+            image::DynamicImage::ImageRgba8(img).to_rgb8().write_to(&mut out, image::ImageFormat::Png)
+        } else {
+            image::imageops::crop_imm(&img, x, y, w, h).to_image().write_to(&mut out, image::ImageFormat::Png)
+        }
+        .context("编码礼卡分层 PNG 失败")?;
+        Ok((out.into_inner(), x, y, w, h))
     }
 
     pub fn rasterize_native_800x480_svg(&self, svg: &str) -> Result<Vec<u8>> {
@@ -1594,8 +1660,74 @@ pub fn apply_display_color_mode(png: &[u8], mode: DisplayColorMode) -> Result<Ve
     }
 }
 
+/// Same colour preference as `apply_display_color_mode`, on a picture with transparency.
+fn tint_rgba(img: &mut image::RgbaImage, mode: DisplayColorMode) {
+    match mode {
+        DisplayColorMode::VividColor => {}
+        DisplayColorMode::WarmPaper => {
+            for p in img.pixels_mut() {
+                p[1] = (p[1] as f32 * 0.96) as u8;
+                p[2] = (p[2] as f32 * 0.87) as u8;
+            }
+        }
+        DisplayColorMode::EInkMono => {
+            for p in img.pixels_mut() {
+                let l = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round() as u8;
+                p[0] = l;
+                p[1] = l;
+                p[2] = l;
+            }
+        }
+    }
+}
+
+/// Smallest rectangle (padded by 2 px) holding every visible pixel.
+fn alpha_bounds(img: &image::RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] > 2 {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    if x0 == u32::MAX {
+        return None;
+    }
+    let x0 = x0.saturating_sub(2);
+    let y0 = y0.saturating_sub(2);
+    let x1 = (x1 + 3).min(img.width());
+    let y1 = (y1 + 3).min(img.height());
+    Some((x0, y0, x1 - x0, y1 - y0))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn christmas_card_ships_its_animated_layers() {
+        let r = EInkRenderer::default_with_bundled_fonts(None);
+        let mut cfg = GiftCardConfig::default();
+        assert!(r.render_gift_layers(&cfg, DisplayColorMode::VividColor).unwrap().is_none());
+        cfg.frame = GiftCardFrame::Christmas;
+        let b = r.render_gift_layers(&cfg, DisplayColorMode::WarmPaper).unwrap().unwrap();
+        assert_eq!(&b[..5], b"LXGL\x01");
+        let n = u32::from_be_bytes([b[5], b[6], b[7], b[8]]) as usize;
+        let m: serde_json::Value = serde_json::from_slice(&b[9..9 + n]).unwrap();
+        let layers = m["layers"].as_array().unwrap();
+        assert_eq!(layers.len(), 7);
+        // Every layer's PNG follows in order and the bundle ends exactly after the last one.
+        let mut off = 9 + n;
+        for l in layers {
+            let len = u32::from_be_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]) as usize;
+            let img = image::load_from_memory(&b[off + 4..off + 4 + len]).unwrap();
+            assert_eq!(img.width() as u64, l["w"].as_u64().unwrap());
+            off += 4 + len;
+        }
+        assert_eq!(off, b.len());
+        assert_eq!(m["anchors"]["bulbs"].as_array().unwrap().len(), 12);
+    }
+
     use super::*;
     use crate::models::{DeviceState, QuotaWindow};
 

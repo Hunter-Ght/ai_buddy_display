@@ -618,7 +618,7 @@ mod tests {
         let mut st = crate::models::Settings::default();
         st.theme = EInkTheme::MochiCat;
         assert!(st.migrate_buddy_theme());
-        assert_eq!((st.theme, st.buddy.as_str()), (EInkTheme::Lulu, "mochi"));
+        assert_eq!((st.theme, st.buddy.as_str()), (EInkTheme::Lulu, "lulu")); // 团子 is hidden
         st.buddy = "nobody".into();
         assert!(st.migrate_buddy_theme());
         assert_eq!(st.buddy, "lulu");

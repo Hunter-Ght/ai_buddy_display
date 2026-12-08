@@ -1059,7 +1059,7 @@ export class QuotaPage extends Page {
 
 // ---------------------------------------------------------------------------------------------
 
-const ORDER = ["lulu", "doujie", "mochi", "capy", "clawd", "codex"];
+const ORDER = ["lulu", "doujie", "capy", "clawd", "codex"]; // 团子 (mochi) hidden for now
 
 export class CompanionPage extends Page {
   private actor = new CharacterActor();

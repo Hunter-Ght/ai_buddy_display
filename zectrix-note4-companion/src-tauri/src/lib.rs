@@ -6,6 +6,7 @@ pub mod workbuddy_watcher;
 pub mod cindy_watcher;
 pub mod codex_watcher;
 pub mod device;
+pub mod edition;
 pub mod events_server;
 pub mod gallery;
 pub mod gift_audio;

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::GiftCardConfig;
 
-pub const DEFAULT_GIFT_MUSIC_ID: &str = "nebula_15s";
+pub const DEFAULT_GIFT_MUSIC_ID: &str = crate::edition::GIFT_MUSIC_ID;
 pub const DEFAULT_GIFT_MUSIC_VOLUME: u8 = 55;
 pub const MAX_INPUT_AUDIO_BYTES: usize = 18 * 1024 * 1024;
 pub const MAX_SEALED_AUDIO_BYTES: usize = 5 * 1024 * 1024;
@@ -24,6 +24,9 @@ static MP3_WINTER_AURORA: &[u8] = include_bytes!("../assets/audio/winter_aurora_
 static MP3_SILK_HORIZON: &[u8] = include_bytes!("../assets/audio/silk_horizon_15s.mp3");
 static MP3_ZEN_MIST: &[u8] = include_bytes!("../assets/audio/zen_mist_15s.mp3");
 static MP3_GLASS_GARDEN: &[u8] = include_bytes!("../assets/audio/glass_garden_15s.mp3");
+/// a song, its first 15 s: only in 挚友's gift edition.
+#[cfg(feature = "edition-friend")]
+static MP3_GIFTSONG: &[u8] = include_bytes!("../assets/audio/friend/giftsong_15s.mp3");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GiftMusicTrackInfo {
@@ -54,11 +57,22 @@ pub struct PreparedCustomAudio {
 }
 
 pub fn builtin_tracks() -> Vec<GiftMusicTrackInfo> {
-    vec![
+    #[allow(unused_mut)] // only the gift edition adds its own track first
+    let mut tracks = Vec::new();
+    #[cfg(feature = "edition-friend")]
+    tracks.push(GiftMusicTrackInfo {
+        id: "giftsong_15s".into(),
+        title: "a song".into(),
+        subtitle: "a song前奏 · 给挚友的开箱音乐".into(),
+        tag: "专属 · 15s".into(),
+        duration_secs: 15.0,
+        size_bytes: MP3_GIFTSONG.len(),
+    });
+    tracks.extend(vec![
         GiftMusicTrackInfo {
             id: "nebula_15s".into(),
             title: "星云苏醒".into(),
-            subtitle: "深邃星云铺底 + 玻璃泛音 + 慢速电钢呼吸（默认推荐）".into(),
+            subtitle: "深邃星云铺底 + 玻璃泛音 + 慢速电钢呼吸".into(),
             tag: "推荐 · 15s".into(),
             duration_secs: 15.0,
             size_bytes: MP3_NEBULA.len(),
@@ -103,7 +117,8 @@ pub fn builtin_tracks() -> Vec<GiftMusicTrackInfo> {
             duration_secs: 15.0,
             size_bytes: MP3_GLASS_GARDEN.len(),
         },
-    ]
+    ]);
+    tracks
 }
 
 pub fn builtin_track_bytes(id: &str) -> Option<&'static [u8]> {
@@ -114,6 +129,8 @@ pub fn builtin_track_bytes(id: &str) -> Option<&'static [u8]> {
         "silk_horizon_15s" => Some(MP3_SILK_HORIZON),
         "zen_mist_15s" => Some(MP3_ZEN_MIST),
         "glass_garden_15s" => Some(MP3_GLASS_GARDEN),
+        #[cfg(feature = "edition-friend")]
+        "giftsong_15s" => Some(MP3_GIFTSONG),
         _ => None,
     }
 }
@@ -396,9 +413,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_catalog_has_all_six_tracks_with_nebula_default() {
+    fn builtin_catalog_has_every_track_with_the_edition_default_first() {
         let tracks = builtin_tracks();
-        assert_eq!(tracks.len(), 6);
+        assert_eq!(tracks.len(), if cfg!(feature = "edition-friend") { 7 } else { 6 });
         assert_eq!(tracks[0].id, DEFAULT_GIFT_MUSIC_ID);
         for t in &tracks {
             let bytes = builtin_track_bytes(&t.id).expect("embedded bytes");
@@ -410,10 +427,10 @@ mod tests {
     #[test]
     fn resolve_payload_respects_mute_and_builtin_selection() {
         let mut cfg = GiftCardConfig::default();
-        let resolved = resolve_gift_audio_payload(&cfg).expect("default nebula track");
+        let resolved = resolve_gift_audio_payload(&cfg).expect("default track");
         assert_eq!(resolved.ext, "mp3");
         assert_eq!(resolved.volume, DEFAULT_GIFT_MUSIC_VOLUME);
-        assert_eq!(resolved.bytes.len(), MP3_NEBULA.len());
+        assert_eq!(resolved.bytes.len(), builtin_track_bytes(DEFAULT_GIFT_MUSIC_ID).unwrap().len());
 
         cfg.music_id = "none".into();
         assert!(resolve_gift_audio_payload(&cfg).is_none());

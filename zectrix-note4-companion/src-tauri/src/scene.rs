@@ -437,7 +437,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(n, crate::models::BUDDIES.len() * 5);
+        assert_eq!(n, (crate::models::BUDDIES.len() + crate::models::HIDDEN_BUDDIES.len()) * 5);
         assert_eq!(cat["clawd"]["sprites"]["working"], "clawd_working.png");
         assert!(cat["clawd"]["blink"]["clawd_idle.png"].is_array());
         assert_eq!(cat["codex"]["sprites"]["idle"], "codex_idle.png");

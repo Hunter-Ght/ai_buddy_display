@@ -1,3 +1,4 @@
+import { EDITION } from "./edition";
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -209,8 +210,8 @@ const shrinkPhoto = (file: File): Promise<string> =>
 
 const GIFT_PRESETS: { label: string; title: string; message: string; signature: string }[] = [
   {
-    label: "致挚友",
-    title: "致 挚友",
+    label: EDITION.giftLabel,
+    title: EDITION.giftTitle,
     message: "愿这块安静的小屏，像一扇只属于你的桌面之窗：\n挂上灵感，也替你守望每一件作品完成的时刻。",
     signature: "你的朋友",
   },
@@ -273,12 +274,12 @@ export default function App() {
   const [hostNameDraft, setHostNameDraft] = useState("");
   const [modeDraft, setModeDraft] = useState<ConnectionMode>("auto");
   const [giftDraft, setGiftDraft] = useState<GiftCardConfig>({
-    title: "致 挚友",
+    title: EDITION.giftTitle,
     message: "愿这块安静的小屏，像一扇只属于你的桌面之窗：\n挂上灵感，也替你守望每一件作品完成的时刻。",
     signature: "你的朋友",
     frame: "exhibition",
     photo_base64: null,
-    music_id: "nebula_15s",
+    music_id: EDITION.giftMusicId,
     music_volume: 55,
     custom_audio_name: null,
     custom_audio_base64: null,
@@ -332,7 +333,7 @@ export default function App() {
         setModeDraft(s.settings.connection_mode);
         setGiftDraft({
           ...s.settings.gift_card,
-          music_id: s.settings.gift_card.music_id || "nebula_15s",
+          music_id: s.settings.gift_card.music_id || EDITION.giftMusicId,
           music_volume: s.settings.gift_card.music_volume ?? 55,
           custom_audio_name: s.settings.gift_card.custom_audio_name ?? null,
           custom_audio_base64: s.settings.gift_card.custom_audio_base64 ?? null,
@@ -2837,7 +2838,7 @@ export default function App() {
                                 if (playingMusicId === "custom") stopGiftAudioPreview();
                                 setGiftDraft((p) => ({
                                   ...p,
-                                  music_id: p.music_id === "custom" ? "nebula_15s" : p.music_id,
+                                  music_id: p.music_id === "custom" ? EDITION.giftMusicId : p.music_id,
                                   custom_audio_name: null,
                                   custom_audio_base64: null,
                                 }));

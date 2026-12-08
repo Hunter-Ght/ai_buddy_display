@@ -6,7 +6,8 @@ import { assets, CharacterDef, Job, jobHeadline, jobWho, Scene, sceneIsNight, sc
 import { clamp, Confetti, easeInOutSine, easeOutBack, easeOutCubic, heartbeat, lerp, pressDown, pressScale, pressSpring, pressUp, progress, RGBA, rgba, Spring } from "./motion";
 import { Ctx, fit, font, H, hhmm, odometer, Page, roundRect, text, W } from "./pages";
 
-export const BUDDIES = ["lulu", "doujie", "mochi", "capy", "clawd", "codex"];
+// 团子 (mochi) is hidden for now; its art stays.
+export const BUDDIES = ["lulu", "doujie", "capy", "clawd", "codex"];
 
 const LOW_QUOTA = 10;
 /** Text column left of the buddy. */

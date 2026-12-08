@@ -6,7 +6,8 @@ import type { Buddy, ColorScheme } from "./types";
 export const BUDDY_OPTIONS: { id: Buddy; name: string; sub: string; sprite: string }[] = [
   { id: "lulu", name: "噜噜", sub: "元气小胖墩 · 顶橘子", sprite: "lulu.png" },
   { id: "doujie", name: "豆姐", sub: "盯屏确认样样稳", sprite: "doujie_waiting.png" },
-  { id: "mochi", name: "团子", sub: "奶牛猫 · 手帐线稿", sprite: "mochi_waiting.png" },
+  // 团子 (mochi) is hidden for now; its art stays.
+  // { id: "mochi", name: "团子", sub: "奶牛猫 · 手帐线稿", sprite: "mochi_waiting.png" },
   { id: "capy", name: "水豚", sub: "佛系 · 情绪稳定", sprite: "capy_waiting.png" },
   { id: "clawd", name: "Clawd", sub: "Claude Code · 陶橘小伙伴", sprite: "clawd_idle.png" },
   { id: "codex", name: "Codex", sub: "Codex · 眨眼奶白云", sprite: "codex_idle.png" },

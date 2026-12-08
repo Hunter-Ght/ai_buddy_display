@@ -32,7 +32,8 @@ import java.util.Set;
  * goes back to the Mac so every layout follows.
  */
 final class FocusPage extends ScenePage implements CharacterActor.Listener, Sprite.Painter {
-    static final String[] BUDDIES = {"lulu", "doujie", "mochi", "capy", "clawd", "codex"};
+    // 团子 (mochi) is hidden for now; the Mac still serves its art.
+    static final String[] BUDDIES = {"lulu", "doujie", "capy", "clawd", "codex"};
 
     private static final float LOW_QUOTA = 10f;
     private static final long DONE_SHOW_MS = 45000L;

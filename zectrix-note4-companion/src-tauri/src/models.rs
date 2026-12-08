@@ -550,7 +550,7 @@ pub struct GiftCardConfig {
 impl Default for GiftCardConfig {
     fn default() -> Self {
         Self {
-            title: "致 挚友".into(),
+            title: crate::edition::GIFT_TITLE.into(),
             message: "愿这块安静的小屏，像一扇只属于你的桌面之窗：\n挂上灵感，也替你守望每一件作品完成的时刻。".into(),
             signature: "你的朋友".into(),
             frame: GiftCardFrame::Exhibition,
@@ -781,7 +781,11 @@ pub struct Settings {
 }
 
 /// Buddy keys in picker order.
-pub const BUDDIES: [&str; 6] = ["lulu", "doujie", "mochi", "capy", "clawd", "codex"];
+/// The buddies on offer (picker, wheel, validation).
+pub const BUDDIES: [&str; 5] = ["lulu", "doujie", "capy", "clawd", "codex"];
+/// Hidden for now (2026-12-08, to keep the set to five): art and renderer stay, the picker and
+/// the speaker's wheel do not offer them, and a saved pick falls back to the default.
+pub const HIDDEN_BUDDIES: [&str; 1] = ["mochi"];
 
 fn default_buddy() -> String {
     "lulu".into()
@@ -877,7 +881,9 @@ impl Settings {
                 if parsed.host_name.trim().is_empty() {
                     parsed.host_name = default_mac_host_name();
                 }
-                if parsed.migrate_buddy_theme() {
+                let mut changed = parsed.migrate_buddy_theme();
+                changed |= crate::edition::adopt_gift_defaults(&mut parsed.gift_card);
+                if changed {
                     let _ = parsed.save();
                 }
                 return parsed;
@@ -902,7 +908,7 @@ impl Settings {
     pub fn migrate_buddy_theme(&mut self) -> bool {
         let buddy = match self.theme {
             EInkTheme::Doujie => "doujie",
-            EInkTheme::MochiCat => "mochi",
+            EInkTheme::MochiCat => "lulu", // 团子 is hidden
             EInkTheme::Capybara => "capy",
             _ => {
                 if !BUDDIES.contains(&self.buddy.as_str()) {

@@ -16,7 +16,21 @@ PRODUCT="$(node -p "require('./src-tauri/tauri.conf.json').productName")"
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 APP_PATH="$BUNDLE_DIR/macos/$PRODUCT.app"
 DMG_DIR="$BUNDLE_DIR/dmg"
-DMG_PATH="$DMG_DIR/${PRODUCT}_${VERSION}_aarch64.dmg"
+# EDITION=friend builds 挚友's gift edition (see src-tauri/src/edition.rs); default: general.
+EDITION="${EDITION:-general}"
+CARGO_FEATURES=()
+DMG_SUFFIX=""
+case "$EDITION" in
+  general) ;;
+  friend)
+    export VITE_EDITION=friend
+    CARGO_FEATURES=(--features edition-friend)
+    DMG_SUFFIX="_挚友定制版"
+    ;;
+  *) echo "❌ Unknown EDITION: $EDITION (general | friend)"; exit 1 ;;
+esac
+echo "==> Edition: $EDITION"
+DMG_PATH="$DMG_DIR/${PRODUCT}_${VERSION}_aarch64${DMG_SUFFIX}.dmg"
 
 echo "==> 1/6 Ensuring signed LX04 Android Companion APK is up to date..."
 if [[ -x "$REPO_ROOT/lx04-android-companion/build_apk.sh" ]]; then
@@ -52,10 +66,10 @@ echo "==> 3/6 Building React + Vite frontend..."
 npm run build
 
 echo "==> 4/6 Running Rust unit tests..."
-(cd src-tauri && cargo test --lib)
+(cd src-tauri && cargo test --lib "${CARGO_FEATURES[@]}")
 
 echo "==> 5/6 Building macOS Apple Silicon .app..."
-npx tauri build --target "$TARGET" --bundles app
+npx tauri build --target "$TARGET" --bundles app "${CARGO_FEATURES[@]}"
 
 echo "==> 6/6 Packaging .dmg with hdiutil..."
 STAGING="$(mktemp -d -t lx04-dmg)"

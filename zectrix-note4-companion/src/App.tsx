@@ -66,10 +66,31 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
+    id: "lulu",
+    title: "伙伴舞台",
+    en: "Buddy Stage",
+    sub: "伙伴全彩大图 + 气泡 + 额度条 · 上面选谁就是谁",
+    color: true,
+  },
+  {
     id: "bento",
     title: "便当盒",
     en: "Bento",
     sub: "格子大小跟着轻重缓急变 · 等你确认的那格自动撑大，允许 / 拒绝就在格子里 · 点小格换主角，完成的一叠点一下全部收下",
+    color: true,
+  },
+  {
+    id: "lanes",
+    title: "主次赛道",
+    en: "Lanes",
+    sub: "最要紧的任务占一条大跑道，小车跑向终点 · 额度是它的油箱 · 点下面的小跑道超车换位，完成的停进 ✓ 口袋",
+    color: true,
+  },
+  {
+    id: "board",
+    title: "任务看板",
+    en: "Task Board",
+    sub: "同时跑很多个 AI 时用 · 需要你 / 进行中 / 完成三栏 · 状态变了卡片会滑到新的一栏",
     color: true,
   },
   {
@@ -80,10 +101,17 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
-    id: "lanes",
-    title: "主次赛道",
-    en: "Lanes",
-    sub: "最要紧的任务占一条大跑道，小车跑向终点 · 额度是它的油箱 · 点下面的小跑道超车换位，完成的停进 ✓ 口袋",
+    id: "cockpit",
+    title: "驾驶舱",
+    en: "Cockpit",
+    sub: "额度是真指针仪表 · 每个 AI 一盏指示灯 · 能拨的声音开关、能拧的音量旋钮、带保护盖的「全部收下」",
+    color: true,
+  },
+  {
+    id: "terminal",
+    title: "终端",
+    en: "Terminal",
+    sub: "深色终端 · 每个会话一个标签页 · 最新一句逐字打出来，状态栏随状态变色",
     color: true,
   },
   {
@@ -101,20 +129,6 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
-    id: "lulu",
-    title: "伙伴舞台",
-    en: "Buddy Stage",
-    sub: "伙伴全彩大图 + 气泡 + 额度条 · 上面选谁就是谁",
-    color: true,
-  },
-  {
-    id: "board",
-    title: "任务看板",
-    en: "Task Board",
-    sub: "同时跑很多个 AI 时用 · 需要你 / 进行中 / 完成三栏 · 状态变了卡片会滑到新的一栏",
-    color: true,
-  },
-  {
     id: "garden",
     title: "任务花园",
     en: "Task Garden",
@@ -122,24 +136,10 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
-    id: "cockpit",
-    title: "驾驶舱",
-    en: "Cockpit",
-    sub: "额度是真指针仪表 · 每个 AI 一盏指示灯 · 能拨的声音开关、能拧的音量旋钮、带保护盖的「全部收下」",
-    color: true,
-  },
-  {
     id: "flap_board",
     title: "翻牌屏",
     en: "Flap Board",
     sub: "机场出发大屏 · 内容变化时字块逐个翻牌 · 登机中 / 请确认 / 已到达 / 延误",
-    color: true,
-  },
-  {
-    id: "terminal",
-    title: "终端",
-    en: "Terminal",
-    sub: "深色终端 · 每个会话一个标签页 · 最新一句逐字打出来，状态栏随状态变色",
     color: true,
   },
   {
@@ -1930,7 +1930,7 @@ export default function App() {
                   </button>
                 </div>
                 <p className="card-desc">
-                  焦点卡、伙伴小屋、伙伴舞台、任务看板、任务花园、驾驶舱、翻牌屏、终端、地铁线路、瑞士极简杂志。Mac 软件、顶部菜单栏、小爱触屏上下滑动三端实时同步。
+                  焦点卡、伙伴舞台、便当盒、主次赛道、任务看板、放大镜、驾驶舱、终端、手牌，以及偏好玩的伙伴小屋、任务花园、翻牌屏、地铁线路、瑞士极简杂志。Mac 软件、顶部菜单栏、小爱触屏上下滑动三端实时同步。
                 </p>
                 {renderBuddyPicker()}
                 {renderThemeGallery()}

@@ -94,18 +94,19 @@ pub enum EInkTheme {
 impl EInkTheme {
     /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
     pub const ALL: [EInkTheme; 14] = [
+        // Most useful first (task status + approvals + quota at a glance), playful ones last.
         EInkTheme::FocusCard,
+        EInkTheme::Lulu,
         EInkTheme::Bento,
-        EInkTheme::Lens,
         EInkTheme::Lanes,
+        EInkTheme::Board,
+        EInkTheme::Lens,
+        EInkTheme::Cockpit,
+        EInkTheme::Terminal,
         EInkTheme::Hand,
         EInkTheme::Room,
-        EInkTheme::Lulu,
-        EInkTheme::Board,
         EInkTheme::Garden,
-        EInkTheme::Cockpit,
         EInkTheme::FlapBoard,
-        EInkTheme::Terminal,
         EInkTheme::Metro,
         EInkTheme::EditorialSwiss,
     ];

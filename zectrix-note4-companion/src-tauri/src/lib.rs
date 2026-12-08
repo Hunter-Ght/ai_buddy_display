@@ -9,6 +9,7 @@ pub mod device;
 pub mod edition;
 pub mod events_server;
 pub mod gallery;
+pub mod demo;
 pub mod gift_audio;
 pub mod hooks;
 pub mod lx04_adb;
@@ -1600,79 +1601,21 @@ async fn set_demo_scenario(
     ctrl: State<'_, Arc<AppController>>,
     scenario: String,
 ) -> Result<AppSnapshot, String> {
+    apply_demo_scenario(&ctrl, &scenario).await;
+    let snap = ctrl.snapshot().await;
+    let _ = app.emit("state-updated", &snap);
+    Ok(snap)
+}
+
+/// Made-up tasks and quotas instead of the live ones ("off" goes back to live). Also applied at
+/// launch from `LX04_DEMO=<scenario>`, e.g. `showcase` for screenshots with nothing real on them.
+async fn apply_demo_scenario(ctrl: &AppController, scenario: &str) {
     let now = Utc::now().timestamp();
-    let sample_quotas = vec![
-        ProviderQuota {
-            id: "codex".into(),
-            name: "Codex".into(),
-            short_name: "CDX".into(),
-            active: true,
-            installed: true,
-            logged_in: true,
-            plan: Some("PLUS".into()),
-            primary: Some(QuotaWindow {
-                label: "5h".into(),
-                remaining_percent: 84.0,
-                resets_at: Some(now + 2 * 3600 + 18 * 60),
-            }),
-            secondary: Some(QuotaWindow {
-                label: "7d".into(),
-                remaining_percent: 72.0,
-                resets_at: Some(now + 4 * 86400),
-            }),
-            extra_note: None,
-            updated_at: now,
-            status_reason: "演示数据".into(),
-        },
-        ProviderQuota {
-            id: "antigravity".into(),
-            name: "Antigravity".into(),
-            short_name: "AGY".into(),
-            active: true,
-            installed: true,
-            logged_in: true,
-            plan: Some("PRO".into()),
-            primary: Some(QuotaWindow {
-                label: "Gemini".into(),
-                remaining_percent: 62.0,
-                resets_at: Some(now + 4 * 3600 + 35 * 60),
-            }),
-            secondary: Some(QuotaWindow {
-                label: "Claude/GPT".into(),
-                remaining_percent: 48.0,
-                resets_at: Some(now + 4 * 3600 + 35 * 60),
-            }),
-            extra_note: None,
-            updated_at: now,
-            status_reason: "演示数据".into(),
-        },
-        ProviderQuota {
-            id: "claude_code".into(),
-            name: "Claude Code".into(),
-            short_name: "CLD".into(),
-            active: true,
-            installed: true,
-            logged_in: true,
-            plan: Some("MAX".into()),
-            primary: Some(QuotaWindow {
-                label: "5h".into(),
-                remaining_percent: 39.0,
-                resets_at: Some(now + 52 * 60),
-            }),
-            secondary: Some(QuotaWindow {
-                label: "7d".into(),
-                remaining_percent: 81.0,
-                resets_at: Some(now + 3 * 86400),
-            }),
-            extra_note: None,
-            updated_at: now,
-            status_reason: "演示数据".into(),
-        },
-    ];
+    let sample_quotas = crate::demo::showcase_quotas(now);
 
     {
         let mut core = ctrl.core.write().await;
-        match scenario.as_str() {
+        match scenario {
             "off" | "live" => {
                 core.demo_tasks = None;
                 core.demo_quotas = None;
@@ -1789,14 +1732,16 @@ async fn set_demo_scenario(
                 ]);
                 core.demo_quotas = Some(sample_quotas[..2].to_vec());
             }
+            "showcase" => {
+                core.current_page = PageKind::Overview;
+                core.demo_tasks = Some(crate::demo::showcase_tasks(now));
+                core.demo_quotas = Some(sample_quotas.clone());
+            }
             _ => {}
         }
     }
 
     let _ = ctrl.render_and_push(true).await;
-    let snap = ctrl.snapshot().await;
-    let _ = app.emit("state-updated", &snap);
-    Ok(snap)
 }
 
 fn show_and_activate_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -2065,6 +2010,13 @@ pub fn run() {
                 ble_status,
                 ble_paired,
             });
+            if let Ok(scenario) = std::env::var("LX04_DEMO") {
+                let ctrl = controller.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    apply_demo_scenario(&ctrl, &scenario).await;
+                });
+            }
 
             // Let the window know when the Bluetooth link comes and goes.
             {

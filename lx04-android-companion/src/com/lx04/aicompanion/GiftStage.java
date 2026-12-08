@@ -29,7 +29,8 @@ import java.util.Random;
  *
  * <p>Things to find: tap the tree to shake the snow off it, tap the star for a burst of
  * sparkles, tap a light to switch it off or on (switch them all off and they come back in a
- * wave), tap the tag to turn it over (the back shows a date stamp), and hold anywhere to make a
+ * wave), tap the tag to turn it over (the back draws a new little blessing each time, over
+ * a stamp of when the present was opened), and hold anywhere to make a
  * wish, which flies off as a shooting star when you let go.
  *
  * <p>Frame pacing follows the scene pages: every vsync while the paper opens, 30 fps during the
@@ -127,7 +128,7 @@ final class GiftStage extends View {
     private int np;
 
     // Tag-back lines, worked out when the card is shown.
-    private String noteCaption = "", noteMain = "", noteStamp = "";
+    private String noteStamp = "";
 
     private final Runnable frame = new Runnable() {
         @Override
@@ -606,57 +607,65 @@ final class GiftStage extends View {
         c.restoreToCount(s);
     }
 
+    /** Little blessings for the back of the tag, two short lines each; a new one every turn. */
+    private static final String[][] BLESSINGS = {
+            {"灵感常来", "好梦常在"},
+            {"今天也要", "好好吃饭"},
+            {"愿你的作品", "都被看见"},
+            {"慢慢来", "比较快"},
+            {"累了就", "歇一会儿"},
+            {"好运正在", "派送中"},
+            {"所求皆如愿", "所行化坦途"},
+            {"保持热爱", "奔赴山海"},
+            {"天冷了", "记得加衣"},
+            {"你很好", "不用怀疑"},
+            {"平安喜乐", "岁岁无忧"},
+            {"好事", "正在发生"},
+            {"一切都会", "刚刚好"},
+            {"愿你", "被温柔以待"},
+            {"今晚的星星", "替我陪你"},
+            {"新的一年", "万事胜意"},
+    };
+    private int blessing = -1;
+
     private void drawNote(Canvas c, float a) {
         RectF r = g.tagNote;
         float cx = r.centerX();
+        String[] b = BLESSINGS[Math.max(0, blessing)];
         text.setTypeface(Fonts.kai);
-        text.setTextSize(13.5f);
-        text.setColor(Motion.withAlpha(0xFF8A7A62, a));
-        c.drawText(noteCaption, cx, r.top + 19f, text);
-        text.setTextSize(23f);
         text.setColor(Motion.withAlpha(0xFF9B232A, a));
-        c.drawText(noteMain, cx, r.top + 45f, text);
+        float size = 16.5f;
+        text.setTextSize(size);
+        float widest = Math.max(text.measureText(b[0]), text.measureText(b[1]));
+        if (widest > r.width() - 12f) {
+            text.setTextSize(size * (r.width() - 12f) / widest);
+        }
+        c.drawText(b[0], cx, r.top + 24f, text);
+        c.drawText(b[1], cx, r.top + 45f, text);
         text.setTypeface(Fonts.mono);
         text.setTextSize(9.5f);
         text.setColor(Motion.withAlpha(0xFFA07A46, a));
-        c.drawText(noteStamp, cx, r.top + 63f, text);
+        c.drawText(noteStamp, cx, r.top + 64f, text);
     }
 
-    /** Fills in the tag back: a countdown before Christmas, the day itself, then days together. */
-    private void prepareNote(long openedWallMs) {
-        Calendar now = Calendar.getInstance();
-        int month = now.get(Calendar.MONTH);
-        int day = now.get(Calendar.DAY_OF_MONTH);
-        if (month == Calendar.DECEMBER && day < 24) {
-            noteCaption = "距离圣诞还有";
-            noteMain = (25 - day) + " 天";
-        } else if (month == Calendar.DECEMBER && day == 24) {
-            noteCaption = "今晚是";
-            noteMain = "平安夜";
-        } else if (month == Calendar.DECEMBER && day == 25) {
-            noteCaption = "今天是";
-            noteMain = "圣诞节";
-        } else {
-            Calendar o = Calendar.getInstance();
-            o.setTimeInMillis(openedWallMs);
-            long days = (startOfDay(now) - startOfDay(o)) / 86400000L + 1L;
-            noteCaption = "礼物陪你的";
-            noteMain = "第 " + Math.max(1L, days) + " 天";
+    /** Draws a different blessing from the last one. */
+    private void nextBlessing() {
+        int n = rnd.nextInt(BLESSINGS.length - (blessing >= 0 ? 1 : 0));
+        if (blessing >= 0 && n >= blessing) {
+            n++;
         }
+        blessing = n;
+    }
+
+    /** The postmark under the blessing: when the present was unwrapped. */
+    private void prepareNote(long openedWallMs) {
         Calendar o = Calendar.getInstance();
         o.setTimeInMillis(openedWallMs);
         noteStamp = String.format(java.util.Locale.ROOT, "拆封 %02d.%02d %02d:%02d",
                 o.get(Calendar.MONTH) + 1, o.get(Calendar.DAY_OF_MONTH),
                 o.get(Calendar.HOUR_OF_DAY), o.get(Calendar.MINUTE));
-    }
-
-    private static long startOfDay(Calendar c) {
-        Calendar d = (Calendar) c.clone();
-        d.set(Calendar.HOUR_OF_DAY, 12); // noon: immune to DST edges
-        d.set(Calendar.MINUTE, 0);
-        d.set(Calendar.SECOND, 0);
-        d.set(Calendar.MILLISECOND, 0);
-        return d.getTimeInMillis();
+        blessing = -1;
+        nextBlessing();
     }
 
     // ---- snow ----------------------------------------------------------------------------
@@ -1015,6 +1024,9 @@ final class GiftStage extends View {
             RectF tg = g.tag;
             if (x > tg.left - 14f && x < tg.right + 14f && y > tg.top - 10f && y < tg.bottom + 10f && flipAt < 0L) {
                 tagBack = !tagBack;
+                if (tagBack) {
+                    nextBlessing();
+                }
                 flipAt = now;
                 tagKick = 6f;
                 tagKickAt = now;

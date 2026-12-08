@@ -48,7 +48,13 @@ pub struct Lx04UsbProbeReport {
     pub bundled_apk_found: bool,
     pub bundled_apk_path: Option<String>,
     pub bundled_apk_size: Option<u64>,
+    /// versionName of the companion APK this app installs ("2.12.0").
+    pub bundled_apk_version: Option<String>,
     pub devices: Vec<AdbDeviceInfo>,
+    /// LX04 speakers seen on USB that adb cannot talk to: USB debugging off, which on a stock
+    /// (never flashed) unit cannot be turned on. Their USB serial numbers.
+    #[serde(default)]
+    pub stock_usb_devices: Vec<String>,
     pub hint: String,
 }
 
@@ -256,6 +262,50 @@ fn parse_app_version_from_dumpsys(raw: &str) -> Option<String> {
     None
 }
 
+/// versionName of the companion APK built alongside this app (from its manifest).
+pub fn bundled_apk_version() -> Option<String> {
+    const MANIFEST: &str = include_str!("../../../lx04-android-companion/AndroidManifest.xml");
+    let rest = &MANIFEST[MANIFEST.find("android:versionName=\"")? + "android:versionName=\"".len()..];
+    Some(rest[..rest.find('"')?].to_string())
+}
+
+/// USB serial numbers of attached devices whose USB product name is "LX04" (macOS: ioreg).
+fn usb_lx04_serials() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(out) = Command::new("/usr/sbin/ioreg").args(["-p", "IOUSB", "-l", "-w0"]).output() else {
+            return Vec::new();
+        };
+        parse_ioreg_lx04(&String::from_utf8_lossy(&out.stdout))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Splits `ioreg -p IOUSB -l` into device blocks and keeps the serials of those named LX04.
+fn parse_ioreg_lx04(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for block in text.split("+-o ") {
+        let field = |key: &str| {
+            block.lines().find_map(|l| {
+                let l = l.trim_start_matches(|c: char| c == '|' || c.is_whitespace());
+                let rest = l.strip_prefix(&format!("\"{key}\" = "))?;
+                Some(rest.trim().trim_matches('"').to_string())
+            })
+        };
+        if field("USB Product Name").as_deref() == Some("LX04") {
+            if let Some(serial) = field("USB Serial Number") {
+                if !out.contains(&serial) {
+                    out.push(serial);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Probes ADB availability, bundled APK status, and all currently attached USB Android devices.
 pub fn probe_lx04_usb(resource_dir: Option<&Path>) -> Lx04UsbProbeReport {
     let adb_path = find_adb_binary(resource_dir);
@@ -272,7 +322,9 @@ pub fn probe_lx04_usb(resource_dir: Option<&Path>) -> Lx04UsbProbeReport {
             bundled_apk_found: apk_path.is_some(),
             bundled_apk_path: apk_path.map(|p| p.display().to_string()),
             bundled_apk_size: apk_size,
+            bundled_apk_version: bundled_apk_version(),
             devices: Vec::new(),
+            stock_usb_devices: usb_lx04_serials(),
             hint: "未找到 adb 工具。请安装 Android Platform Tools（brew install android-platform-tools）或使用官方打包版。".into(),
         };
     };
@@ -353,7 +405,14 @@ pub fn probe_lx04_usb(resource_dir: Option<&Path>) -> Lx04UsbProbeReport {
         });
     }
 
-    let hint = if devices.is_empty() {
+    let stock_usb_devices: Vec<String> = usb_lx04_serials()
+        .into_iter()
+        .filter(|usb| !devices.iter().any(|d| &d.serial == usb))
+        .collect();
+
+    let hint = if devices.is_empty() && !stock_usb_devices.is_empty() {
+        "检测到小爱音箱 LX04，但它没有开启 USB 调试。原厂系统打不开 USB 调试，需要先刷入官改系统（见刷机说明），刷好后再回来一键装机。".into()
+    } else if devices.is_empty() {
         "未检测到 USB 调试设备。请确认：① 已使用支持数据传输的 Micro-USB/Type-C 数据线（原装白线仅供电无数据芯）；② 音箱已开启「开发者选项 → USB 调试」。".into()
     } else if devices
         .iter()
@@ -387,7 +446,9 @@ pub fn probe_lx04_usb(resource_dir: Option<&Path>) -> Lx04UsbProbeReport {
         bundled_apk_found: apk_path.is_some(),
         bundled_apk_path: apk_path.map(|p| p.display().to_string()),
         bundled_apk_size: apk_size,
+        bundled_apk_version: bundled_apk_version(),
         devices,
+        stock_usb_devices,
         hint,
     }
 }
@@ -543,7 +604,7 @@ where
     emit(
         "install",
         45,
-        &format!("正在向 {} 安装小爱 AI 伴侣 APK（约 60KB，仅需 2 秒）…", target_serial),
+        &format!("正在向 {} 安装小爱 AI 伴侣（约半分钟）…", target_serial),
     );
     let apk_str = apk.to_string_lossy().to_string();
     let install_out = run_adb_with_timeout(
@@ -766,5 +827,36 @@ emulator-5554          unauthorized transport_id:3
             parse_app_version_from_dumpsys(dump),
             Some("2.0.0".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod usb_tests {
+    use super::*;
+
+    #[test]
+    fn finds_lx04_in_ioreg_and_reads_the_bundled_version() {
+        let text = r#"
++-o Root  <class IORegistryEntry, id 0x100000100>
+  +-o LX04@00100000  <class IOUSBHostDevice>
+  |   {
+  |     "USB Product Name" = "LX04"
+  |     "USB Serial Number" = "21065/C0VF10905"
+  |   }
+  +-o Magic Keyboard@00200000  <class IOUSBHostDevice>
+  |   {
+  |     "USB Product Name" = "Magic Keyboard"
+  |     "USB Serial Number" = "F0T1234"
+  |   }
+"#;
+        assert_eq!(parse_ioreg_lx04(text), vec!["21065/C0VF10905".to_string()]);
+        // Nested under a hub, as ioreg prints it.
+        let nested = "+-o Hub\n  | | +-o LX04@1  <class IOUSBHostDevice>\n  | |     \"USB Product Name\" = \"LX04\"\n  | |     \"USB Serial Number\" = \"A/B\"\n";
+        assert_eq!(parse_ioreg_lx04(nested), vec!["A/B".to_string()]);
+        if let Ok(o) = Command::new("/usr/sbin/ioreg").args(["-p", "IOUSB", "-l", "-w0"]).output() {
+            println!("attached LX04: {:?}", parse_ioreg_lx04(&String::from_utf8_lossy(&o.stdout)));
+        }
+        let v = bundled_apk_version().unwrap();
+        assert!(v.split('.').count() >= 2, "{v}");
     }
 }

@@ -1,25 +1,8 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Copy,
-  Cpu,
-  Download,
-  Play,
-  RefreshCw,
-  ShieldCheck,
-  Trash2,
-  Usb,
-  Wifi,
-} from "lucide-react";
-import type {
-  AdbDeviceInfo,
-  AppSnapshot,
-  Lx04SetupProgress,
-  Lx04UsbProbeReport,
-} from "./types";
+import { Copy, Cpu, Download, ShieldCheck, Wifi } from "lucide-react";
+import type { AppSnapshot, Lx04UsbProbeReport } from "./types";
+import { Lx04SetupPanel } from "./Lx04SetupPanel";
 
 interface Props {
   snap: AppSnapshot;
@@ -28,113 +11,11 @@ interface Props {
 }
 
 export function Lx04Toolbox({ snap, onSnapshot, showToast }: Props) {
+  // Only for the toolchain pills; the setup card does its own checking.
   const [probe, setProbe] = useState<Lx04UsbProbeReport | null>(null);
-  const [probing, setProbing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [selectedSerial, setSelectedSerial] = useState<string>("");
-  const [progress, setProgress] = useState<Lx04SetupProgress | null>(null);
-  const [logs, setLogs] = useState<string[]>([]);
-
-  const refreshProbe = async () => {
-    setProbing(true);
-    try {
-      const rep = await invoke<Lx04UsbProbeReport>("probe_lx04_usb");
-      setProbe(rep);
-      const ready = rep.devices.find((d) => d.auth_state === "ready");
-      if (ready && !selectedSerial) {
-        setSelectedSerial(ready.serial);
-      } else if (rep.devices.length === 1) {
-        setSelectedSerial(rep.devices[0].serial);
-      }
-    } catch (e) {
-      showToast(`USB 探测失败：${String(e)}`);
-    } finally {
-      setProbing(false);
-    }
-  };
-
   useEffect(() => {
-    refreshProbe();
-    const unlistenPromise = listen<Lx04SetupProgress>("lx04-setup-progress", (ev) => {
-      setProgress(ev.payload);
-      setLogs((prev) => [...prev.slice(-14), `[${ev.payload.percent}%] ${ev.payload.message}`]);
-    });
-    return () => {
-      unlistenPromise.then((fn) => fn());
-    };
+    invoke<Lx04UsbProbeReport>("probe_lx04_usb").then(setProbe).catch(() => {});
   }, []);
-
-  const readyDevice: AdbDeviceInfo | undefined =
-    probe?.devices.find((d) => d.serial === selectedSerial && d.auth_state === "ready") ??
-    probe?.devices.find((d) => d.auth_state === "ready");
-
-  const unauthorizedDevice = probe?.devices.find((d) => d.auth_state === "unauthorized");
-
-  const handleProvision = async () => {
-    setBusy(true);
-    setLogs([]);
-    setProgress({ stage: "start", percent: 5, message: "准备开始一键装机…" });
-    try {
-      const res = await invoke<{
-        serial: string;
-        probe: Lx04UsbProbeReport;
-        snapshot: AppSnapshot;
-      }>("provision_lx04_usb", {
-        serial: readyDevice?.serial ?? null,
-      });
-      setProbe(res.probe);
-      onSnapshot(res.snapshot);
-      showToast("装机完成！小爱触屏音箱 LX04 伴侣已安装并启动。");
-    } catch (e) {
-      showToast(`装机未完成：${String(e)}`);
-      setLogs((prev) => [...prev, `❌ 错误：${String(e)}`]);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleWakeLaunch = async () => {
-    setBusy(true);
-    try {
-      await invoke<string>("launch_lx04_app", {
-        serial: readyDevice?.serial ?? null,
-      });
-      showToast("已重新打通 USB 隧道并唤醒小爱伴侣画面");
-      await refreshProbe();
-    } catch (e) {
-      showToast(`拉起失败：${String(e)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUninstall = async () => {
-    setBusy(true);
-    try {
-      const msg = await invoke<string>("uninstall_lx04_usb", {
-        serial: readyDevice?.serial ?? null,
-      });
-      showToast(msg);
-      await refreshProbe();
-    } catch (e) {
-      showToast(`卸载失败：${String(e)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleClearGift = async () => {
-    setBusy(true);
-    try {
-      const updated = await invoke<AppSnapshot>("clear_gift_card_on_lx04");
-      onSnapshot(updated);
-      showToast("已解除音箱的开箱贺卡封存，恢复实时 AI 看板");
-    } catch (e) {
-      showToast(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -147,159 +28,36 @@ export function Lx04Toolbox({ snap, onSnapshot, showToast }: Props) {
 
   return (
     <div className="stack-lg">
-      {/* 1. USB ADB Provisioning Card */}
+      {/* 1. USB setup: same card as 上手与连接, plus the device list and rarer actions */}
       <section className="card">
         <div className="card-head">
           <div>
-            <span className="step-kicker">LX04 PROVISIONING · 到手首装 & 升级</span>
-            <h3>小爱触屏音箱 LX04 · USB 一键装机与诊断</h3>
+            <span className="step-kicker">USB SETUP · 装机、更新与诊断</span>
+            <h3>用 USB 线装机或更新伴侣</h3>
             <p className="muted">
-              拿到已刷官改开好 USB 调试的 LX04 后，插上数据线点一次「一键装机」，自动安装 60KB
-              纯原生伴侣 APK、开启充电常亮、打通公司 USB 专线并点亮屏幕。全程免命令行。
+              插上能传数据的线，这里会自动识别音箱并给出下一步：装机、更新、或者提醒你在音箱上点「允许」。安装包里自带
+              adb、伴侣{probe?.bundled_apk_version ? ` v${probe.bundled_apk_version}` : ""} 和 AirPlay 组件，不用装命令行工具。
             </p>
           </div>
-          <button className="btn btn-ghost" onClick={refreshProbe} disabled={probing || busy}>
-            <RefreshCw size={14} className={probing ? "spin" : ""} />
-            重新扫描 USB
-          </button>
         </div>
-
-        {/* Bundled toolchain badges */}
         <div className="status-pill-row">
           <span className={`pill ${probe?.adb_found ? "pill-ok" : "pill-warn"}`}>
             <Cpu size={12} />
-            内置 ADB：{probe?.adb_found ? "就绪（免安装）" : "未找到"}
+            adb：{probe?.adb_found ? "已内置" : "未找到"}
           </span>
           <span className={`pill ${probe?.bundled_apk_found ? "pill-ok" : "pill-warn"}`}>
             <Download size={12} />
-            伴侣 APK：
+            伴侣：
             {probe?.bundled_apk_found
-              ? `已内置 (${Math.max(1, Math.round((probe.bundled_apk_size ?? 0) / 1024))} KB)`
+              ? `v${probe.bundled_apk_version ?? "?"} · ${((probe.bundled_apk_size ?? 0) / 1048576).toFixed(1)} MB`
               : "未编译"}
           </span>
           <span className="pill">
             <ShieldCheck size={12} />
-            安全可逆 · 保留小爱同学语音
+            可随时卸载还原 · 保留小爱同学
           </span>
         </div>
-
-        {/* Live diagnosis hint */}
-        {probe && (
-          <div
-            className={`callout ${
-              readyDevice
-                ? "callout-ok"
-                : unauthorizedDevice
-                  ? "callout-warn"
-                  : "callout-info"
-            }`}
-          >
-            {readyDevice ? (
-              <CheckCircle2 size={16} />
-            ) : (
-              <AlertTriangle size={16} />
-            )}
-            <span>{probe.hint}</span>
-          </div>
-        )}
-
-        {/* Detected USB Devices Table */}
-        {probe && probe.devices.length > 0 && (
-          <div className="device-list">
-            {probe.devices.map((dev) => (
-              <div
-                key={dev.serial}
-                className={`device-row ${selectedSerial === dev.serial ? "active" : ""}`}
-                onClick={() => setSelectedSerial(dev.serial)}
-              >
-                <div className="device-row-main">
-                  <div className="device-row-title">
-                    <Usb size={15} />
-                    <strong>{dev.model ?? "Android 设备"}</strong>
-                    <code>{dev.serial}</code>
-                    <span
-                      className={`mini-badge ${
-                        dev.auth_state === "ready"
-                          ? "badge-ok"
-                          : dev.auth_state === "unauthorized"
-                            ? "badge-warn"
-                            : "badge-muted"
-                      }`}
-                    >
-                      {dev.auth_state === "ready"
-                        ? "已授权就绪"
-                        : dev.auth_state === "unauthorized"
-                          ? "请在音箱屏幕上点允许"
-                          : dev.auth_state}
-                    </span>
-                  </div>
-                  {dev.auth_state === "ready" && (
-                    <div className="device-row-meta">
-                      <span>Android {dev.android_version ?? "?"}</span>
-                      <span>分辨率 {dev.screen_size ?? "800×480"}</span>
-                      <span>Wi-Fi IP: {dev.wifi_ip ?? "未连 Wi-Fi（走 USB 即可）"}</span>
-                      <span>
-                        伴侣 APK: {dev.app_installed ? `已装 v${dev.app_version ?? "2.0"}` : "未安装"}
-                      </span>
-                      <span>USB 隧道: {dev.reverse_active ? "已打通" : "待建立"}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Primary Action Buttons */}
-        <div className="btn-row" style={{ marginTop: 14 }}>
-          <button
-            className="btn btn-primary"
-            onClick={handleProvision}
-            disabled={busy || !readyDevice || !probe?.bundled_apk_found}
-          >
-            <Download size={15} />
-            {readyDevice?.app_installed
-              ? "一键更新伴侣 APK 并点亮屏幕"
-              : "一键安装伴侣 APK 并点亮屏幕"}
-          </button>
-          <button
-            className="btn btn-secondary"
-            onClick={handleWakeLaunch}
-            disabled={busy || !readyDevice}
-          >
-            <Play size={14} />
-            唤醒并拉起伴侣界面
-          </button>
-          {snap.device.gift_sealed && (
-            <button className="btn btn-secondary" onClick={handleClearGift} disabled={busy}>
-              解除封存贺卡
-            </button>
-          )}
-          <button
-            className="btn btn-danger-ghost"
-            onClick={handleUninstall}
-            disabled={busy || !readyDevice}
-          >
-            <Trash2 size={14} />
-            安全卸载并还原
-          </button>
-        </div>
-
-        {/* Live Provisioning Progress Bar & Log */}
-        {progress && (
-          <div className="progress-box">
-            <div className="progress-head">
-              <span>{progress.message}</span>
-              <strong>{progress.percent}%</strong>
-            </div>
-            <div className="progress-track">
-              <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
-            </div>
-            {logs.length > 0 && (
-              <pre className="progress-log">{logs.join("\n")}</pre>
-            )}
-          </div>
-        )}
+        <Lx04SetupPanel snap={snap} onSnapshot={onSnapshot} showToast={showToast} advanced />
       </section>
 
       {/* 2. Home Wi-Fi Zero-Config Discovery & Manual Fallback */}
@@ -385,6 +143,10 @@ export function Lx04Toolbox({ snap, onSnapshot, showToast }: Props) {
           <li>
             <strong>提示「unauthorized / 等待授权」：</strong>
             点亮小爱屏幕，勾选弹出框里的「一律允许使用这台计算机进行调试」再点「确定」。
+          </li>
+          <li>
+            <strong>显示「原厂系统 · 未开 USB 调试」：</strong>
+            这台音箱还没刷过机。原厂系统打不开 USB 调试，要先刷入官改系统，刷好后插回来就能一键装机。
           </li>
           <li>
             <strong>在公司用需要连公司 Wi-Fi 吗？</strong>

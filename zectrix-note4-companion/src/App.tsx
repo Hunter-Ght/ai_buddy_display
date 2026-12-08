@@ -33,6 +33,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Lx04Toolbox } from "./Lx04Toolbox";
+import { Lx04SetupPanel } from "./Lx04SetupPanel";
 import { PAGE_LABELS, ScenePreview, ScenePreviewHandle } from "./scene/ScenePreview";
 import { BUDDY_OPTIONS, BuddyPicker } from "./BuddyPicker";
 import type {
@@ -258,7 +259,6 @@ export default function App() {
   });
   const [previewOffline, setPreviewOffline] = useState(false);
   const [hooks, setHooks] = useState<HookStatusReport | null>(null);
-  const [usbProbe, setUsbProbe] = useState<Lx04UsbProbeReport | null>(null);
   const [themeThumbs, setThemeThumbs] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<MainTab>("guide");
   const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>("gallery");
@@ -305,26 +305,16 @@ export default function App() {
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   };
 
-  const refreshUsbQuick = async () => {
-    try {
-      const rep = await invoke<Lx04UsbProbeReport>("probe_lx04_usb");
-      setUsbProbe(rep);
-    } catch {
-      // silent
-    }
-  };
-
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let unlistenPage: (() => void) | undefined;
     (async () => {
       try {
-        const [s, h, thumbs, gal, probe, musicList] = await Promise.all([
+        const [s, h, thumbs, gal, musicList] = await Promise.all([
           invoke<AppSnapshot>("get_snapshot"),
           invoke<HookStatusReport>("inspect_hooks_cmd"),
           invoke<Record<string, string>>("get_theme_thumbnails"),
           invoke<GalleryItemView[]>("list_gallery_cmd"),
-          invoke<Lx04UsbProbeReport>("probe_lx04_usb").catch(() => null),
           invoke<GiftMusicTrackInfo[]>("list_gift_music_cmd").catch(() => []),
         ]);
         setSnap(s);
@@ -342,7 +332,6 @@ export default function App() {
         setHooks(h);
         setThemeThumbs(thumbs);
         setGalleryItems(gal);
-        if (probe) setUsbProbe(probe);
         const initialId = s.settings.gallery?.active_item_id ?? gal[0]?.id ?? null;
         if (initialId) {
           const found = gal.find((it) => it.id === initialId) ?? gal[0];
@@ -567,25 +556,6 @@ export default function App() {
           ? "已切换为「公司 USB 专线」：免公司 Wi-Fi，插数据线自动直连"
           : "已切换为「家里 Wi-Fi 无线」：局域网自动发现秒连"
     );
-  };
-
-  const handleQuickProvision = async () => {
-    setBusy(true);
-    try {
-      const res = await invoke<{
-        serial: string;
-        probe: Lx04UsbProbeReport;
-        snapshot: AppSnapshot;
-      }>("provision_lx04_usb", { serial: null });
-      setUsbProbe(res.probe);
-      setSnap(res.snapshot);
-      showToast("装机成功！小爱触屏音箱 LX04 正在自动握手点亮 800×480 彩屏。");
-    } catch (e) {
-      showToast(`装机未完成：${String(e)}`);
-      setTab("toolbox");
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleBrightness = async (val: number) => {
@@ -1115,8 +1085,6 @@ export default function App() {
       !(agyQuota?.active && agyQuota.primary)
   );
 
-  const readyUsbDevice = usbProbe?.devices.find((d) => d.auth_state === "ready");
-  const unauthUsbDevice = usbProbe?.devices.find((d) => d.auth_state === "unauthorized");
 
   const renderAgyAssistant = () => {
     if (!showAgyAssistant || !hooks) return null;
@@ -1565,7 +1533,7 @@ export default function App() {
                   <span className="welcome-kicker">XIAOAI LX04 · 800×480 COLOR AI DESK</span>
                   <div className="welcome-title">3 步把小爱触屏音箱变成专属全彩 AI 桌搭</div>
                   <div className="welcome-sub">
-                    到手一键装机（内置 ADB + 60KB 纯原生 APK），公司插线自动绕过企业 Wi-Fi，回家插电零配置 Wi-Fi 秒连，送朋友更有「开机即见贺卡」礼盒模式。
+                    插上数据线一键装机（安装包自带 adb 和伴侣程序），公司插线自动绕过企业 Wi-Fi，回家同一 Wi-Fi 自动连上，送朋友还有「开机即见贺卡」礼盒模式。
                   </div>
                 </div>
                 <div className="progress-ring-box">
@@ -1584,13 +1552,8 @@ export default function App() {
                     连接你的小爱触屏音箱 LX04
                   </div>
                   <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      className="btn btn-ghost"
-                      onClick={refreshUsbQuick}
-                      disabled={busy}
-                    >
-                      <RefreshCw size={12} />
-                      检测 USB
+                    <button className="btn btn-ghost" onClick={() => setTab("toolbox")}>
+                      更多 USB 工具
                     </button>
                     {snap.device.status === "connected" && (
                       <button className="btn" onClick={handleDisconnect} disabled={busy}>
@@ -1624,52 +1587,8 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* First-time Xianyu Unboxing / USB Quick Action Callout */}
-                {readyUsbDevice && !readyUsbDevice.app_installed ? (
-                  <div className="callout callout-ok" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                    <span>
-                      <strong>已检测到 USB 小爱音箱（{readyUsbDevice.model ?? readyUsbDevice.serial}）！</strong>
-                      尚未安装伴侣软件，点右侧按钮 5 秒自动装好并点亮屏幕。
-                    </span>
-                    <button
-                      className="btn btn-primary"
-                      onClick={handleQuickProvision}
-                      disabled={busy}
-                      style={{ flexShrink: 0 }}
-                    >
-                      <Download size={13} />
-                      一键装机并点亮
-                    </button>
-                  </div>
-                ) : unauthUsbDevice ? (
-                  <div className="callout callout-warn">
-                    <span>
-                      <strong>检测到未授权的 USB 音箱：</strong>
-                      请看小爱屏幕弹窗，勾选「一律允许使用这台计算机进行调试」并点击「确定」，然后点右上角「检测 USB」。
-                    </span>
-                  </div>
-                ) : snap.device.status !== "connected" ? (
-                  <div className="callout-tip">
-                    <strong>首次拿到二手/新音箱？</strong> 用<strong>带数据传输功能</strong>的数据线把 LX04 接到 Mac，前往{" "}
-                    <button className="inline-link-btn" onClick={() => setTab("toolbox")}>
-                      「音箱工具箱」
-                    </button>{" "}
-                    一键安装 60KB 伴侣 APK。<strong>如果朋友已帮你装好软件</strong>：只需让小爱与这台 Mac 连同一个 Wi-Fi，双方会在 2 秒内自动发现并连接！
-                  </div>
-                ) : (
-                  <div className="callout callout-ok">
-                    <span>
-                      <strong>已实时联机！</strong>{" "}
-                      {snap.device.device_name ?? "小爱触屏音箱 LX04"} ·{" "}
-                      {snap.device.transport === "usb"
-                        ? "USB 极速专线"
-                        : snap.device.transport === "ble"
-                          ? "蓝牙"
-                          : `Wi-Fi (${snap.device.address ?? ""})`}
-                      {snap.device.app_version ? ` · 伴侣 v${snap.device.app_version}` : ""}
-                    </span>
-                  </div>
-                )}
+                {/* USB setup / connection state: the same card as 音箱工具箱 */}
+                <Lx04SetupPanel snap={snap} onSnapshot={setSnap} showToast={showToast} />
 
                 {/* Bluetooth link */}
                 <div className="toggle-row" style={{ marginTop: 8 }}>

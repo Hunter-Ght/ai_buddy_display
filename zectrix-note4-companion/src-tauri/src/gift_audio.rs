@@ -2,7 +2,7 @@
 //! plus optional custom local audio import/normalization.
 //!
 //! Only the SINGLE chosen audio track is transferred to LX04 internal flash when sealing
-//! or rehearsing a Gift Card, keeping the Android companion APK ultra-lightweight (~60 KB).
+//! or rehearsing a Gift Card, so the Android companion APK carries no audio of its own.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

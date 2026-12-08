@@ -266,7 +266,10 @@ export interface Lx04UsbProbeReport {
   bundled_apk_found: boolean;
   bundled_apk_path: string | null;
   bundled_apk_size: number | null;
+  bundled_apk_version: string | null;
   devices: AdbDeviceInfo[];
+  /** LX04 speakers on USB with USB debugging off (a stock, never-flashed unit). */
+  stock_usb_devices: string[];
   hint: string;
 }
 

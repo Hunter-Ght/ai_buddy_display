@@ -14,6 +14,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 final class AirPlay {
     /** Immutable snapshot; a new one is published on every change. */
     static final class NowPlaying {
+        /** Where it comes from: "airplay", "bluetooth" or "dlna". */
+        String source = "airplay";
         /** A sender is connected (between pbeg and pend). */
         boolean session;
         /** Sound is coming out right now. */
@@ -37,6 +39,8 @@ final class AirPlay {
         boolean airplay2;
         /** The sender can be driven from here (play/pause, next, previous). */
         boolean canControl;
+        /** Next / previous work (a DLNA sender keeps its own queue: only play/pause there). */
+        boolean canSkip = true;
         /** AirPlay volume, 0..1 (sender's slider). */
         float volume = 1f;
         /** elapsedRealtime of the last session end, 0 while one runs. */
@@ -52,6 +56,8 @@ final class AirPlay {
 
         NowPlaying copy() {
             NowPlaying n = new NowPlaying();
+            n.source = source;
+            n.canSkip = canSkip;
             n.session = session;
             n.playing = playing;
             n.title = title;

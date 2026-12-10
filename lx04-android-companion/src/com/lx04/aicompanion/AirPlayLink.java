@@ -117,6 +117,9 @@ final class AirPlayLink {
                     send(cmd);
                 }
             });
+            for (java.util.Map.Entry<String, Boolean> e : SETTINGS.entrySet()) {
+                send(e.getKey() + (e.getValue() ? " on" : " off"));
+            }
         }
 
         @Override
@@ -151,6 +154,22 @@ final class AirPlayLink {
         }
     };
 
+    /** Receiver switches as last set by the Mac ("bt_always", "dlna"), sent again on every link. */
+    private static final java.util.Map<String, Boolean> SETTINGS = new java.util.LinkedHashMap<>();
+
+    /** Main thread. */
+    static void setting(final String name, final boolean on) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                Boolean was = SETTINGS.put(name, on);
+                if (was == null || was != on) {
+                    send(name + (on ? " on" : " off"));
+                }
+            }
+        });
+    }
+
     private static void send(String cmd) {
         Messenger s = service;
         if (s == null) {
@@ -171,6 +190,8 @@ final class AirPlayLink {
         b.setClassLoader(Bitmap.class.getClassLoader());
         AirPlay.NowPlaying prev = AirPlay.now();
         AirPlay.NowPlaying n = new AirPlay.NowPlaying();
+        n.source = b.getString("source", "airplay");
+        n.canSkip = b.getBoolean("canSkip", true);
         n.session = b.getBoolean("session");
         n.playing = b.getBoolean("playing");
         n.title = b.getString("title", "");

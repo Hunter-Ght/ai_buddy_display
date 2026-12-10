@@ -36,6 +36,31 @@ pub struct Lx04RuntimeConfig {
     pub standby_mode: String,
     pub keep_awake: bool,
     pub gift_sealed: bool,
+    /// Bluetooth speaker for phones: keep the speaker connectable (see `BtSink` on the speaker).
+    #[serde(default = "yes")]
+    pub bt_speaker: bool,
+    /// DLNA 投放 receiver on the speaker.
+    #[serde(default = "yes")]
+    pub dlna: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Lx04RuntimeConfig {
+    /// The `config` line the speaker gets on connect and on every change.
+    fn line(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "config",
+            "brightness": self.brightness.clamp(5, 100),
+            "night_dim": self.night_dim,
+            "standby_mode": self.standby_mode,
+            "keep_awake": self.keep_awake,
+            "bt_speaker": self.bt_speaker,
+            "dlna": self.dlna,
+        })
+    }
 }
 
 impl Default for Lx04RuntimeConfig {
@@ -46,6 +71,8 @@ impl Default for Lx04RuntimeConfig {
             standby_mode: "clock".into(),
             keep_awake: true,
             gift_sealed: false,
+            bt_speaker: true,
+            dlna: true,
         }
     }
 }
@@ -276,13 +303,7 @@ impl Lx04SyncServer {
         {
             *self.config.write().await = cfg.clone();
         }
-        let msg = serde_json::json!({
-            "type": "config",
-            "brightness": cfg.brightness.clamp(5, 100),
-            "night_dim": cfg.night_dim,
-            "standby_mode": cfg.standby_mode,
-            "keep_awake": cfg.keep_awake,
-        });
+        let msg = cfg.line();
         let _ = self.event_tx.send(format!("{msg}\n"));
     }
 
@@ -380,13 +401,7 @@ impl Lx04SyncServer {
         let cfg = self.config.read().await.clone();
         lines.push(format!(
             "{}\n",
-            serde_json::json!({
-                "type": "config",
-                "brightness": cfg.brightness.clamp(5, 100),
-                "night_dim": cfg.night_dim,
-                "standby_mode": cfg.standby_mode,
-                "keep_awake": cfg.keep_awake,
-            })
+            cfg.line()
         ));
         if cfg.gift_sealed {
             if let Some(g) = self.latest_gift.read().await.as_ref() {
@@ -659,13 +674,7 @@ async fn handle_events(
     let mut initial_lines = Vec::new();
     {
         let cfg = srv.config.read().await;
-        let cfg_line = serde_json::json!({
-            "type": "config",
-            "brightness": cfg.brightness.clamp(5, 100),
-            "night_dim": cfg.night_dim,
-            "standby_mode": cfg.standby_mode,
-            "keep_awake": cfg.keep_awake,
-        });
+        let cfg_line = cfg.line();
         initial_lines.push(format!("{cfg_line}\n"));
     }
     {

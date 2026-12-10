@@ -166,6 +166,10 @@ export interface Settings {
   display_color_mode: DisplayColorMode;
   image_format: EInkImageFormat;
   lx04_brightness: number;
+  /** Phones play to the speaker over Bluetooth (kept connectable for paired phones). */
+  lx04_bt_speaker: boolean;
+  /** The speaker shows up in music apps' 投放 (DLNA) lists. */
+  lx04_dlna: boolean;
   night_dim_enabled: boolean;
   speaker_approval: boolean;
   night_dim_start_hour: number;

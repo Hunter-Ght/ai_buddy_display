@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The AirPlay receiver, a package of its own: told 「退下」, XiaoAi force-stops whatever
+  The receiver (AirPlay, Bluetooth speaker, DLNA 投放), a package of its own: told 「退下」, XiaoAi force-stops whatever
   third-party app is on screen (the companion), and the music must keep playing through that.
   It has no screen; the companion shows what plays and sends the remote commands.
 -->
@@ -24,6 +24,10 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Bluetooth speaker: follow the A2DP sink and the phone's track (BtSink). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <application
         android:allowBackup="false"

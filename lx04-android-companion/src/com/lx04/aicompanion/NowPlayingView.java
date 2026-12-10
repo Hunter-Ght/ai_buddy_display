@@ -484,7 +484,8 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
 
         void nowPlayingChanged(AirPlay.NowPlaying old, AirPlay.NowPlaying n) {
             boolean text = !safe(old.title).equals(safe(n.title)) || !safe(old.artist).equals(safe(n.artist))
-                    || !safe(old.album).equals(safe(n.album)) || !safe(old.sender).equals(safe(n.sender));
+                    || !safe(old.album).equals(safe(n.album)) || !safe(old.sender).equals(safe(n.sender))
+                    || !safe(old.source).equals(safe(n.source)) || old.canSkip != n.canSkip;
             if (!safe(old.title).equals(safe(n.title)) || !safe(old.artist).equals(safe(n.artist))) {
                 oldTitle = safe(old.title);
                 oldArtist = safe(old.artist);
@@ -520,7 +521,8 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
                 p.setTextSize(size * 0.045f);
                 p.setLetterSpacing(0.3f);
                 p.setColor(Motion.withAlpha(base, 0.6f));
-                c.drawText("AIRPLAY", size / 2f, size * 0.9f, p);
+                c.drawText("bluetooth".equals(np.source) ? "BLUETOOTH" : "dlna".equals(np.source) ? "DLNA" : "AIRPLAY",
+                        size / 2f, size * 0.9f, p);
             }
             // Cardboard: a light edge on top, the opening's shadow on the right.
             p.setShader(new LinearGradient(0, 0, 0, size * 0.25f, 0x22FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
@@ -582,7 +584,10 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
             float swap = Motion.easeInOutSine(Motion.progress(now, trackAt, 0L, 560L));
             moving |= e3 < 1f || swap < 1f;
 
-            String kicker = np.sender.isEmpty() ? "AIRPLAY" : "AIRPLAY  ·  " + np.sender;
+            String kicker = sourceLabel(np);
+            if (!np.sender.isEmpty()) {
+                kicker += "  ·  " + np.sender;
+            }
             text.setTypeface(Fonts.mono);
             text.setTextSize(12.5f);
             text.setLetterSpacing(0.16f);
@@ -617,6 +622,16 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
             drawChevron(c, muted, e1);
             drawStrip(c, muted, e3);
             return moving;
+        }
+
+        private String sourceLabel(AirPlay.NowPlaying n) {
+            if ("bluetooth".equals(n.source)) {
+                return "蓝牙";
+            }
+            if ("dlna".equals(n.source)) {
+                return "投放";
+            }
+            return "AIRPLAY";
         }
 
         private String title() {
@@ -701,8 +716,10 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
             float cy = 362f;
             float ps = Motion.pressScale(press.value);
             // Previous / next: two thin chevrons and a bar.
-            drawSkip(c, hitPrev.centerX(), cy, -1, pressed == 1 ? ps : 1f, a);
-            drawSkip(c, hitNext.centerX(), cy, 1, pressed == 3 ? ps : 1f, a);
+            if (np.canSkip) {
+                drawSkip(c, hitPrev.centerX(), cy, -1, pressed == 1 ? ps : 1f, a);
+                drawSkip(c, hitNext.centerX(), cy, 1, pressed == 3 ? ps : 1f, a);
+            }
             // Play / pause in a hairline ring.
             float px = hitPlay.centerX();
             float s = pressed == 2 ? ps : 1f;
@@ -927,13 +944,13 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
                 return hit(pill, x, y, 10f) ? 5 : 0;
             }
             if (np.canControl && np.session) {
-                if (hit(hitPrev, x, y, 0f)) {
+                if (np.canSkip && hit(hitPrev, x, y, 0f)) {
                     return 1;
                 }
                 if (hit(hitPlay, x, y, 0f)) {
                     return 2;
                 }
-                if (hit(hitNext, x, y, 0f)) {
+                if (np.canSkip && hit(hitNext, x, y, 0f)) {
                     return 3;
                 }
             }

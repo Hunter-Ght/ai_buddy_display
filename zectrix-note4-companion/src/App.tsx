@@ -1630,6 +1630,44 @@ export default function App() {
                   />
                 </div>
 
+                {/* Phones playing to the speaker */}
+                <div className="toggle-row" style={{ marginTop: 8 }}>
+                  <div className="toggle-label">
+                    <span className="toggle-title">手机蓝牙放歌</span>
+                    <span className="toggle-sub">
+                      音箱当蓝牙音箱用：手机在控制中心的「音频输出」里选它，所有 App 的声音都从音箱出来，屏幕显示歌名，也能在音箱上切歌。
+                      第一次配对：下拉音箱屏幕点蓝牙（或说「打开蓝牙」），手机里连「小爱触屏音箱」。打开这个开关后，配过的手机随时能连上，不受小爱 15 分钟自动关闭的限制。
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.lx04_bt_speaker ? "on" : ""}`}
+                    onClick={() =>
+                      updateSettings(
+                        { lx04_bt_speaker: !snap.settings.lx04_bt_speaker },
+                        snap.settings.lx04_bt_speaker ? "蓝牙放歌交还小爱管理（15 分钟后不可连）" : "配过的手机随时能用蓝牙连上音箱",
+                      )
+                    }
+                  />
+                </div>
+                <div className="toggle-row" style={{ marginTop: 8 }}>
+                  <div className="toggle-label">
+                    <span className="toggle-title">手机投放（DLNA）</span>
+                    <span className="toggle-sub">
+                      网易云音乐、QQ 音乐、酷狗、哔哩哔哩等 App 播放页的「投放」列表里会出现这台音箱，走 Wi-Fi，音质完整，手机锁屏也不停。
+                      网易云需先在「设置」里打开「连接 DLNA 设备」。
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.lx04_dlna ? "on" : ""}`}
+                    onClick={() =>
+                      updateSettings(
+                        { lx04_dlna: !snap.settings.lx04_dlna },
+                        snap.settings.lx04_dlna ? "已关闭投放接收" : "已打开投放接收",
+                      )
+                    }
+                  />
+                </div>
+
                 {/* Mac Host Name & LAN Info */}
                 <div className="field-row" style={{ marginTop: 8 }}>
                   <input

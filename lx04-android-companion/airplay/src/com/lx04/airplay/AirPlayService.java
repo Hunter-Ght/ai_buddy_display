@@ -81,6 +81,10 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
     private File fifo;
     private FileDescriptor fifoFd;
     private AirPlayMdns mdns;
+    /** The speaker as a Bluetooth speaker for phones (keeps it connectable, shows what plays). */
+    private BtSink bt;
+    /** The speaker in the 投放 (DLNA) lists of music apps. */
+    private DlnaRenderer dlna;
 
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
@@ -136,7 +140,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
                         }
                         case MSG_COMMAND: {
                             String cmd = m.getData().getString("cmd");
-                            if (cmd != null) {
+                            if (cmd != null && !setting(cmd)) {
                                 AirPlay.command(cmd);
                             }
                             break;
@@ -236,6 +240,8 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
 
     static android.os.Bundle toBundle(AirPlay.NowPlaying n, boolean withArt) {
         android.os.Bundle b = new android.os.Bundle();
+        b.putString("source", n.source);
+        b.putBoolean("canSkip", n.canSkip);
         b.putBoolean("session", n.session);
         b.putBoolean("playing", n.playing);
         b.putString("title", n.title);
@@ -278,7 +284,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
         workerThread = new HandlerThread("airplay");
         workerThread.start();
         worker = new Handler(workerThread.getLooper());
-        AirPlay.setRemote(new AirPlay.Remote() {
+        AirPlay.setRemote(AirPlay.AIRPLAY, new AirPlay.Remote() {
             @Override
             public void command(final String cmd) {
                 worker.post(new Runnable() {
@@ -290,9 +296,58 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             }
         });
         AirPlay.addListener(forward);
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        bt = new BtSink(this, worker, prefs);
+        bt.start();
+        if (prefs.getBoolean("dlna", true)) {
+            startDlna();
+        }
         worker.post(startEngine);
         worker.postDelayed(tick, 500L);
         registerReceiver(volumeReceiver, new android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
+    }
+
+    private void startDlna() {
+        if (dlna != null) {
+            return;
+        }
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String udn = p.getString("dlna_udn", null);
+        if (udn == null) {
+            udn = "uuid:" + java.util.UUID.randomUUID();
+            p.edit().putString("dlna_udn", udn).apply();
+        }
+        dlna = new DlnaRenderer(this, serviceName(), udn);
+        dlna.start();
+    }
+
+    /**
+     * Switches the companion (or `am startservice --es setting ...`) can flip:
+     * "bt_always on|off" (keep the speaker connectable for paired phones), "dlna on|off".
+     * Returns false for anything else (a playback command).
+     */
+    private boolean setting(String cmd) {
+        String[] p = cmd.trim().split("\\s+");
+        if (p.length != 2 || !(p[1].equals("on") || p[1].equals("off"))) {
+            return false;
+        }
+        boolean on = p[1].equals("on");
+        switch (p[0]) {
+            case "bt_always":
+                bt.setKeepConnectable(on);
+                return true;
+            case "dlna":
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("dlna", on).apply();
+                if (on) {
+                    startDlna();
+                } else if (dlna != null) {
+                    dlna.stop();
+                    dlna = null;
+                }
+                return true;
+            default:
+                return false;
+        }
     }
 
     @Override
@@ -321,6 +376,15 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             e.putBoolean("airplay2", intent.getBooleanExtra("airplay2", true));
         }
         boolean restart = false;
+        if (intent.hasExtra("setting")) {
+            final String cmd = intent.getStringExtra("setting");
+            new Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                @Override
+                public void run() {
+                    setting(cmd);
+                }
+            });
+        }
         if (intent.hasExtra("log_verbosity")) {
             int v = intent.getIntExtra("log_verbosity", 0);
             restart = v != p.getInt("log_verbosity", 0);
@@ -342,7 +406,12 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
     public void onDestroy() {
         stopping = true;
         AirPlay.removeListener(forward);
-        AirPlay.setRemote(null);
+        AirPlay.setRemote(AirPlay.AIRPLAY, null);
+        bt.stop();
+        if (dlna != null) {
+            dlna.stop();
+            dlna = null;
+        }
         try {
             unregisterReceiver(volumeReceiver);
         } catch (IllegalArgumentException ignored) {
@@ -371,7 +440,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             b = new Notification.Builder(this);
         }
         return b.setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle("AirPlay 接收已开启")
+                .setContentTitle("AirPlay / 蓝牙 / 投放 接收已开启")
                 .setOngoing(true)
                 .build();
     }
@@ -618,7 +687,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
     }
 
     private void sendCommand(String cmd) {
-        AirPlay.NowPlaying cur = AirPlay.now();
+        AirPlay.NowPlaying cur = AirPlay.of(AirPlay.AIRPLAY);
         if (!cur.session) {
             return;
         }
@@ -805,7 +874,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
                 // Someone talks to XiaoAi: silence now, pause the sender so nothing is missed.
                 setDuck(0f);
-                if (AirPlay.now().playing) {
+                if (AirPlay.of(AirPlay.AIRPLAY).playing) {
                     pausedForFocus = true;
                     sendCommand("pause");
                 }
@@ -853,7 +922,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
                 worker.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        sendCommand(AirPlay.now().airplay2 ? String.format(Locale.US, "volume %.2f", db)
+                        sendCommand(AirPlay.of(AirPlay.AIRPLAY).airplay2 ? String.format(Locale.US, "volume %.2f", db)
                                 : String.format(Locale.US, "setproperty?dmcp.device-volume=%.6f", db));
                     }
                 }, 300L);
@@ -874,7 +943,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
                 return;
             }
             int idx = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1);
-            if (idx < 0 || !AirPlay.now().session) {
+            if (idx < 0 || !AirPlay.of(AirPlay.AIRPLAY).session) {
                 return;
             }
             if (idx == lastSetIndex && SystemClock.elapsedRealtime() - lastSetAt < 3000L) {
@@ -887,7 +956,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             worker.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (AirPlay.now().airplay2) {
+                    if (AirPlay.of(AirPlay.AIRPLAY).airplay2) {
                         sendCommand(String.format(Locale.US, "volume %.2f", db));
                     } else {
                         sendCommand(String.format(Locale.US, "setproperty?dmcp.device-volume=%.6f", db));
@@ -1224,7 +1293,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
         synchronized (this) {
             snap = np.copy();
         }
-        AirPlay.publish(snap);
+        AirPlay.update(AirPlay.AIRPLAY, snap);
     }
 
     /** Debug / tests: the TXT lines of the services last handed to mDNS. */

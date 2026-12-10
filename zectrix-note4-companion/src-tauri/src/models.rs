@@ -736,6 +736,13 @@ pub struct Settings {
     pub image_format: EInkImageFormat,
     #[serde(default = "default_brightness")]
     pub lx04_brightness: u8,
+    /// Phones play to the speaker over Bluetooth: keep it connectable for paired phones
+    /// (XiaoAi makes it unreachable 15 minutes after its Bluetooth button).
+    #[serde(default = "default_true")]
+    pub lx04_bt_speaker: bool,
+    /// The speaker shows up in music apps' 投放 (DLNA) lists.
+    #[serde(default = "default_true")]
+    pub lx04_dlna: bool,
     #[serde(default = "default_true")]
     pub night_dim_enabled: bool,
     /// Away from the Mac, Claude Code's permission prompts can be answered on the speaker.
@@ -827,6 +834,8 @@ impl Default for Settings {
             display_color_mode: DisplayColorMode::VividColor,
             image_format: EInkImageFormat::Gray16,
             lx04_brightness: 82,
+            lx04_bt_speaker: true,
+            lx04_dlna: true,
             night_dim_enabled: true,
             speaker_approval: true,
             night_dim_start_hour: 23,

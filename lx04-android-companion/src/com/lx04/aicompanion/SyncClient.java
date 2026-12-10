@@ -619,6 +619,13 @@ public final class SyncClient {
                 prefs.setStandbyMode(standbyMode);
                 prefs.setKeepAwake(keepAwake);
                 listener.onConfigChanged(brightness, nightDim, standbyMode, keepAwake);
+                // Receiver switches (the Mac's 手机蓝牙放歌 / 手机投放): for the receiver package.
+                if (ev.has("bt_speaker")) {
+                    AirPlayLink.setting("bt_always", ev.optBoolean("bt_speaker", true));
+                }
+                if (ev.has("dlna")) {
+                    AirPlayLink.setting("dlna", ev.optBoolean("dlna", true));
+                }
             } else if ("gift_seal".equals(type)) {
                 String title = ev.optString("title", "");
                 String signature = ev.optString("signature", "");

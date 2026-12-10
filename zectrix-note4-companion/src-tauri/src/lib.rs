@@ -151,6 +151,8 @@ impl AppController {
             standby_mode: core.settings.standby_mode.clone(),
             keep_awake: true,
             gift_sealed: self.device.current_state().gift_sealed,
+            bt_speaker: core.settings.lx04_bt_speaker,
+            dlna: core.settings.lx04_dlna,
         }
     }
 
@@ -780,6 +782,8 @@ async fn set_lx04_brightness(
         standby_mode: ctrl.core.read().await.settings.standby_mode.clone(),
         keep_awake: true,
         gift_sealed: ctrl.device.current_state().gift_sealed,
+        bt_speaker: ctrl.core.read().await.settings.lx04_bt_speaker,
+        dlna: ctrl.core.read().await.settings.lx04_dlna,
     };
     ctrl.device.send(DeviceCommand::UpdateConfig(cfg)).await;
     let snap = ctrl.snapshot().await;

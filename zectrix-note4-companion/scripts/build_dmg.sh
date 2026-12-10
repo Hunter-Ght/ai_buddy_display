@@ -83,21 +83,23 @@ echo "==> 4/6 Running Rust unit tests..."
 echo "==> 5/6 Building macOS Apple Silicon .app..."
 npx tauri build --target "$TARGET" --bundles app ${CARGO_FEATURES[@]+"${CARGO_FEATURES[@]}"}
 
-echo "==> 6/6 Packaging .dmg with hdiutil..."
+echo "==> 6/6 Packaging .dmg (dmgbuild: small window, arrow to Applications)..."
+# dmgbuild writes the Finder layout itself (no AppleScript, no Finder window); it lives in a
+# private venv. The background comes from scripts/dmg_background.py (committed PNGs).
+DMGBUILD_VENV="${DMGBUILD_VENV:-$HOME/.cache/lx04-dmgbuild}"
+if [[ ! -x "$DMGBUILD_VENV/bin/dmgbuild" ]]; then
+  python3 -m venv "$DMGBUILD_VENV"
+  "$DMGBUILD_VENV/bin/pip" install -q --index-url https://pypi.org/simple dmgbuild
+fi
 STAGING="$(mktemp -d -t lx04-dmg)"
 trap 'rm -rf "$STAGING"' EXIT
-cp -R "$APP_PATH" "$STAGING/"
-ln -s /Applications "$STAGING/Applications"
+tiffutil -cathidpicheck src-tauri/dmg/background.png src-tauri/dmg/background@2x.png \
+  -out "$STAGING/background.tiff" >/dev/null
 mkdir -p "$DMG_DIR"
 rm -f "$DMG_PATH"
-hdiutil create \
-  -volname "$PRODUCT" \
-  -srcfolder "$STAGING" \
-  -fs HFS+ \
-  -format UDZO \
-  -imagekey zlib-level=9 \
-  -ov \
-  "$DMG_PATH" >/dev/null
+"$DMGBUILD_VENV/bin/dmgbuild" -s scripts/dmg_settings.py \
+  -D app="$APP_PATH" -D background="$STAGING/background.tiff" \
+  "$PRODUCT" "$DMG_PATH" >/dev/null
 hdiutil verify "$DMG_PATH" >/dev/null
 
 echo ""

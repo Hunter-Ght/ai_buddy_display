@@ -516,8 +516,10 @@ abstract class DeckPage extends ScenePage implements Sprite.Painter, JobSheet.Ho
             case "run":
                 return j.stepTotal > 0 ? "第 " + Math.min(j.stepDone + 1, j.stepTotal) + "/" + j.stepTotal + " 步 · 已 "
                         + FocusPage.mins(now - j.start) : "已 " + FocusPage.mins(now - j.start);
-            case "fresh":
-                return "完成 " + hhmm(end) + " · 用了 " + FocusPage.mins(Math.max(0L, end - j.start));
+            case "fresh": {
+                String chg = j.changeLine();
+                return "完成 " + hhmm(end) + (chg != null ? " · " + chg : " · 用了 " + FocusPage.mins(Math.max(0L, end - j.start)));
+            }
             default:
                 return "完成 " + hhmm(end);
         }

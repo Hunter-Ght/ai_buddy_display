@@ -50,7 +50,7 @@ pub enum EInkTheme {
         alias = "tamagotchi", alias = "rhythm", alias = "grid", alias = "maison", alias = "noir",
         alias = "cover", alias = "studio", alias = "gallery_label", alias = "poetry_page",
         alias = "almanac", alias = "lab_panel", alias = "dot_matrix", alias = "broadsheet",
-        alias = "receipt", alias = "weather", alias = "glance", alias = "multi_session",
+        alias = "receipt", alias = "glance", alias = "multi_session",
         alias = "daily_recap", alias = "workbook", alias = "couplet", alias = "ink_landscape",
         alias = "aurora_studio", alias = "apple_standby", alias = "warm_atelier", alias = "cyber_hud"
     )]
@@ -81,6 +81,12 @@ pub enum EInkTheme {
     Hand,
     /// 放大镜列表: one column; the item in the middle is magnified, the rest shrink with distance.
     Lens,
+    /// 天气: the desk as a weather report; clouds are running jobs, a storm a failure, a yellow
+    /// 预警 banner what waits for you; hourly activity and quotas along the bottom.
+    Weather,
+    /// 报纸: the morning paper; the lead story is what matters most (号外 for a request), briefs
+    /// for the rest, quotas as a market table.
+    News,
     /// Airport split-flap departures board.
     FlapBoard,
     /// Tokyo-night terminal: typed output, process pane, quota meters.
@@ -93,7 +99,7 @@ pub enum EInkTheme {
 
 impl EInkTheme {
     /// Gallery / tray / touch-swipe order. The first `FEATURED_COUNT` are the curated set.
-    pub const ALL: [EInkTheme; 14] = [
+    pub const ALL: [EInkTheme; 16] = [
         // Most useful first (task status + approvals + quota at a glance), playful ones last.
         EInkTheme::FocusCard,
         EInkTheme::Lulu,
@@ -101,6 +107,8 @@ impl EInkTheme {
         EInkTheme::Lanes,
         EInkTheme::Board,
         EInkTheme::Lens,
+        EInkTheme::Weather,
+        EInkTheme::News,
         EInkTheme::Cockpit,
         EInkTheme::Terminal,
         EInkTheme::Hand,
@@ -110,7 +118,7 @@ impl EInkTheme {
         EInkTheme::Metro,
         EInkTheme::EditorialSwiss,
     ];
-    pub const FEATURED_COUNT: usize = 14;
+    pub const FEATURED_COUNT: usize = 16;
 
     pub fn featured() -> &'static [EInkTheme] {
         &Self::ALL[..Self::FEATURED_COUNT]
@@ -143,6 +151,8 @@ impl EInkTheme {
             EInkTheme::Cockpit => (0x16, 0x19, 0x1F),
             EInkTheme::Lanes | EInkTheme::Bento | EInkTheme::Lens => (0xF1, 0xF2, 0xF5),
             EInkTheme::Hand => (0xDC, 0xE8, 0xE2),
+            EInkTheme::Weather => (0x5F, 0x88, 0xBF),
+            EInkTheme::News => (0xF3, 0xEE, 0xE3),
             EInkTheme::FlapBoard => (0x16, 0x18, 0x1D),
             EInkTheme::Terminal => (0x14, 0x17, 0x1C),
             EInkTheme::Metro => (0xFF, 0xFF, 0xFF),
@@ -164,6 +174,8 @@ impl EInkTheme {
             EInkTheme::Bento => "便当盒",
             EInkTheme::Hand => "手牌",
             EInkTheme::Lens => "放大镜",
+            EInkTheme::Weather => "天气",
+            EInkTheme::News => "报纸",
             EInkTheme::EditorialSwiss => "瑞士极简杂志",
             EInkTheme::Terminal => "终端",
             EInkTheme::FlapBoard => "翻牌屏",
@@ -186,6 +198,8 @@ impl EInkTheme {
             EInkTheme::Bento => "bento",
             EInkTheme::Hand => "hand",
             EInkTheme::Lens => "lens",
+            EInkTheme::Weather => "weather",
+            EInkTheme::News => "news",
             EInkTheme::EditorialSwiss => "editorial_swiss",
             EInkTheme::Terminal => "terminal",
             EInkTheme::FlapBoard => "flap_board",

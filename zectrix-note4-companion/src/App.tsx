@@ -103,6 +103,20 @@ const THEME_OPTIONS: { id: EInkTheme; title: string; en: string; sub: string; co
     color: true,
   },
   {
+    id: "weather",
+    title: "天气",
+    en: "Weather",
+    sub: "整体状态就是天气：在跑是多云（一朵云一个任务）、出错下雷阵雨、等你确认挂黄色预警 · 大数字是在跑的任务数 · 底部是今日逐时和额度",
+    color: true,
+  },
+  {
+    id: "news",
+    title: "报纸",
+    en: "Newspaper",
+    sub: "当天的 AI 日报：最要紧的事上头版（要你确认的是红字号外，可直接允许/拒绝）· 小伙伴的新闻照片 · 其余是简讯 · 额度像股票行情",
+    color: true,
+  },
+  {
     id: "cockpit",
     title: "驾驶舱",
     en: "Cockpit",

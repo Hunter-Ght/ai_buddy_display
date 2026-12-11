@@ -114,6 +114,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private BentoPage bentoPage;
     private HandPage handPage;
     private LensPage lensPage;
+    private WeatherPage weatherPage;
+    private NewsPage newsPage;
     private NightLamp nightLamp;
     /** 正在播放: the AirPlay receiver's page, over the tasks while music plays. */
     private NowPlayingView nowPlaying;
@@ -1871,6 +1873,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             bentoPage = new BentoPage(this, store);
             handPage = new HandPage(this, store);
             lensPage = new LensPage(this, store);
+            weatherPage = new WeatherPage(this, store);
+            newsPage = new NewsPage(this, store);
             todayPage = new TodayPage(this, store);
             quotaPage = new QuotaPage(this, store);
             companionPage = new CompanionPage(this, store);
@@ -1986,6 +1990,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                     return handPage;
                 case "lens":
                     return lensPage;
+                case "weather":
+                    return weatherPage;
+                case "news":
+                    return newsPage;
                 default:
                     return heroPage;
             }
@@ -2541,7 +2549,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         // Only real layouts; anything else (empty, a mangled shell argument) clears the override,
         // so a test can never leave the hero slot stuck on a still picture.
         debugHeroKind = k != null && java.util.Arrays.asList("focus", "flap", "terminal", "metro",
-                "board", "room", "garden", "cockpit", "lanes", "bento", "hand", "lens").contains(k) ? k : null;
+                "board", "room", "garden", "cockpit", "lanes", "bento", "hand", "lens", "weather", "news").contains(k) ? k : null;
         android.util.Log.i("LX04Hero", "debug hero = " + debugHeroKind);
         return true;
     }

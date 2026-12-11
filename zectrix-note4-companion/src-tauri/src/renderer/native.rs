@@ -24,6 +24,8 @@ pub fn hero_kind(theme: EInkTheme) -> &'static str {
         EInkTheme::Bento => "bento",
         EInkTheme::Hand => "hand",
         EInkTheme::Lens => "lens",
+        EInkTheme::Weather => "weather",
+        EInkTheme::News => "news",
         _ => "picture",
     }
 }
@@ -44,6 +46,8 @@ pub fn render(ctx: &RenderContext) -> Option<String> {
         EInkTheme::Bento => Some(bento(ctx)),
         EInkTheme::Hand => Some(hand(ctx)),
         EInkTheme::Lens => Some(lens(ctx)),
+        EInkTheme::Weather => Some(weather(ctx)),
+        EInkTheme::News => Some(news(ctx)),
         _ => None,
     }
 }
@@ -1130,7 +1134,7 @@ mod tests {
             demo_mode: false,
         };
         for theme in [EInkTheme::FlapBoard, EInkTheme::Terminal, EInkTheme::Metro, EInkTheme::Lanes,
-            EInkTheme::Bento, EInkTheme::Hand, EInkTheme::Lens] {
+            EInkTheme::Bento, EInkTheme::Hand, EInkTheme::Lens, EInkTheme::Weather, EInkTheme::News] {
             let mut c = ctx.clone();
             c.theme = theme;
             let png = renderer.render_png(&c).unwrap();
@@ -1916,6 +1920,205 @@ fn lens(ctx: &RenderContext) -> String {
         t(&mut s, qx + qw - 10.0, 460.0, MONO, 11.0, 500, if low { L_ORANGE } else { L_GREY }, "%");
         kit::rect(&mut s, qx, 456.0, qw - 20.0 - vw, 1.0, 0.0, L_HAIR);
         kit::rect(&mut s, qx, 455.0, ((qw - 20.0 - vw) * (pct / 100.0).min(1.0)).max(2.0), 3.0, 0.0, ink);
+    }
+    s.push_str("</svg>");
+    s
+}
+
+// ---- 天气 / 报纸 -------------------------------------------------------------------------------
+// WeatherPage and NewsPage on the speaker; these are the same designs at rest for the Mac
+// preview and the theme gallery.
+
+fn weather(ctx: &RenderContext) -> String {
+    let now = ctx.now_ts;
+    let jobs = ordered(ctx);
+    let running: Vec<&Job> = jobs.iter().filter(|j| j.lane == Lane::Running).collect();
+    let failed = jobs.iter().find(|j| j.lane == Lane::Failed);
+    let alert = jobs.iter().find(|j| j.lane == Lane::NeedsYou);
+    let (top, bottom) = if failed.is_some() {
+        ("#3C475F", "#6F7C96")
+    } else if running.is_empty() {
+        ("#3F95F2", "#A6D4FF")
+    } else {
+        ("#5F88BF", "#B7CCE6")
+    };
+    let mut s = String::with_capacity(16_000);
+    s.push_str(r##"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480">"##);
+    let _ = write!(
+        s,
+        r##"<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs><rect width="800" height="480" fill="url(#sky)"/>"##
+    );
+    let white = "#FFFFFF";
+    t(&mut s, 40.0, 52.0, SANS, 16.0, 500, white, &format!("AI 天气 · {}", hhmm(now)));
+    let done = jobs.iter().filter(|j| j.t.status == AgentStatus::Done).count();
+    let big = if running.is_empty() { done } else { running.len() }.to_string();
+    t(&mut s, 32.0, 186.0, SANS, 132.0, 200, white, &big);
+    let bw = kit::width(&big, 132.0) + 6.0;
+    t(&mut s, 40.0 + bw, 96.0, SANS, 20.0, 300, white, if running.is_empty() { "件今日完成" } else { "个任务在跑" });
+    let cond = match (failed, running.is_empty()) {
+        (Some(f), _) => format!("雷阵雨 · {} 出错了", f.t.agent),
+        (None, true) => "晴 · 没有任务在跑".to_string(),
+        (None, false) => {
+            let mut names: Vec<&str> = Vec::new();
+            for j in &running {
+                if !names.contains(&j.t.agent.as_str()) {
+                    names.push(&j.t.agent);
+                }
+            }
+            format!("多云 · {} 在工作", names.join("、"))
+        }
+    };
+    t(&mut s, 40.0, 232.0, SANS, 24.0, 500, white, &kit::fit(&cond, 24.0, 380.0));
+    let waits = jobs.iter().filter(|j| j.lane == Lane::NeedsYou).count();
+    let fails = jobs.iter().filter(|j| j.lane == Lane::Failed).count();
+    t(&mut s, 40.0, 262.0, SANS, 16.0, 500, "#E8F0FA", &format!("等你 {waits} · 出错 {fails} · 完成 {done}"));
+    // Sky objects.
+    let shifted = alert.is_some();
+    if running.is_empty() && failed.is_none() {
+        let cy = if shifted { 230.0 } else { 140.0 };
+        kit::circle(&mut s, 640.0, cy, 74.0, "#FFE9A8");
+        kit::circle(&mut s, 640.0, cy, 44.0, "#FFD45C");
+    }
+    let spots = if shifted { [(510.0, 256.0), (650.0, 262.0), (760.0, 256.0)] } else { [(600.0, 92.0), (700.0, 196.0), (520.0, 214.0)] };
+    let scale = if shifted { 0.72 } else { 1.0 };
+    let mut slot = 0;
+    let cloud = |s: &mut String, cx: f32, cy: f32, fill: &str, label: &str, line: &str, ink: &str| {
+        let (w, h) = (150.0 * scale, 62.0 * scale);
+        let b = cy + h / 2.0;
+        kit::rect(s, cx - w / 2.0, b - h * 0.55, w, h * 0.55, h * 0.27, fill);
+        kit::circle(s, cx - w * 0.18, b - h * 0.55, h * 0.36, fill);
+        kit::circle(s, cx + w * 0.12, b - h * 0.62, h * 0.48, fill);
+        let lw = w + 24.0;
+        let lx = (cx - w * 0.48).min(780.0 - lw);
+        t(s, lx, b + 22.0, SANS, 13.0, 700, ink, &kit::fit(label, 13.0, lw));
+        t(s, lx, b + 39.0, SANS, 12.0, 500, ink, &kit::fit(line, 12.0, lw));
+    };
+    if let Some(f) = failed {
+        cloud(&mut s, spots[0].0, spots[0].1, "#5C6886", &format!("出错 · {}", f.t.agent), headline(f), white);
+        slot = 1;
+    }
+    for j in running.iter().take(3 - slot) {
+        let (cx, cy) = spots[slot];
+        let act = j.t.action.trim();
+        let ink = if failed.is_some() { white } else { "#1E3350" };
+        cloud(&mut s, cx, cy, "#F7FAFF", &j.t.agent, if act.is_empty() { headline(j) } else { act }, ink);
+        slot += 1;
+    }
+    if let Some(a) = alert {
+        kit::rect(&mut s, 424.0, 28.0, 352.0, 128.0, 18.0, "#00000022");
+        kit::rect(&mut s, 424.0, 24.0, 352.0, 128.0, 18.0, "#FFF6D6");
+        kit::rect(&mut s, 432.0, 40.0, 5.0, 96.0, 2.5, "#FFC53D");
+        t(&mut s, 482.0, 56.0, SANS, 15.0, 700, "#8A5A00", &kit::fit(&format!("黄色预警 · {}", a.t.agent), 15.0, 270.0));
+        t(&mut s, 482.0, 74.0, SANS, 12.0, 500, "#8A6A2A", &format!("等你 {}", mins(now - a.t.updated_at)));
+        for (i, l) in kit::wrap(headline(a), 20.0, 308.0, 2).iter().enumerate() {
+            t(&mut s, 446.0, 108.0 + i as f32 * 26.0, SANS, 20.0, 700, "#2B2205", l);
+        }
+        let _ = write!(s, r##"<path d="M458 43 L472 67 L444 67 Z" fill="#F0A300"/>"##);
+    }
+    // Hourly strip and quotas on frosted glass.
+    kit::rect(&mut s, 24.0, 352.0, 752.0, 114.0, 18.0, "#FFFFFF3D");
+    t(&mut s, 42.0, 376.0, SANS, 12.0, 500, white, "今日逐时");
+    let hour = ((now - ctx.now_ts.rem_euclid(86_400)) % 86_400 / 7_200).clamp(0, 11) as usize;
+    let _ = hour;
+    for b in 0..12 {
+        let cx = 42.0 + 38.0 * b as f32 + 19.0;
+        let h = 6.0 + if b < 6 { 0.0 } else { 0.0 };
+        kit::rect(&mut s, cx - 5.0, 432.0 - h, 10.0, h, 5.0, "#FFFFFF66");
+        if b % 3 == 0 {
+            tm(&mut s, cx, 452.0, SANS, 11.0, 500, white, &format!("{}时", b * 2));
+        }
+    }
+    let qx = 42.0 + 38.0 * 12.0 + 26.0;
+    let qw = 776.0 - 18.0 - qx;
+    for (i, q) in ctx.active_quotas.iter().take(3).enumerate() {
+        let y = 382.0 + i as f32 * 32.0;
+        let p = quota_pct(q);
+        t(&mut s, qx, y, SANS, 12.0, 500, white, &kit::fit(&q.name, 12.0, qw - 60.0));
+        tr(&mut s, qx + qw, y, SANS, 13.0, 700, if p <= 20.0 { "#FFB4A8" } else { white }, &format!("{}%", p.round()));
+        kit::rect(&mut s, qx, y + 6.0, qw, 3.0, 1.5, "#FFFFFF40");
+        kit::rect(&mut s, qx, y + 6.0, (qw * (p / 100.0).min(1.0)).max(3.0), 3.0, 1.5, if p <= 20.0 { "#FF8A7A" } else { white });
+    }
+    s.push_str("</svg>");
+    s
+}
+
+const N_PAPER: &str = "#F3EEE3";
+const N_INK: &str = "#1D1A16";
+const N_GREY: &str = "#7B7266";
+const N_RULE: &str = "#CFC6B6";
+const N_RED: &str = "#B3261E";
+const N_GREEN: &str = "#2F6B3A";
+
+fn n_kicker(l: Lane) -> (&'static str, &'static str) {
+    match l {
+        Lane::NeedsYou => ("号外", N_RED),
+        Lane::Failed => ("事故", N_RED),
+        Lane::Running => ("进行中", N_GREY),
+        Lane::Fresh => ("头条", N_GREEN),
+        Lane::Seen => ("回顾", N_GREY),
+    }
+}
+
+fn news(ctx: &RenderContext) -> String {
+    let now = ctx.now_ts;
+    let jobs = ordered(ctx);
+    let mut s = open(N_PAPER);
+    tm(&mut s, 400.0, 62.0, SERIF, 42.0, 700, N_INK, "AI 日报");
+    let done = jobs.iter().filter(|j| j.t.status == AgentStatus::Done).count();
+    t(&mut s, 34.0, 50.0, BODONI_T, 12.0, 400, N_GREY, "No. 1");
+    t(&mut s, 34.0, 68.0, SANS, 13.0, 500, N_GREY, &format!("今日完成 {done} 件"));
+    tr(&mut s, 766.0, 68.0, SANS, 13.0, 500, N_GREY, &format!("{} 出版", hhmm(now)));
+    kit::rect(&mut s, 32.0, 80.0, 736.0, 2.5, 0.0, N_INK);
+    kit::rect(&mut s, 32.0, 85.0, 736.0, 1.0, 0.0, N_INK);
+    kit::rect(&mut s, 527.0, 98.0, 1.0, 306.0, 0.0, N_RULE);
+    match jobs.first() {
+        None => {
+            t(&mut s, 32.0, 176.0, SERIF, 40.0, 700, N_INK, "今日无大事");
+            t(&mut s, 32.0, 214.0, SERIF, 16.0, 400, N_GREY, "AI 们都歇着，有任务开工就会上头版。");
+        }
+        Some(m) => {
+            let (kick, kc) = n_kicker(m.lane);
+            kit::text(&mut s, 46.0, 116.0, TextStyle::new(SANS, 13.0, 700, kc).spacing(4.0), kick);
+            t(&mut s, 122.0, 116.0, SANS, 12.0, 500, N_GREY, &kit::fit(&format!("本报讯 · {}", m.t.agent), 12.0, 360.0));
+            let mut y = 160.0;
+            for l in kit::wrap(headline(m), 34.0, 484.0, 3) {
+                t(&mut s, 32.0, y, SERIF, 34.0, 700, N_INK, &l);
+                y += 44.0;
+            }
+            t(&mut s, 32.0, y + 2.0, SERIF, 16.0, 400, if kc == N_GREY { N_GREY } else { kc }, &d_meta(now, m));
+            let act = m.t.action.trim();
+            if !act.is_empty() {
+                t(&mut s, 32.0, y + 32.0, SERIF, 15.0, 400, N_INK, &kit::fit(&format!("现场：{act}"), 15.0, 484.0));
+            }
+        }
+    }
+    // The photo frame (the buddy is drawn on the speaker).
+    kit::rect(&mut s, 540.0, 100.0, 228.0, 150.0, 0.0, "#E7E0D2");
+    kit::rect_stroke(&mut s, 540.0, 100.0, 228.0, 150.0, 0.0, N_INK, 1.2);
+    t(&mut s, 540.0, 268.0, SERIF, 12.0, 400, N_GREY, "图｜伙伴在报社");
+    t(&mut s, 540.0, 294.0, SERIF, 13.0, 700, N_INK, "简讯");
+    kit::rect(&mut s, 574.0, 289.0, 194.0, 1.0, 0.0, N_INK);
+    let mut y = 316.0;
+    for j in jobs.iter().skip(1).filter(|j| j.lane != Lane::Seen).take(3) {
+        let (kick, kc) = n_kicker(j.lane);
+        let k = format!("【{kick}】");
+        t(&mut s, 536.0, y, SANS, 11.0, 700, kc, &k);
+        let kw = kit::width(&k, 11.0);
+        t(&mut s, 536.0 + kw, y, SERIF, 13.0, 700, N_INK, &kit::fit(headline(j), 13.0, 228.0 - kw));
+        t(&mut s, 540.0, y + 15.0, SANS, 11.0, 500, N_GREY, &kit::fit(&format!("{} · {}", j.t.agent, d_meta(now, j)), 11.0, 228.0));
+        y += 34.0;
+    }
+    kit::rect(&mut s, 32.0, 416.0, 736.0, 1.0, 0.0, N_INK);
+    t(&mut s, 32.0, 446.0, SERIF, 13.0, 700, N_INK, "额度行情");
+    let n = ctx.active_quotas.len().min(3).max(1) as f32;
+    let w = (768.0 - 124.0) / n;
+    for (i, q) in ctx.active_quotas.iter().take(3).enumerate() {
+        let x = 124.0 + i as f32 * w;
+        let p = quota_pct(q);
+        let low = p <= 20.0;
+        t(&mut s, x, 446.0, SANS, 13.0, 500, N_INK, &kit::fit(&q.name, 13.0, w - 92.0));
+        tr(&mut s, x + w - 34.0, 447.0, BODONI_T, 18.0, 400, if low { N_RED } else { N_GREEN }, &format!("{p:.1}"));
+        t(&mut s, x + w - 30.0, 446.0, SANS, 12.0, 700, if low { N_RED } else { N_GREEN }, if low { "▼" } else { "▲" });
     }
     s.push_str("</svg>");
     s

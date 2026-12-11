@@ -5,6 +5,8 @@ export type EInkTheme =
   | "focus_card"
   | "bento"
   | "lens"
+  | "weather"
+  | "news"
   | "lanes"
   | "hand"
   | "room"

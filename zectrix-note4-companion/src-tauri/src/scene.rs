@@ -187,24 +187,23 @@ fn today_value(tasks: &[AgentTask], now: i64) -> Value {
     let mut work_secs = 0i64;
     let mut longest = 0i64;
     for t in tasks {
-        let end = task_end(t, now);
-        if end < start {
-            continue;
-        }
-        let s = t.started_at.max(start);
-        let dur = (end - s).max(0);
-        // A task "started" hours ago but idle since is not hours of work; cap to the event span.
-        let dur = dur.min(6 * 3600);
-        work_secs += dur;
-        longest = longest.max(dur);
-        if t.status == AgentStatus::Done {
+        if t.status == AgentStatus::Done && task_end(t, now) >= start {
             done += 1;
         }
+    }
+    // Hours come from the work log: every turn counts, not only each session's latest one, and
+    // a restart of this app keeps the day.
+    crate::worklog::reconcile(tasks);
+    for turn in crate::worklog::between(start, now) {
+        let end = turn.end.unwrap_or(now);
+        let dur = (end - turn.start).clamp(0, crate::worklog::MAX_TURN_SECS);
+        work_secs += dur;
+        longest = longest.max(dur);
         segments.push(json!({
-            "agent": t.agent,
-            "state": mascot::status_key(t.status),
-            "start": s,
-            "end": end.max(s + 60),
+            "agent": turn.agent,
+            "state": mascot::status_key(turn.status),
+            "start": turn.start,
+            "end": end.max(turn.start + 60),
         }));
     }
     let recent: Vec<Value> = tasks
@@ -412,10 +411,17 @@ mod tests {
     fn today_counts_only_todays_work() {
         let now = Local::now().timestamp();
         let start = day_start(now);
+        let _g = crate::worklog::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::worklog::reset_for_test(std::env::temp_dir().join(format!("lx04-today-{}.json", std::process::id())));
         let tasks = vec![
             task(AgentStatus::Done, start + 600, Some(start + 1800)),
             task(AgentStatus::Done, start - 7200, Some(start - 3600)),
         ];
+        // What ingest records: the turn of the first task, and yesterday's turn of the second.
+        crate::worklog::record("t", "Codex", AgentStatus::Working, start + 600, Some(start + 600));
+        crate::worklog::record("t", "Codex", AgentStatus::Done, start + 1800, Some(start + 600));
+        crate::worklog::record("y", "Codex", AgentStatus::Working, start - 7200, Some(start - 7200));
+        crate::worklog::record("y", "Codex", AgentStatus::Done, start - 3600, Some(start - 7200));
         let v = today_value(&tasks, now.max(start + 1800));
         assert_eq!(v["done"], 1);
         assert_eq!(v["work_secs"], 1200);

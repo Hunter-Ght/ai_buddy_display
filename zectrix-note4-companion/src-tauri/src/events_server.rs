@@ -25,6 +25,10 @@ pub struct IncomingAgentEvent {
     /// changed there, see `changes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// When the current turn started, if the source knows (watchers do): the work log then
+    /// counts the whole turn even if this app started in the middle of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<i64>,
     /// See `AgentTask::headline` / `action` / `steps`. `None` keeps what the task already has.
     #[serde(default)]
     pub headline: Option<String>,

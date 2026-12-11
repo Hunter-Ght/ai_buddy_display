@@ -53,6 +53,8 @@ struct Reading {
     title: String,
     question: Option<String>,
     last_at: i64,
+    /// When the current turn's prompt came in.
+    turn_at: i64,
     cindy: bool,
 }
 
@@ -130,6 +132,7 @@ impl ClaudeSessionWatcher {
                 session_id: Some(r.session_id.clone()).filter(|s| !s.is_empty()),
                 workspace: Some(workspace),
                 cwd: Some(r.cwd.clone()).filter(|s| !s.is_empty()),
+                turn_started_at: Some(r.turn_at).filter(|t| *t > 0),
                 title: Some(agent_text::clean_text(&title, agent_text::TITLE_MAX)),
                 detail: Some(headline.clone()),
                 headline: Some(headline),
@@ -228,6 +231,9 @@ fn read_state<'a>(lines: impl Iterator<Item = &'a str>) -> Reading {
                 } else if !t.is_empty() && !t.starts_with('<') && !t.starts_with("Caveat:") {
                     r.state = Some(AgentStatus::Working); // a new prompt
                     r.question = None;
+                    if let Some(at) = at {
+                        r.turn_at = at;
+                    }
                 }
             }
             "assistant" => {

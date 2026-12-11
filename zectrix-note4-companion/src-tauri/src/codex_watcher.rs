@@ -14,6 +14,7 @@ use crate::models::AgentStatus;
 struct SessionCursor {
     offset: u64,
     turn_id: Option<String>,
+    turn_started: Option<i64>,
     thread_id: Option<String>,
     workspace: String,
     cwd: String,
@@ -151,6 +152,7 @@ impl CodexSessionWatcher {
 
                 match (v["type"].as_str().unwrap_or(""), kind) {
                     ("event_msg", "task_started") => {
+                        c.turn_started = Some(at);
                         if let Some(turn) = p["turn_id"].as_str() {
                             c.turn_id = Some(turn.to_string());
                         }
@@ -257,6 +259,7 @@ impl CodexSessionWatcher {
                     session_id: Some(session_id),
                     workspace: Some(c.workspace.clone()),
                     cwd: Some(c.cwd.clone()).filter(|d| !d.is_empty()),
+                    turn_started_at: c.turn_started,
                     title: Some(agent_text::clean_text(&c.title, agent_text::TITLE_MAX)),
                     detail: Some(headline.clone()),
                     timestamp: Some(at),

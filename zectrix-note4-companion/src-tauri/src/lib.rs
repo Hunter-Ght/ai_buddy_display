@@ -23,6 +23,7 @@ pub mod room_art;
 pub mod scene;
 pub mod sleep_monitor;
 pub mod sound;
+pub mod worklog;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -431,6 +432,8 @@ impl AppController {
         if let Some(cwd) = ev.cwd.as_deref() {
             crate::changes::note_cwd(&id, cwd);
         }
+        // Every turn on its own, for the 今天 page's hours (the task keeps only the latest turn).
+        crate::worklog::record(&id, &ev.agent, new_status, now, ev.turn_started_at);
         let (chime_to_play, sound_vol, turn) = {
             let mut core = self.core.write().await;
             let prev_status = core.tasks.iter().find(|t| t.id == id).map(|t| t.status);
@@ -2483,6 +2486,8 @@ pub fn run() {
                 let mut claude_watcher = crate::claude_watcher::ClaudeSessionWatcher::new(home.join(".claude"));
                 // Claude Code's hooks, when installed, report the same sessions in more detail.
                 let mut claude_hooked = false;
+                // Today's earlier Cindy turns go into the work log once a day (and at start).
+                let mut backfilled_day: i64 = -1;
                 let mut last_hook_check: Option<tokio::time::Instant> = None;
                 let mut last_quota_poll = tokio::time::Instant::now();
                 let mut last_minute_tick = tokio::time::Instant::now();
@@ -2530,6 +2535,20 @@ pub fn run() {
                     }
 
                     if follow_cindy {
+                        let day = chrono::Datelike::num_days_from_ce(&chrono::Local::now().date_naive()) as i64;
+                        if day != backfilled_day {
+                            backfilled_day = day;
+                            let since = chrono::Local::now()
+                                .date_naive()
+                                .and_hms_opt(0, 0, 0)
+                                .and_then(|d| d.and_local_timezone(chrono::Local).single())
+                                .map(|d| d.timestamp())
+                                .unwrap_or_else(|| Utc::now().timestamp() - 86_400);
+                            let home_b = home.clone();
+                            if let Ok(turns) = tokio::task::spawn_blocking(move || crate::cindy_watcher::turns_since(&home_b, since)).await {
+                                crate::worklog::backfill("Cindy", &turns);
+                            }
+                        }
                         let events = cindy_watcher.scan();
                         for ev in events {
                             ctrl_poll.ingest_agent_event(ev, "cindy_session").await;

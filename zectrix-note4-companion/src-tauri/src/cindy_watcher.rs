@@ -452,6 +452,7 @@ impl CindySessionWatcher {
         } else {
             "0".to_string()
         };
+        let turn_expr = if caps.sessions_has_turn_times { "COALESCE(s.active_turn_started_at, 0)" } else { "0" };
         let running_expr = if caps.sessions_has_turn_times {
             "CASE WHEN s.active_turn_started_at IS NOT NULL AND s.active_turn_started_at > COALESCE(s.last_turn_ended_at, 0) THEN 1 ELSE 0 END"
         } else {
@@ -478,6 +479,7 @@ SELECT
   COALESCE(s.working_dir, '') AS working_dir,
   COALESCE(s.updated_at, 0) AS session_updated_at,
   {running_expr} AS running,
+  {turn_expr} AS turn_started,
   COALESCE(lm.id, '') AS last_msg_id,
   COALESCE(lm.role, '') AS last_role,
   COALESCE(substr(lm.content, 1, 600), '') AS last_content,
@@ -610,6 +612,7 @@ LIMIT 6;
                 session_id: Some(format!("cindy-{session_id}")),
                 workspace: Some(workspace),
                 cwd: Some(working_dir.to_string()).filter(|d| !d.is_empty()),
+                turn_started_at: row["turn_started"].as_i64().filter(|v| *v > 0).map(|v| if v > 10_000_000_000 { v / 1000 } else { v }),
                 title: Some(if clean_title.is_empty() {
                     "Cindy 会话".into()
                 } else {
@@ -1049,3 +1052,38 @@ mod tests {
         assert_eq!(watcher.scan().len(), 1);
     }
 }
+
+/// Every turn Cindy worked since `since` (unix seconds), from its own message log: a turn runs
+/// from a message of yours to the last thing Cindy did before your next one. `(task id, start,
+/// end)`, for the work log (a restart of this app, or turns before it was installed).
+pub fn turns_since(home: &Path, since: i64) -> Vec<(String, i64, i64)> {
+    let Some(db) = find_cindy_db(home) else { return Vec::new() };
+    let sql = format!(
+        r#"
+WITH m AS (
+  SELECT session_id, role, created_at,
+         SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END)
+           OVER (PARTITION BY session_id ORDER BY created_at ROWS UNBOUNDED PRECEDING) AS turn
+  FROM messages
+  WHERE created_at >= {since_ms}
+    AND role NOT IN ('message_tombstone', 'context_rebuild', 'agent_switch')
+)
+SELECT session_id,
+       MIN(CASE WHEN role = 'user' THEN created_at END) AS s,
+       MAX(created_at) AS e
+FROM m
+GROUP BY session_id, turn
+HAVING s IS NOT NULL AND e > s;
+"#,
+        since_ms = since * 1000
+    );
+    let Some(rows) = query_sqlite_json(&db, &sql) else { return Vec::new() };
+    let sec = |v: i64| if v > 10_000_000_000 { v / 1000 } else { v };
+    rows.iter()
+        .filter_map(|r| {
+            let id = r["session_id"].as_str()?;
+            Some((format!("cindy-{id}"), sec(r["s"].as_i64()?), sec(r["e"].as_i64()?)))
+        })
+        .collect()
+}
+

@@ -205,6 +205,9 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             if (stopping || (!clients.isEmpty() && !broughtBack)) {
                 return; // it came back by itself (the second call re-fronts one we started)
             }
+            if (xiaomiSetupOnScreen()) {
+                return; // the owner is signing in to Xiaomi (登录小米账号): leave its setup alone
+            }
             long now = SystemClock.elapsedRealtime();
             while (!relaunches.isEmpty() && now - relaunches.peekFirst() > 60000L) {
                 relaunches.pollFirst();
@@ -223,6 +226,23 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
             }
         }
     };
+
+    /**
+     * Xiaomi's first-boot setup is running: it marks itself done with secure "initialized" = 1
+     * and then turns its home screen off (same test as the companion's XiaomiSetup).
+     */
+    private boolean xiaomiSetupOnScreen() {
+        if (android.provider.Settings.Secure.getInt(getContentResolver(), "initialized", 0) == 1) {
+            return false;
+        }
+        try {
+            return getPackageManager().getComponentEnabledSetting(new android.content.ComponentName(
+                    "com.xiaomi.mico.provision", "com.xiaomi.mico.provision.DefaultActivity"))
+                    != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
 
     private void sendState(int i, AirPlay.NowPlaying np) {
         boolean withArt = clientArt.get(i) != np.artVersion;

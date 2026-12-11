@@ -185,6 +185,15 @@ fn run_adb_with_timeout(adb: &Path, args: &[&str], timeout: Duration) -> Result<
     }
 }
 
+/// Marks Xiaomi's first-boot setup as done when it has not been and no Xiaomi account is on the
+/// speaker. Needs the ROM's root adb (`pm disable` of another app's component).
+const SKIP_XIAOMI_SETUP: &str = "if [ \"$(settings get secure initialized)\" != 1 ] \
+&& ! dumpsys account | grep -q 'Account {name=.*type=com.xiaomi}'; then \
+settings put secure initialized 1; settings put global device_provisioned 1; \
+settings put secure user_setup_complete 1; \
+pm disable com.xiaomi.mico.provision/.DefaultActivity >/dev/null; \
+am force-stop com.xiaomi.mico.provision; echo skipped; fi";
+
 fn run_adb_shell(adb: &Path, serial: &str, shell_cmd: &str) -> Option<String> {
     run_adb_with_timeout(adb, &["-s", serial, "shell", shell_cmd], Duration::from_secs(4))
         .ok()
@@ -707,6 +716,16 @@ where
         ],
         Duration::from_secs(4),
     );
+
+    // A freshly flashed speaker stops at Xiaomi's first-boot setup (terms, Wi-Fi, "scan with the
+    // Xiaomi app to add this speaker"). With nobody signed in yet, mark that setup as done, as it
+    // does itself at the end, so the speaker starts straight into our app; the privacy consent is
+    // left for whoever signs in later (登录小米账号 on the speaker puts the setup back).
+    if let Some(out) = run_adb_shell(&adb, &target_serial, SKIP_XIAOMI_SETUP) {
+        if out.contains("skipped") {
+            emit("xiaomi", 80, "已跳过小米开机登录，之后可在音箱菜单里「登录小米账号」");
+        }
+    }
 
     emit("tunnel", 82, "正在打通 USB 极速专线（adb reverse）…");
     // The LX04 app always dials 127.0.0.1:47891; map it to whatever port the Mac server actually bound.

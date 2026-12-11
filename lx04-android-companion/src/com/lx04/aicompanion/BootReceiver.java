@@ -24,7 +24,10 @@ public final class BootReceiver extends BroadcastReceiver {
             // AirPlay works without the screen app (it also starts itself at boot once it has run).
             AirPlayLink.start(context);
             PrefsStore prefs = new PrefsStore(context);
-            if (prefs.isAutostartEnabled() || prefs.isGiftSealed()) {
+            if (XiaomiSetup.inProgress(context)) {
+                // The owner is signing in to Xiaomi: leave its setup on screen.
+                Log.i(TAG, "Xiaomi setup in progress: not covering it");
+            } else if (prefs.isAutostartEnabled() || prefs.isGiftSealed()) {
                 Log.i(TAG, "Launching MainActivity on boot (autostart="
                         + prefs.isAutostartEnabled() + ", giftSealed=" + prefs.isGiftSealed() + ")");
                 try {

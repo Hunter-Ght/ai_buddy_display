@@ -35,6 +35,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
@@ -190,6 +191,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private Button[] drawerBrightnessBtns;
     private Button drawerAutostartBtn;
     private Button drawerGiftReplayBtn;
+    private Button drawerMiLoginBtn;
 
     // Connection & Discovery snapshot
     private SyncClient.ConnectionState connectionState = SyncClient.ConnectionState.STANDBY;
@@ -1077,6 +1079,21 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         homeLp.topMargin = dp(10);
         rightCol.addView(homeBtn, homeLp);
+
+        // Shown only when nobody is signed in to Xiaomi (a speaker given as a present).
+        drawerMiLoginBtn = makeActionButton("登录小米账号", 0xFF21262D, 0xFF30363D, 0xFFFFB37A);
+        drawerMiLoginBtn.setVisibility(View.GONE);
+        drawerMiLoginBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hidePairingDrawer();
+                startXiaomiSignIn();
+            }
+        });
+        LinearLayout.LayoutParams miLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        miLp.topMargin = dp(10);
+        rightCol.addView(drawerMiLoginBtn, miLp);
 
         return scrim;
     }
@@ -2269,6 +2286,7 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
     private void showPairingDrawer() {
         hideControlDock();
         refreshDrawerUi();
+        refreshMiLoginButton();
         drawerScrim.setVisibility(View.VISIBLE);
         drawerScrim.setAlpha(0f);
         drawerScrim.animate().alpha(1f).setDuration(180L).start();
@@ -2552,6 +2570,46 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
                 "board", "room", "garden", "cockpit", "lanes", "bento", "hand", "lens", "weather", "news").contains(k) ? k : null;
         android.util.Log.i("LX04Hero", "debug hero = " + debugHeroKind);
         return true;
+    }
+
+    /** Shows 登录小米账号 when no Xiaomi account is on the speaker (asked off the UI thread). */
+    private void refreshMiLoginButton() {
+        if (drawerMiLoginBtn == null) {
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final Boolean signedIn = XiaomiSetup.signedIn();
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        drawerMiLoginBtn.setVisibility(Boolean.FALSE.equals(signedIn) ? View.VISIBLE : View.GONE);
+                    }
+                });
+            }
+        }, "mi-account").start();
+    }
+
+    /** Hands the screen to Xiaomi's own setup (terms, Wi-Fi, scan to add the speaker). */
+    private void startXiaomiSignIn() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean ok = XiaomiSetup.startSignIn();
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (ok) {
+                            finish();
+                        } else {
+                            Toast.makeText(MainActivity.this, "没能打开小米登录，请在 Mac 上重新一键配置后再试",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "mi-signin").start();
     }
 
     private void returnToXiaoAiHome() {

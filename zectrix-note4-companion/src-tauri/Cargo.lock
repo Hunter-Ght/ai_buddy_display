@@ -5823,7 +5823,7 @@ dependencies = [
 
 [[package]]
 name = "zectrix-note4-companion"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
  "axum",

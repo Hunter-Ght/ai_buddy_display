@@ -30,6 +30,9 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
 
         void onCompleted(int gen);
 
+        /** The preloaded next stream took over (gaplessly if it was ready). Player thread. */
+        void onAdvanced(int gen, boolean ready);
+
         void onError(int gen, String what);
 
         /** Lost the speaker for good (XiaoAi plays now): the transport becomes paused. */
@@ -45,6 +48,12 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
 
     private MediaPlayer mp;
     private int gen;
+    private int seq;
+    /** The stream after this one (SetNextAVTransportURI), prepared ahead and chained for no gap. */
+    private MediaPlayer next;
+    private int nextGen;
+    private boolean nextPrepared;
+    private String nextUrl;
     private boolean prepared;
     private boolean wantPlay;
     private boolean pausedForFocus;
@@ -69,20 +78,53 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
     /** Player thread. Starts a new stream; plays it once ready if {@code play}. Returns its generation. */
     int load(String url, boolean play) {
         release();
-        gen++;
-        final int g = gen;
+        gen = ++seq;
         wantPlay = play;
         prepared = false;
         pendingSeek = -1L;
-        mp = new MediaPlayer();
-        mp.setAudioAttributes(new AudioAttributes.Builder()
+        mp = open(url, gen);
+        return gen;
+    }
+
+    /**
+     * Player thread. Prepares {@code url} to follow the current stream without a gap (null or
+     * empty forgets it). Does nothing if that stream is already the one waiting.
+     */
+    void preload(String url) {
+        if (url == null || url.isEmpty()) {
+            dropNext();
+            return;
+        }
+        if (url.equals(nextUrl) || mp == null) {
+            return;
+        }
+        dropNext();
+        nextUrl = url;
+        nextGen = ++seq;
+        next = open(url, nextGen);
+        Log.i(TAG, "preloading the next track");
+    }
+
+    String preloaded() {
+        return nextUrl;
+    }
+
+    private MediaPlayer open(String url, final int g) {
+        MediaPlayer p0 = new MediaPlayer();
+        p0.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build());
-        mp.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK);
-        mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+        p0.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK);
+        p0.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             @Override
             public void onPrepared(MediaPlayer p) {
+                if (g == nextGen && p == next) {
+                    nextPrepared = true;
+                    p.setVolume(duck, duck);
+                    chain();
+                    return;
+                }
                 if (g != gen) {
                     return;
                 }
@@ -94,23 +136,31 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
                 if (wantPlay) {
                     startNow();
                 }
+                chain();
                 report();
             }
         });
-        mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+        p0.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
             @Override
             public void onCompletion(MediaPlayer p) {
                 if (g != gen) {
+                    return;
+                }
+                if (next != null) {
+                    advance();
                     return;
                 }
                 wantPlay = false;
                 events.onCompleted(g);
             }
         });
-        mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+        p0.setOnErrorListener(new MediaPlayer.OnErrorListener() {
             @Override
             public boolean onError(MediaPlayer p, int what, int extra) {
-                if (g == gen) {
+                if (g == nextGen && p == next) {
+                    Log.w(TAG, "next track error " + what + "/" + extra);
+                    dropNext(); // the end of this track loads it the slow way (and reports)
+                } else if (g == gen) {
                     Log.w(TAG, "player error " + what + "/" + extra);
                     prepared = false;
                     wantPlay = false;
@@ -122,21 +172,77 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
         try {
             Map<String, String> headers = new HashMap<>();
             headers.put("User-Agent", "LX04/1.0 UPnP/1.0 DLNADOC/1.50");
-            mp.setDataSource(context, Uri.parse(url), headers);
-            mp.prepareAsync();
+            p0.setDataSource(context, Uri.parse(url), headers);
+            p0.prepareAsync();
         } catch (Exception e) {
             Log.w(TAG, "cannot open " + url + ": " + e);
             final String msg = String.valueOf(e);
             handler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (g == gen) {
+                    if (g == nextGen && next != null) {
+                        dropNext();
+                    } else if (g == gen) {
                         events.onError(g, msg);
                     }
                 }
             });
         }
-        return g;
+        return p0;
+    }
+
+    /** Both ready: the platform starts the next stream the moment this one ends. */
+    private void chain() {
+        if (mp != null && prepared && next != null && nextPrepared) {
+            try {
+                mp.setNextMediaPlayer(next);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "cannot chain the next track: " + e);
+            }
+        }
+    }
+
+    /** The current stream ended with a next one waiting: it becomes the current one. */
+    private void advance() {
+        MediaPlayer old = mp;
+        mp = next;
+        gen = nextGen;
+        prepared = nextPrepared;
+        next = null;
+        nextUrl = null;
+        nextPrepared = false;
+        wantPlay = true;
+        pendingSeek = -1L;
+        try {
+            old.release();
+        } catch (RuntimeException ignored) {
+        }
+        if (prepared && !isPlaying()) {
+            startNow(); // not chained in time (or the platform did not start it)
+        }
+        events.onAdvanced(gen, prepared);
+        if (prepared) {
+            report();
+        }
+    }
+
+    private void dropNext() {
+        if (next != null) {
+            try {
+                if (mp != null && prepared) {
+                    mp.setNextMediaPlayer(null);
+                }
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                next.reset();
+                next.release();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        next = null;
+        nextUrl = null;
+        nextPrepared = false;
     }
 
     boolean hasStream() {
@@ -196,6 +302,7 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
 
     /** Stops and forgets the stream. */
     void release() {
+        dropNext();
         wantPlay = false;
         pausedForFocus = false;
         if (mp != null) {
@@ -278,6 +385,9 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
             case AudioManager.AUDIOFOCUS_GAIN:
                 hasFocus = true;
                 duck = 1f;
+                if (next != null && nextPrepared) {
+                    next.setVolume(1f, 1f);
+                }
                 if (mp != null && prepared) {
                     mp.setVolume(1f, 1f);
                     if (pausedForFocus) {
@@ -290,6 +400,9 @@ final class DlnaPlayer implements AudioManager.OnAudioFocusChangeListener {
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
                 duck = 0.2f;
+                if (next != null && nextPrepared) {
+                    next.setVolume(duck, duck);
+                }
                 if (mp != null && prepared) {
                     mp.setVolume(duck, duck);
                 }

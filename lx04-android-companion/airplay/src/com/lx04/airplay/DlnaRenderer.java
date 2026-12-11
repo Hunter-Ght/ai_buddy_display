@@ -727,12 +727,20 @@ final class DlnaRenderer implements DlnaPlayer.Events {
                         return 716;
                     }
                     userAgent = ua;
+                    if (u.equals(uri) && SystemClock.elapsedRealtime() - advancedAt < 15000L
+                            && player.hasStream()) {
+                        // Some apps confirm the track that just took over gaplessly: keep it going.
+                        Log.i(TAG, "SetAVTransportURI repeats the track already playing");
+                        return o;
+                    }
                     setUri(u, val(a, "CurrentURIMetaData"));
                     return o;
                 }
                 case "SetNextAVTransportURI":
                     nextUri = val(a, "NextURI").trim();
                     nextMeta = val(a, "NextURIMetaData");
+                    Log.i(TAG, "SetNextAVTransportURI from " + appName(ua) + ": " + nextUri);
+                    armNext();
                     return o;
                 case "Play":
                     if (uri.isEmpty()) {
@@ -1019,6 +1027,49 @@ final class DlnaRenderer implements DlnaPlayer.Events {
         changed();
     }
 
+    /** How long before the end the next track starts buffering (so it is ready, but not held for minutes). */
+    private static final long PRELOAD_LEAD_MS = 25000L;
+
+    /** Player thread. Buffers the queued next track once the current one is near its end. */
+    private void armNext() {
+        if (nextUri.isEmpty()) {
+            if (player.preloaded() != null) {
+                player.preload(null);
+            }
+            return;
+        }
+        if (nextUri.equals(player.preloaded()) || !player.hasStream()) {
+            return;
+        }
+        long d = player.duration();
+        if (d <= 0L || d - player.position() <= PRELOAD_LEAD_MS) {
+            player.preload(nextUri);
+        }
+    }
+
+    private long advancedAt;
+
+    @Override
+    public void onAdvanced(int gen, boolean ready) {
+        advancedAt = SystemClock.elapsedRealtime();
+        uri = nextUri;
+        meta = nextMeta;
+        nextUri = "";
+        nextMeta = "";
+        loadedGen = gen;
+        status = "OK";
+        playIntent = true;
+        readMeta(meta);
+        durationMs = metaDuration(meta);
+        state = ready ? "PLAYING" : "TRANSITIONING";
+        lastActiveAt = SystemClock.elapsedRealtime();
+        np.positionMs = 0L;
+        np.positionAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "next track (" + (ready ? "gapless" : "still buffering") + "): " + np.title);
+        publish();
+        changed();
+    }
+
     @Override
     public void onError(int gen, String what) {
         if (gen != loadedGen) {
@@ -1048,6 +1099,7 @@ final class DlnaRenderer implements DlnaPlayer.Events {
             if (np.session && !np.playing) {
                 publish(); // a paused or stopped cast times out
             }
+            armNext();
             expireSubs();
             if (running) {
                 player.handler.postDelayed(this, 3000L);

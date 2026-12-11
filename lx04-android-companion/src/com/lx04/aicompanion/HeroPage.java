@@ -111,6 +111,7 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener, JobSh
             Scene.Palette cp = def.palette != null ? def.palette : pal;
             actor.setColors(cp.accent, cp.ink);
             actor.setCharacter(def, hc.state, animate && isActivePage());
+            actor.setActivity(runningActivity());
         } else {
             actor.setCharacter(null, "idle", false);
         }
@@ -173,7 +174,7 @@ final class HeroPage extends ScenePage implements CharacterActor.Listener, JobSh
             return 0L;
         }
         // The buddy at 30 fps, or 20 while it only breathes slowly (idle, done, error, asleep).
-        return actor.calm() ? 50L : 33L;
+        return actor.calm() ? actor.calmFrameMs() : 33L;
     }
 
     @Override

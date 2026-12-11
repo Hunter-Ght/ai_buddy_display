@@ -346,6 +346,169 @@ final class CharacterActor {
                 && (sleeping || "idle".equals(state) || "done".equals(state) || "error".equals(state));
     }
 
+    /** Fastest a point of the body moves in the slow rhythm, in screen pixels per second. */
+    private float calmSpeed;
+
+    /**
+     * Frame interval for the slow rhythm: as long as nothing moves more than half a pixel between
+     * frames, fewer frames look the same (a slow breath needs ~10 a second, not 20). Never slower
+     * than 8 fps, never faster than the old calm 20 fps.
+     */
+    long calmFrameMs() {
+        if (calmSpeed <= 0.01f) {
+            return 50L;
+        }
+        return (long) Motion.clamp(500f / calmSpeed, 50f, 125f);
+    }
+
+    // ---- what the agent is doing while "working" ------------------------------------------
+
+    static final String ACT_TYPE = "type";
+    static final String ACT_READ = "read";
+    static final String ACT_RUN = "run";
+    static final String ACT_WEB = "web";
+    static final String ACT_THINK = "think";
+
+    private String activity = ACT_TYPE;
+
+    /**
+     * Sorts the agent's current action ("修改 FocusPage.java", "$ cargo test", "搜索网页：…") into
+     * a way of working the buddy can show: typing, reading, waiting for a command, looking around,
+     * thinking.
+     */
+    static String activityOf(String act) {
+        String a = act == null ? "" : act.trim();
+        if (a.isEmpty() || a.startsWith("思考")) {
+            return ACT_THINK;
+        }
+        if (a.startsWith("修改") || a.startsWith("写入") || a.startsWith("编辑") || a.startsWith("创建")) {
+            return ACT_TYPE;
+        }
+        if (a.startsWith("查看") || a.startsWith("读取") || a.startsWith("搜索代码")
+                || (a.startsWith("搜索") && !a.startsWith("搜索网页"))) {
+            return ACT_READ;
+        }
+        if (a.startsWith("搜索网页") || a.startsWith("打开网页") || a.startsWith("浏览")) {
+            return ACT_WEB;
+        }
+        if (a.startsWith("$") || a.startsWith("运行") || a.startsWith("执行")) {
+            return ACT_RUN;
+        }
+        String l = a.toLowerCase(java.util.Locale.ROOT);
+        if (l.contains("test") || l.contains("build") || l.contains("测试") || l.contains("编译")
+                || l.contains("构建") || l.contains("安装") || l.contains("install")) {
+            return ACT_RUN;
+        }
+        return ACT_TYPE; // tool descriptions and calls: busy at the keyboard
+    }
+
+    /** How the buddy works while its state is "working" (see {@link #activityOf}). */
+    void setActivity(String a) {
+        activity = a == null ? ACT_TYPE : a;
+    }
+
+    // ---- the little prop bubble by its head (magnifier, terminal, globe, thinking dots) ----
+
+    private static final int BADGE_INK = 0xFF2A3142;
+    private static final long BADGE_POP_MS = 340L;
+    private String badgeKind;
+    private long badgeAt;
+    private final android.graphics.Path badgePath = new android.graphics.Path();
+
+    /** Which prop shows now: none while typing (the laptop says it) or not working. */
+    private String badgeWanted() {
+        if (!"working".equals(state) || petting || carrying || falling || sleeping) {
+            return null;
+        }
+        return ACT_TYPE.equals(activity) ? null : activity;
+    }
+
+    /** Draws the prop bubble centred on (cx, cy); returns true while it animates. */
+    private boolean drawBadge(Canvas c, long now, float cx, float cy) {
+        String want = badgeWanted();
+        if (want == null ? badgeKind != null : !want.equals(badgeKind)) {
+            badgeKind = want;
+            badgeAt = now;
+        }
+        if (badgeKind == null) {
+            return false;
+        }
+        float t = Motion.clamp((now - badgeAt) / (float) BADGE_POP_MS, 0f, 1f);
+        float s = Motion.easeOutBack(t);
+        if (s <= 0.01f) {
+            return true;
+        }
+        // A gentle float of its own, out of step with the body.
+        cy += 2f * (float) Math.sin(now / 1000.0 * 2 * Math.PI / 2.4);
+        int save = c.save();
+        c.translate(cx, cy);
+        c.scale(s, s);
+        float r = 19f;
+        fxPaint.setStyle(Paint.Style.FILL);
+        fxPaint.setColor(Motion.withAlpha(0xFF000000, 0.12f));
+        c.drawCircle(0f, 2f, r, fxPaint);
+        fxPaint.setColor(0xF5FFFFFF);
+        c.drawCircle(0f, 0f, r, fxPaint);
+        // The bubble's tail, towards the head.
+        badgePath.reset();
+        badgePath.moveTo(-13f, 9f);
+        badgePath.lineTo(-20f, 19f);
+        badgePath.lineTo(-5f, 15f);
+        badgePath.close();
+        c.drawPath(badgePath, fxPaint);
+
+        fxPaint.setColor(BADGE_INK);
+        fxPaint.setStrokeCap(Paint.Cap.ROUND);
+        fxPaint.setStrokeJoin(Paint.Join.ROUND);
+        // Only the pop asks for full frame rate; blinking cursor and dots are fine at the working 30 fps.
+        boolean moving = t < 1f;
+        switch (badgeKind) {
+            case ACT_READ:
+                fxPaint.setStyle(Paint.Style.STROKE);
+                fxPaint.setStrokeWidth(2.6f);
+                c.drawCircle(-2.2f, -2.2f, 6.6f, fxPaint);
+                fxPaint.setStrokeWidth(3.4f);
+                c.drawLine(2.8f, 2.8f, 8f, 8f, fxPaint);
+                break;
+            case ACT_RUN: {
+                fxPaint.setStyle(Paint.Style.STROKE);
+                fxPaint.setStrokeWidth(2.2f);
+                tmp.set(-10f, -8f, 10f, 8f);
+                c.drawRoundRect(tmp, 3f, 3f, fxPaint);
+                fxPaint.setStrokeWidth(2f);
+                c.drawLine(-5.5f, -2.5f, -2.5f, 0f, fxPaint);
+                c.drawLine(-2.5f, 0f, -5.5f, 2.5f, fxPaint);
+                // The cursor blinks: the command is still going.
+                if ((now / 530L) % 2L == 0L) {
+                    c.drawLine(0.5f, 3f, 5.5f, 3f, fxPaint);
+                }
+                break;
+            }
+            case ACT_WEB:
+                fxPaint.setStyle(Paint.Style.STROKE);
+                fxPaint.setStrokeWidth(2.2f);
+                c.drawCircle(0f, 0f, 8.5f, fxPaint);
+                fxPaint.setStrokeWidth(1.7f);
+                tmp.set(-3.6f, -8.5f, 3.6f, 8.5f);
+                c.drawOval(tmp, fxPaint);
+                c.drawLine(-8.5f, 0f, 8.5f, 0f, fxPaint);
+                break;
+            default: { // thinking: three dots lighting up in turn
+                fxPaint.setStyle(Paint.Style.FILL);
+                float ph = (now % 1200L) / 1200f;
+                for (int i = 0; i < 3; i++) {
+                    float d = Motion.clamp(1f - Math.abs(ph * 3f - i - 0.5f), 0f, 1f);
+                    fxPaint.setColor(Motion.withAlpha(BADGE_INK, 0.35f + 0.65f * d));
+                    c.drawCircle(-7f + i * 7f, 0f, 2.6f, fxPaint);
+                }
+                break;
+            }
+        }
+        fxPaint.setStyle(Paint.Style.FILL);
+        c.restoreToCount(save);
+        return moving;
+    }
+
     boolean isSleeping() {
         return sleeping;
     }
@@ -776,6 +939,45 @@ final class CharacterActor {
             breathAmp = 0.016f;
             swayDeg = 3.2f;
             swayPeriod = 1.4f;
+        } else if ("working".equals(state) && !ACT_TYPE.equals(activity)) {
+            // The same sticker, a different way of working.
+            if (ACT_READ.equals(activity)) {
+                // Leaning in to read: no typing, a slow nod now and then.
+                breathPeriod = 2.2f;
+                breathAmp = 0.012f;
+                swayDeg = 0.5f;
+                swayPeriod = 4.0f;
+                droop = 3.6f;
+                float nod = ((now - stateSince) % 2600L) / 2600f;
+                bob = nod < 0.18f ? -1.6f * (float) Math.sin(Math.PI * nod / 0.18f) : 0f;
+                fast |= nod < 0.18f;
+            } else if (ACT_RUN.equals(activity)) {
+                // Waiting on a command: still, a small hop of anticipation every so often.
+                breathPeriod = 1.8f;
+                breathAmp = 0.012f;
+                swayDeg = 0.4f;
+                swayPeriod = 3.0f;
+                float beat = ((now - stateSince) % 1700L) / 1700f;
+                bob = beat < 0.22f ? 5.5f * (float) Math.sin(Math.PI * beat / 0.22f) : 0f;
+                fast |= beat < 0.22f;
+            } else if (ACT_WEB.equals(activity)) {
+                // Looking this way and that.
+                breathPeriod = 2.0f;
+                breathAmp = 0.012f;
+                swayDeg = 0.4f;
+                swayPeriod = 3.0f;
+                if (!carrying && !falling && !petting) {
+                    lean.target = ((now - stateSince) / 1900L) % 2L == 0L ? 7f : -7f;
+                    leanUntil = now + 2000L;
+                }
+            } else {
+                // Thinking: leaning back, a slow sway.
+                breathPeriod = 3.0f;
+                breathAmp = 0.015f;
+                swayDeg = 1.6f;
+                swayPeriod = 5.0f;
+                droop = -1.4f;
+            }
         } else if ("working".equals(state)) {
             breathPeriod = 1.25f;
             breathAmp = 0.014f;
@@ -817,6 +1019,10 @@ final class CharacterActor {
             swayPeriod = 6.2f;
         }
         float breath = (float) Math.sin(t * 2 * Math.PI / breathPeriod);
+        // Peak speed of the head (the pivot is at the feet): breathing stretch plus the sway.
+        float bodyH = dst.height();
+        calmSpeed = (float) (breathAmp * bodyH * 2 * Math.PI / breathPeriod
+                + Math.toRadians(Math.abs(swayDeg)) * bodyH * 2 * Math.PI / swayPeriod);
         float sq = squash.value + press.value;
         float sy = 1f + breathAmp * breath - sq;
         float sx = 1f - breathAmp * 0.55f * breath + sq * 0.7f;
@@ -897,6 +1103,9 @@ final class CharacterActor {
             nextPetHeart = now + 320L;
             burst(1, P_HEART, 0f);
         }
+        // Above the right shoulder, well inside the sticker's box (pages clip at their card edge).
+        fast |= drawBadge(c, now, dst.right - dst.width() * 0.2f + ox,
+                dst.top + oy - lift - dst.height() * 0.02f);
         fast |= drawParticles(c, dt);
         return fast;
     }

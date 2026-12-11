@@ -94,6 +94,8 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         int dot;
         String actorState = "idle";
         String spriteState = "idle";
+        /** How the buddy works on a running card (CharacterActor.activityOf). */
+        String activity = CharacterActor.ACT_TYPE;
         boolean outlined;
 
         String buttonKey() {
@@ -443,6 +445,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
             Scene.Palette cp = def.palette != null ? def.palette : pal;
             actor.setColors(cp.accent, dark ? 0xFF000000 : cp.ink);
             actor.setCharacter(def, card.actorState, animate, card.spriteState);
+            actor.setActivity(card.activity);
         } else {
             actor.setCharacter(null, "idle", false);
         }
@@ -602,7 +605,14 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         c.c2 = 0xFF1FB877;
         c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · 刚完成";
         long end = j.end > 0 ? j.end : j.upd;
-        jobLines(c, j, "用了 " + mins(end - j.start));
+        // The card's text column is narrow: what changed first (it matters most), time after.
+        if (j.chgFiles > 0) {
+            jobLines(c, j, "改了 " + j.chgFiles + " 个文件  +" + j.chgAdd + " −" + j.chgDel);
+            // Time first: a long task title is cut at the end, not the time.
+            c.source = "用时 " + shortMins(end - j.start) + (c.source.isEmpty() ? "" : " · " + c.source);
+        } else {
+            jobLines(c, j, "用了 " + mins(end - j.start));
+        }
         c.button = "收下";
         c.action = ackAction(j);
         c.actorState = "done";
@@ -617,7 +627,10 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         c.c2 = 0xFF3A8BF0;
         c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " · " + mins(secs);
         String act = j.act == null || j.act.trim().isEmpty() ? "思考中…" : j.act.trim();
-        jobLines(c, j, "▶ " + act);
+        long quiet = j.quietSecs(nowSec);
+        // Long silence: a long build, or stuck. Say it plainly; you decide.
+        jobLines(c, j, quiet > 0L ? "⏸ " + mins(quiet) + "没有新动静 · " + act : "▶ " + act);
+        c.activity = CharacterActor.activityOf(j.act);
         c.actorState = "working";
         c.spriteState = "working";
     }
@@ -810,7 +823,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
     long idleFrameMs() {
         // Every block is a GPU sprite, a frame is a few blits plus the buddy: 30 fps, or 20 while
         // only the buddy's slow breathing moves (the gliding progress glints need 30).
-        return actor.calm() && !glintBarOn && !glintStepOn ? 50L : 33L;
+        return actor.calm() && !glintBarOn && !glintStepOn ? actor.calmFrameMs() : 33L;
     }
 
     // ---- drawing ----------------------------------------------------------------------------
@@ -1420,7 +1433,11 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         setText(16f, BOLD, kInk);
         drawText(c, head, SIDE_X + 14f, y + 58f, bw);
         boolean running = "run".equals(j.lane);
-        String third = running ? (j.act == null || j.act.isEmpty() ? "思考中…" : "▶ " + j.act)
+        long quiet = running ? j.quietSecs(scene.nowSec(SystemClock.elapsedRealtime())) : 0L;
+        String chg = "fresh".equals(j.lane) ? j.changeLine() : null;
+        String third = quiet > 0L ? "⏸ " + mins(quiet) + "没有新动静"
+                : running ? (j.act == null || j.act.isEmpty() ? "思考中…" : "▶ " + j.act)
+                : chg != null ? chg
                 : (j.title != null && !j.title.trim().equals(head) ? j.title.trim() : "");
         float thirdY = running && j.stepTotal >= 2 ? y + 96f : y + 84f;
         if (!third.isEmpty()) {
@@ -2097,6 +2114,11 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         long h = m / 60;
         m = m % 60;
         return m == 0 ? h + " 小时" : h + " 小时 " + m + " 分";
+    }
+
+    /** "12 分钟", "1 小时 5 分", "1 分钟内": {@link #mins} without the long "不到". */
+    private static String shortMins(long secs) {
+        return secs < 60L ? "1 分钟内" : mins(secs);
     }
 
     private static String shortDur(long secs) {

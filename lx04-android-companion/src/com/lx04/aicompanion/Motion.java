@@ -16,6 +16,16 @@ final class Motion {
     }
 
     /** Progress 0..1 of an animation that starts {@code delayMs} after {@code startMs}. */
+    /**
+     * The time animations should be computed for: while a frame is being animated or drawn, the
+     * display's vsync time for that frame (so motion advances by exactly one refresh per frame,
+     * however late in the frame the drawing starts); otherwise plain uptime. Same clock as
+     * {@link android.os.SystemClock#uptimeMillis()}.
+     */
+    static long frameNow() {
+        return android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+    }
+
     static float progress(long nowMs, long startMs, long delayMs, long durationMs) {
         return clamp((nowMs - startMs - delayMs) / (float) durationMs, 0f, 1f);
     }

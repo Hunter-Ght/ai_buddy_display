@@ -197,6 +197,7 @@ abstract class ScenePage extends View {
     /** Called when the page settles on screen: replay its entrance. */
     void onEnter() {
         enterAt = SystemClock.uptimeMillis();
+        staticMaybeAnimating(); // entrance animations move static parts
         invalidate();
     }
 
@@ -340,6 +341,18 @@ abstract class ScenePage extends View {
         return total;
     }
 
+    /** How the buddy should work: from the action of the first running job (see CharacterActor). */
+    protected final String runningActivity() {
+        if (scene != null) {
+            for (Scene.Job j : scene.jobs) {
+                if ("run".equals(j.lane)) {
+                    return CharacterActor.activityOf(j.act);
+                }
+            }
+        }
+        return CharacterActor.ACT_TYPE;
+    }
+
     final float toVirtualX(float x) {
         return (x - offX) / scale;
     }
@@ -365,7 +378,7 @@ abstract class ScenePage extends View {
         if (scene == null) {
             return;
         }
-        long now = SystemClock.uptimeMillis();
+        long now = Motion.frameNow();
         boolean fast = drawLayered(c, now, w, h);
         trackFrame(now, fast);
         if (dim > 0.001f) {
@@ -382,7 +395,11 @@ abstract class ScenePage extends View {
                 // At night with nobody around, half the idle frame rate. Scheduled on the
                 // display's frame clock (not a plain timer) so idle frames land evenly on vsync.
                 removeCallbacks(idleFrame);
-                postOnAnimationDelayed(idleFrame, Math.max(0L, (drowsy(now) ? idle * 2L : idle) - 8L));
+                if (drowsy(now)) {
+                    // Slow pages halve again; a breathing buddy keeps its half-pixel steps.
+                    idle = idle >= 125L ? idle * 2L : Math.min(idle * 2L, 125L);
+                }
+                postOnAnimationDelayed(idleFrame, Math.max(0L, idle - 8L));
             }
         }
     }

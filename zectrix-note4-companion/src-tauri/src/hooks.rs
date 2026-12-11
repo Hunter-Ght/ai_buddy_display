@@ -299,6 +299,7 @@ def main():
         "event": event,
         "session_id": str(session_id),
         "workspace": workspace,
+        "cwd": cwd,
         "title": payload_in.get("title") or workspace,
         "detail": tool_name,
         "timestamp": int(time.time()),

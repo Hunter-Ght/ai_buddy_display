@@ -158,7 +158,7 @@ final class NightLamp extends View {
         c.save();
         c.translate((getWidth() - W * s) / 2f, (getHeight() - H * s) / 2f);
         c.scale(s, s);
-        long now = SystemClock.uptimeMillis();
+        long now = Motion.frameNow();
         long sec = scene.nowSec(SystemClock.elapsedRealtime());
         // Drift a few pixels every minute so nothing sits in one place all night.
         long minute = sec / 60L;

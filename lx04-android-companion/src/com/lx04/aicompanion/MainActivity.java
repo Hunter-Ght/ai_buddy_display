@@ -565,8 +565,8 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             @Override
             public void onLampDismissed() {
                 debugLamp = false;
-                scenePager.setVisibility(View.VISIBLE);
                 restoreLampBrightness();
+                updatePrimaryLayerVisibility();
             }
         });
         root.addView(nightLamp, new FrameLayout.LayoutParams(
@@ -1417,9 +1417,9 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
             } catch (Exception ignored) {
             }
         } else if (!want && nightLamp.isShowing()) {
-            scenePager.setVisibility(View.VISIBLE);
             nightLamp.hide();
             restoreLampBrightness();
+            updatePrimaryLayerVisibility();
         }
     }
 
@@ -1827,8 +1827,10 @@ public final class MainActivity extends Activity implements SyncClient.Listener,
         if (!pagerOn) {
             scenePager.setVisibility(View.GONE);
         }
-        // 正在播放 covers the whole screen: the pages under it need not draw at all.
-        boolean covered = nowPlaying != null && nowPlaying.isExpanded() && !giftVisible;
+        // 正在播放 or the faded-in night lamp covers the whole screen: the pages under it stop
+        // their frame loops (hidden pages still asking for frames kept the window at ~56 fps).
+        boolean covered = !giftVisible && ((nowPlaying != null && nowPlaying.isExpanded())
+                || (nightLamp != null && nightLamp.isCovering()));
         if (covered && pagerOn) {
             scenePager.setVisibility(View.INVISIBLE);
         }

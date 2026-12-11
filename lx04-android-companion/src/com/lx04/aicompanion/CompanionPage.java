@@ -69,6 +69,7 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
         Scene.Palette cp = def.palette != null ? def.palette : s.palette;
         actor.setColors(cp.accent, cp.ink);
         actor.setCharacter(def, s.status.state, animate && isActivePage());
+        actor.setActivity(runningActivity());
         if (changed || !s.status.state.equals(oldState) || line.isEmpty()) {
             say(pick(def.linesFor(s.status.state)));
         }
@@ -97,7 +98,7 @@ final class CompanionPage extends ScenePage implements CharacterActor.Listener {
 
     long idleFrameMs() {
         // Breathing at 30 fps, or 20 when it is the slow idle kind (static parts are a GPU layer).
-        return actor.calm() ? 50L : 33L;
+        return actor.calm() ? actor.calmFrameMs() : 33L;
     }
 
     private String pick(String[] pool) {

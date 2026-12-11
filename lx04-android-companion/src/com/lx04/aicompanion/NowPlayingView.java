@@ -263,7 +263,7 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
             if (!spinning) {
                 return;
             }
-            long now = SystemClock.uptimeMillis();
+            long now = Motion.frameNow();
             disc.setRotation((spinFrom + (now - spinAt) * DEG_PER_MS) % 360f);
             postOnAnimationDelayed(this, SPIN_FRAME_MS - 6L);
         }
@@ -403,7 +403,7 @@ final class NowPlayingView extends FrameLayout implements AirPlay.Listener {
 
         @Override
         protected void onDraw(Canvas c) {
-            long now = SystemClock.uptimeMillis();
+            long now = Motion.frameNow();
             int bg = currentBg(now);
             c.drawColor(bg);
             c.save();

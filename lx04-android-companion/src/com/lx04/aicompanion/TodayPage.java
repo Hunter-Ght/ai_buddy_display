@@ -40,16 +40,34 @@ final class TodayPage extends ScenePage {
     }
 
     @Override
-    long idleFrameMs() {
-        // The "now" marker breathes and the ribbon end of a running task creeps forward.
-        return 50L;
+    boolean layered() {
+        // Numbers, ribbon, ticks and rows are a GPU layer re-recorded once a minute (the clock and
+        // a running task's ribbon end move by less than a pixel a minute); only the halo of the
+        // "now" marker breathes live.
+        return true;
     }
+
+    @Override
+    long idleFrameMs() {
+        // The halo's radius moves at most ~8 px/s: a frame every 66 ms keeps it to half a pixel.
+        return 66L;
+    }
+
+    private long recordedMinute = -1L;
 
     @Override
     boolean drawPage(Canvas c, long now) {
         Scene.Today td = scene.today;
         long elapsed = SystemClock.elapsedRealtime();
         long nowSec = scene.nowSec(elapsed);
+        if (pass == PASS_DYNAMIC) {
+            if (nowSec / 60L != recordedMinute) {
+                staticDirty(); // the clock and the ribbon end: re-recorded this frame
+            }
+            drawHalo(c, now, td, nowSec, RY, 1f);
+            return false;
+        }
+        recordedMinute = nowSec / 60L;
         boolean fast = now - enterAt < 1800L;
 
         // Header
@@ -162,11 +180,11 @@ final class TodayPage extends ScenePage {
         // Now marker: breathing dot.
         float nowFrac = Motion.clamp((nowSec - td.dayStart) / (float) day, 0f, 1f);
         float nx = rx0 + span * nowFrac;
-        float pulse = 0.5f + 0.5f * (float) Math.sin(now / 1000f * Math.PI);
         fill.setColor(Motion.withAlpha(pal.ink, rp));
         c.drawRect(nx - 1.2f, ry - 10f, nx + 1.2f, ry + rh + 2f, fill);
-        fill.setColor(Motion.withAlpha(pal.accent, rp * (0.18f + 0.18f * pulse)));
-        c.drawCircle(nx, ry - 12f, 9f + 5f * pulse, fill);
+        if (pass == PASS_ALL) {
+            drawHalo(c, now, td, nowSec, ry, rp);
+        }
         fill.setColor(Motion.withAlpha(pal.accent, rp));
         c.drawCircle(nx, ry - 12f, 6f, fill);
 
@@ -194,7 +212,18 @@ final class TodayPage extends ScenePage {
             setText(18f, REGULAR, Motion.withAlpha(pal.muted, p));
             drawTextRight(c, rc.agent + " · " + stateVerb(rc.state) + " · " + hhmm(rc.ts), rx1 + dx, y + 26f, 240f);
         }
+        // Entrances, the odometer and the scrub cursor animate the static part: draw in one pass.
+        staticBusy = fast || sk > 0.01f;
         return fast;
+    }
+
+    /** The breathing halo around the "now" dot (under the dot in one pass, over it when layered). */
+    private void drawHalo(Canvas c, long now, Scene.Today td, long nowSec, float ry, float rp) {
+        float nowFrac = Motion.clamp((nowSec - td.dayStart) / 86400f, 0f, 1f);
+        float nx = RX0 + (RX1 - RX0) * nowFrac;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(now / 1000f * Math.PI);
+        fill.setColor(Motion.withAlpha(pal.accent, rp * (0.18f + 0.18f * pulse)));
+        c.drawCircle(nx, ry - 12f, 9f + 5f * pulse, fill);
     }
 
     private int segmentAt(Scene.Today td, long t, long nowSec) {

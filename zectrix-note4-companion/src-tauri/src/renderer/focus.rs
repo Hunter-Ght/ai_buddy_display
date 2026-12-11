@@ -123,6 +123,10 @@ pub fn jobs_value(ctx: &RenderContext) -> serde_json::Value {
                     "start": j.t.started_at,
                     "upd": j.t.updated_at,
                     "end": j.t.finished_at,
+                    // What the finished turn changed in its project (files, +lines, −lines).
+                    "chg": crate::changes::stats_for(&j.t.id, j.t.finished_at)
+                        .filter(|_| j.t.status == crate::models::AgentStatus::Done)
+                        .map(|c| serde_json::json!([c.files, c.added, c.removed])),
                 })
             })
             .collect(),

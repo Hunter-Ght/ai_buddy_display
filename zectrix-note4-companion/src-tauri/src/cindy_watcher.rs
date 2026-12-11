@@ -609,6 +609,7 @@ LIMIT 6;
                 event: event_name.into(),
                 session_id: Some(format!("cindy-{session_id}")),
                 workspace: Some(workspace),
+                cwd: Some(working_dir.to_string()).filter(|d| !d.is_empty()),
                 title: Some(if clean_title.is_empty() {
                     "Cindy 会话".into()
                 } else {

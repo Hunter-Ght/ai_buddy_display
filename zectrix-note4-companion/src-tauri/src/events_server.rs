@@ -21,6 +21,10 @@ pub struct IncomingAgentEvent {
     pub detail: Option<String>,
     pub timestamp: Option<i64>,
     pub pid: Option<u32>,
+    /// The agent's project folder (hooks send it; watchers fill it in). Used to tell what a turn
+    /// changed there, see `changes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
     /// See `AgentTask::headline` / `action` / `steps`. `None` keeps what the task already has.
     #[serde(default)]
     pub headline: Option<String>,

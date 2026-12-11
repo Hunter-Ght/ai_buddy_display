@@ -220,6 +220,27 @@ final class Scene {
         long start;
         long upd;
         long end = -1L;
+        /** What its finished turn changed in the project: files, +lines, −lines (files −1: unknown). */
+        int chgFiles = -1;
+        int chgAdd;
+        int chgDel;
+
+        /** Running with no news this long counts as quiet (a long build, or stuck). */
+        static final long QUIET_SECS = 10L * 60L;
+
+        /** Seconds a running job has gone without any news, 0 while it keeps reporting. */
+        long quietSecs(long nowSec) {
+            long q = nowSec - upd;
+            return "run".equals(lane) && upd > 0L && q >= QUIET_SECS ? q : 0L;
+        }
+
+        /** "改了 5 个文件 +120 −30", or null when unknown. */
+        String changeLine() {
+            if (chgFiles <= 0) {
+                return null;
+            }
+            return "改了 " + chgFiles + " 个文件 +" + chgAdd + " −" + chgDel;
+        }
 
         String who() {
             return ws == null || ws.isEmpty() ? agent : agent + " · " + ws;
@@ -385,6 +406,12 @@ final class Scene {
             job.start = j.optLong("start");
             job.upd = j.optLong("upd");
             job.end = j.isNull("end") ? -1L : j.optLong("end", -1L);
+            org.json.JSONArray chg = j.optJSONArray("chg");
+            if (chg != null && chg.length() >= 3) {
+                job.chgFiles = chg.optInt(0, -1);
+                job.chgAdd = chg.optInt(1, 0);
+                job.chgDel = chg.optInt(2, 0);
+            }
             s.jobs.add(job);
         }
         JSONObject pr = o.optJSONObject("prefs");

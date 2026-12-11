@@ -1,5 +1,6 @@
 pub mod agent_text;
 pub mod approvals;
+pub mod changes;
 pub mod antigravity_watcher;
 pub mod ble_bridge;
 pub mod workbuddy_watcher;
@@ -426,9 +427,23 @@ impl AppController {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("{}-{}", ev.agent.to_lowercase(), workspace));
 
-        let (chime_to_play, sound_vol) = {
+        if let Some(cwd) = ev.cwd.as_deref() {
+            crate::changes::note_cwd(&id, cwd);
+        }
+        let (chime_to_play, sound_vol, turn) = {
             let mut core = self.core.write().await;
             let prev_status = core.tasks.iter().find(|t| t.id == id).map(|t| t.status);
+            // A turn starts (note the project's state) or ends done (what did it change?).
+            let turn = if !new_status.is_terminal()
+                && new_status != AgentStatus::Idle
+                && prev_status.map_or(true, |p| p.is_terminal() || p == AgentStatus::Idle)
+            {
+                Some(None)
+            } else if new_status == AgentStatus::Done && prev_status != Some(AgentStatus::Done) {
+                Some(Some(now))
+            } else {
+                None
+            };
 
             if let Some(pos) = core.tasks.iter().position(|t| t.id == id) {
                 let mut task = core.tasks.remove(pos);
@@ -472,7 +487,7 @@ impl AppController {
                 core.tasks.insert(
                     0,
                     AgentTask {
-                        id,
+                        id: id.clone(),
                         agent: ev.agent,
                         workspace,
                         title,
@@ -499,6 +514,7 @@ impl AppController {
                 );
             }
             core.tasks.truncate(30);
+            crate::changes::retain(&core.tasks.iter().map(|t| t.id.as_str()).collect());
 
             let is_fresh_event = Utc::now().timestamp().saturating_sub(now) < 120;
 
@@ -521,8 +537,21 @@ impl AppController {
             } else {
                 None
             };
-            (chime, core.settings.sound_volume)
+            (chime, core.settings.sound_volume, turn)
         };
+
+        if let Some(turn) = turn {
+            let id = id.clone();
+            let trigger = self.render_trigger_tx.clone();
+            tokio::task::spawn_blocking(move || match turn {
+                None => crate::changes::turn_started(&id),
+                Some(at) => {
+                    if crate::changes::turn_finished(&id, at) {
+                        let _ = trigger.send(false);
+                    }
+                }
+            });
+        }
 
         if let Some(kind) = chime_to_play {
             self.device
@@ -621,6 +650,42 @@ impl AppController {
                 usb_auto_launch: auto_launch,
             })
             .await;
+    }
+
+    /// A question left unanswered gets one more soft knock at 3 and at 10 minutes (the speaker
+    /// shows how long it has waited). Only as the moment passes: a restart does not knock again
+    /// for old waits.
+    pub async fn remind_waiting(&self) {
+        const AT: [i64; 2] = [3 * 60, 10 * 60];
+        const GRACE: i64 = 60;
+        static DONE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (i64, usize)>>> =
+            std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let now = Utc::now().timestamp();
+        let (knock, volume) = {
+            let core = self.core.read().await;
+            let mut knock = false;
+            let Ok(mut done) = DONE.lock() else { return };
+            done.retain(|id, _| core.tasks.iter().any(|t| &t.id == id && t.status == AgentStatus::Waiting));
+            for t in core.tasks.iter().filter(|t| t.status == AgentStatus::Waiting) {
+                let age = now - t.updated_at;
+                let level = AT.iter().filter(|&&a| age >= a).count();
+                let entry = done.entry(t.id.clone()).or_insert((t.updated_at, 0));
+                if entry.0 != t.updated_at {
+                    *entry = (t.updated_at, 0);
+                }
+                if level > entry.1 {
+                    entry.1 = level;
+                    knock |= age < AT[level - 1] + GRACE;
+                }
+            }
+            let quiet = !core.settings.sound_enabled || is_in_dnd(&core.settings);
+            (knock && !quiet, core.settings.sound_volume)
+        };
+        if knock {
+            self.device
+                .send(DeviceCommand::PlayChime { kind: ChimeKind::Waiting, volume })
+                .await;
+        }
     }
 
     pub async fn sweep_stale_working_tasks(&self) -> bool {
@@ -2470,6 +2535,7 @@ pub fn run() {
                     if ctrl_poll.sweep_stale_working_tasks().await {
                         let _ = ctrl_poll.render_trigger_tx.send(false);
                     }
+                    ctrl_poll.remind_waiting().await;
 
                     // Refresh clock & LAN discovery list every 30s
                     if last_minute_tick.elapsed() >= Duration::from_secs(30) {

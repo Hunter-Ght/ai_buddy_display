@@ -101,7 +101,7 @@ final class ScenePager extends FrameLayout {
     private final Runnable stepper = new Runnable() {
         @Override
         public void run() {
-            long now = SystemClock.uptimeMillis();
+            long now = Motion.frameNow();
             float dt = lastStep == 0L ? 0.016f : (now - lastStep) / 1000f;
             lastStep = now;
             boolean moving = spring.step(dt);

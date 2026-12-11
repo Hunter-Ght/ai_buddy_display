@@ -16,6 +16,7 @@ struct SessionCursor {
     turn_id: Option<String>,
     thread_id: Option<String>,
     workspace: String,
+    cwd: String,
     title: String,
     state: Option<AgentStatus>,
     discarding: bool,
@@ -90,6 +91,7 @@ impl CodexSessionWatcher {
                 if let Ok(v) = serde_json::from_slice::<Value>(&first) {
                     c.thread_id = v["payload"]["id"].as_str().map(str::to_owned);
                     let cwd = v["payload"]["cwd"].as_str().unwrap_or("");
+                    c.cwd = cwd.to_string();
                     let name = Path::new(cwd)
                         .file_name()
                         .and_then(|s| s.to_str())
@@ -254,6 +256,7 @@ impl CodexSessionWatcher {
                     .into(),
                     session_id: Some(session_id),
                     workspace: Some(c.workspace.clone()),
+                    cwd: Some(c.cwd.clone()).filter(|d| !d.is_empty()),
                     title: Some(agent_text::clean_text(&c.title, agent_text::TITLE_MAX)),
                     detail: Some(headline.clone()),
                     timestamp: Some(at),

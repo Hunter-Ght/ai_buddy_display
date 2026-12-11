@@ -72,6 +72,7 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
     private static final long RELEASE_AFTER_MS = 15000L;
 
     private HandlerThread workerThread;
+    private WifiGuard wifiGuard;
     private Handler worker;
     private volatile boolean stopping;
     private java.lang.Process engine;
@@ -299,6 +300,9 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         bt = new BtSink(this, worker, prefs);
         bt.start();
+        // Phones find the speaker over Wi-Fi only: keep it from getting stuck off the network.
+        wifiGuard = new WifiGuard(this);
+        wifiGuard.start();
         if (prefs.getBoolean("dlna", true)) {
             startDlna();
         }
@@ -408,6 +412,9 @@ public final class AirPlayService extends Service implements AudioManager.OnAudi
         AirPlay.removeListener(forward);
         AirPlay.setRemote(AirPlay.AIRPLAY, null);
         bt.stop();
+        if (wifiGuard != null) {
+            wifiGuard.stop();
+        }
         if (dlna != null) {
             dlna.stop();
             dlna = null;

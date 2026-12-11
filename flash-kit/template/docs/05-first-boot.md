@@ -25,6 +25,28 @@ must be **this unit's** (and different from the source unit's).
 280 MB used right after the first boot (30 of the 65 system apps are compiled on the device then), **1.9 GB free**.
 The system itself lives in its own partitions (`system_a` 710 MB used, `vendor_a` 245 MB) and takes nothing from it.
 
+## Starting without a Xiaomi account (optional: `skip-login`)
+On the first boot the speaker stops at Xiaomi's own setup: terms → Wi-Fi → "scan with the 小爱音箱 app to add this
+speaker". Whoever finishes it binds the speaker to **their** Xiaomi account. For a speaker that is a present, the
+giver usually does not want that. After `verify-boot`:
+
+```bash
+python3 tools/lx04_flash.py skip-login          # starts without the sign-in from now on
+python3 tools/lx04_flash.py skip-login --undo   # brings the Xiaomi setup back, to sign in
+```
+How: that setup (`com.xiaomi.mico.provision`) ends by setting the secure setting `initialized` = 1 and disabling its
+own home screen; `skip-login` does the same while no Xiaomi account is on the speaker (otherwise it does nothing).
+Xiaomi's privacy consent is left unset: whoever signs in later agrees to it in Xiaomi's own flow. Tested on a
+flashed unit: it starts to the 小爱 home screen, no sign-in prompt, still after a reboot.
+
+Without an account the speaker works as a display, AirPlay/DLNA receiver and Bluetooth speaker (with the companion
+app); the 小爱同学 voice assistant, Xiaomi music/video and 米家 controls need the sign-in. The companion app's
+「连接/设置」 drawer shows 「登录小米账号」 on such a speaker, which does what `--undo` does. The Mac app's 「一键装机」
+also skips the sign-in by itself when nobody is signed in.
+
+If someone already signed in on this speaker (e.g. the giver, while testing): remove the speaker in the 米家 app
+first, or the next owner is told it is already bound.
+
 ## Not part of this kit
 Installing the companion app or anything else. The flash is complete once `verify-boot` passes. (The 小爱 LX04 AI
 伴侣 Mac app does that next: with the speaker on USB, 「上手与连接」 shows 「一键装机并点亮」.)

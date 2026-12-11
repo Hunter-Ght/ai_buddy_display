@@ -18,3 +18,12 @@ A stock LX04 (never flashed, USB debugging off) with a Toshiba eMMC of 3.69 GiB 
 flashed from a Mac with this procedure: backup (two identical reads + boot areas), plan B on its own partition table,
 write + read-back identical to the composed image, booted on its own preloader, `adb` root at first boot, every
 per-unit partition byte-identical to its backup afterwards.
+
+## Field test (third unit, 2026-12-10)
+Another stock LX04, same eMMC size as the second: same result (plan B, verified, booted, per-unit data intact).
+On the way, the first write was cut off after 16 MB because the unit was still in download mode from the backup
+session, so the write began before the human's replug, and the replug interrupted it. The tool then started a
+read-back session that caught the next replug. Both are fixed in v1.2.0: before each session the tool waits until
+the speaker is unplugged, and a write that does not finish ends with exit 6 instead of an automatic read-back. The
+rerun wrote and verified the unit; the composed image kept every per-unit region identical throughout.
+`skip-login` was tested on this unit: setup skipped, launcher without sign-in, setup back with `--undo`.

@@ -34,7 +34,7 @@ with open(disk, "r+b") as f:
             f.seek(p["start"] * S); f.write(rnd(1 << 20))
         if p["name"] in ("proinfo", "nvram", "persist"):
             f.seek(p["start"] * S); f.write(rnd(4096))
-env = dict(os.environ, FAKE_DISK=str(disk), LX04_TOOL=str(tool))
+env = dict(os.environ, FAKE_DISK=str(disk), LX04_TOOL=str(tool), LX04_NO_USB_WAIT="1", LX04_NO_ROOT="1")
 mtk = "%s %s" % (sys.executable, here / "fake_mtk.py")
 def run(*a):
     r = subprocess.run([sys.executable, "-I", str(tool), "--work", str(tmp / "work"), "--mtk", mtk, *a], env=env,

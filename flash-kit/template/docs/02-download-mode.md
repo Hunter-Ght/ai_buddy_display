@@ -4,10 +4,18 @@ MediaTek chips contain a small program in mask ROM ("BROM") that can talk over U
 is what `mtkclient` uses. It does **not** need an unlocked bootloader, a custom recovery, or root.
 
 ## The routine (community-documented for the LX04/X04G)
+**Order matters: start the command first, with the speaker unplugged; plug in only when the tool says
+`>>> NOW:`.** If the speaker is still attached when a session starts (still in download mode after the previous
+session, or after a failed one), mtkclient grabs it at once in a stale state or fails the handshake and gives up
+within seconds, so the human's replug then lands in the wrong place. The tool therefore checks USB first (macOS and
+Linux) and waits, printing `>>> UNPLUG …`, until the speaker is gone.
+
 1. Unplug the speaker's power adapter and USB cable. Wait 5 seconds. (The LX04 has no battery.)
 2. **Press and hold VOLUME UP.**
 3. Keep holding it and plug the USB **data** cable into the computer.
 4. The command you started (`mtk ...` via the kit) should say it found the device. **Release the button then.**
+5. Leave the cable alone until the command has **finished**. After the session the speaker stays in download mode
+   (black screen); unplug it before the next command.
 
 The kit's tool prints this reminder before every step that needs it. It bundles the work into as few download-mode
 sessions as possible (`mtk multi`): **one** for the backup (two full reads + both boot areas, ~40 min), **one** for the

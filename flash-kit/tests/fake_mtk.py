@@ -41,6 +41,10 @@ def handle(argv):
     elif verb == "wf":
         data = Path(argv[1]).read_bytes()
         assert len(data) <= disk.stat().st_size
+        if os.environ.get("FAKE_WRITE_FAIL"):                  # cable pulled part-way through the write
+            with open(disk, "r+b") as d:
+                d.write(data[:1 << 20])
+            print("USB error: device disconnected"); sys.exit(1)
         with open(disk, "r+b") as d:
             d.write(data)
     elif verb == "w" and argv[1] == "preloader":

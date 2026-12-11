@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "flash-kit" / "template"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 FLASH = ["lk_a", "boot_a", "tee_a", "odmdtbo_a", "logo", "para", "system_a", "vendor_a"]
 UNIT_PRIVATE = ["proinfo", "nvram", "persist", "protect1", "protect2", "seccfg", "frp"]

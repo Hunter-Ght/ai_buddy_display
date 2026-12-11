@@ -17,6 +17,7 @@ Commands (run them in this order):
   report        write a report that is safe to send back (no serial numbers / MAC)
   verify-boot   after the first boot, check the system over adb and that per-unit data is intact
   restore       write the backup back (undo)
+  skip-login    optional, after verify-boot: start without the Xiaomi account sign-in (--undo puts it back)
 """
 import argparse, binascii, gzip, hashlib, json, os, platform, shlex, shutil, struct, subprocess, sys, time, zlib
 from pathlib import Path
@@ -121,6 +122,8 @@ def read_flash_gpt(flash_bin):
 class Mtk:
     def __init__(self, args, kit):
         cmd = args.mtk or os.environ.get("MTK_CMD") or shutil.which("mtk") or ""
+        if not cmd and (Path.home() / "LX04-tools" / "mtk").exists():  # where setup_mtkclient_macos.sh installs it
+            cmd = shlex.quote(str(Path.home() / "LX04-tools" / "mtk"))
         if not cmd:
             for guess in (Path.cwd() / "mtkclient" / "mtk.py", Path.home() / "mtkclient" / "mtk.py"):
                 if guess.exists():
@@ -214,11 +217,46 @@ class Mtk:
         return a
 
 
-def need_unit(what):
+def mtk_usb_present():
+    """Is any MediaTek USB device (vendor 0x0e8d: the speaker booted, in BROM, or a stale session) attached?
+    None when this cannot be told (Windows, or the lookup failed)."""
+    try:
+        if platform.system() == "Darwin":
+            out = subprocess.run(["ioreg", "-r", "-c", "IOUSBHostDevice", "-l", "-w0"], capture_output=True,
+                                 text=True, timeout=15).stdout
+            if '"idVendor"' not in out:  # older macOS: the legacy USB plane
+                out = subprocess.run(["ioreg", "-p", "IOUSB", "-l", "-w0"], capture_output=True, text=True,
+                                     timeout=15).stdout
+            return '"idVendor" = 3725' in out
+        if platform.system() == "Linux":
+            for v in Path("/sys/bus/usb/devices").glob("*/idVendor"):
+                if v.read_text().strip().lower() == "0e8d":
+                    return True
+            return False
+    except Exception:
+        return None
+    return None
+
+
+def need_unit(what, dry=False):
+    """Before every download-mode session: the unit must be UNPLUGGED when mtkclient starts. A unit left
+    attached (still in download mode after the previous session, or half-way through a failed one) is grabbed
+    at once or fails the handshake, and mtkclient then gives up within seconds, before the human replugs."""
     print("\n>>> %s" % what)
-    print(">>> Unplug the USB cable and power. Hold VOLUME UP, then plug the USB cable in, keep holding until")
-    print(">>> mtkclient says the device was found (see docs/02-download-mode.md).")
-    print(">>> If it keeps saying 'Handshake failed' after an earlier failed attempt, unplug and do it again.")
+    if not dry and not os.environ.get("LX04_NO_USB_WAIT") and mtk_usb_present():
+        print(">>> The speaker is still connected to this computer.")
+        print(">>> UNPLUG its USB cable and its power now (waiting up to 15 minutes) ...", flush=True)
+        until = time.time() + 900
+        while mtk_usb_present():
+            if time.time() > until:
+                die("the speaker was not unplugged; nothing was started. Unplug it and run the same command again.")
+            time.sleep(2)
+        print(">>> Unplugged. Good.")
+        time.sleep(3)
+    print(">>> NOW: %stype the password, then hold VOLUME UP and plug the USB cable in; keep holding until"
+          % ("a macOS password dialog appears first - " if platform.system() == "Darwin" else ""))
+    print(">>> mtkclient says the device was found, then let go (docs/02-download-mode.md).")
+    print(">>> From then on do not touch the cable until this command has finished.", flush=True)
 
 
 def wait_replug(msg):
@@ -251,7 +289,7 @@ def cmd_doctor(a, kit):
         ok = False
     if m.as_root:
         print("macOS         : mtkclient will run as root through a password dialog (needed for USB access)")
-    print("adb           :", shutil.which("adb") or "not found (only needed for verify-boot)")
+    print("adb           :", find_adb() or "not found (only needed for verify-boot)")
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(work).free
@@ -319,7 +357,7 @@ def cmd_backup(a, kit):
             if Path(f["file"]).exists():
                 Path(f["file"]).unlink()
         need_unit("STEP 1: read the whole eMMC twice and both boot areas (one session, about 40 minutes). "
-                  "Nothing is written to the unit.")
+                  "Nothing is written to the unit.", a.dry_run)
         m.session(steps, owned=[out])
         if a.dry_run:
             return 0
@@ -657,12 +695,19 @@ def cmd_flash(a, kit):
         for pt, fn in (("boot1", "preloader_mmcblk0boot0.bin"), ("boot2", "preloader_mmcblk0boot1.bin")):
             steps.append(("write_preloader", {"file": stage_preloader(kit, Path(a.work), fn), "parttype": pt}))
     steps.append(("read_flash", {"file": after}))
-    need_unit("STEP 2: write the firmware, then read the whole unit back (one session, about 40 minutes)")
+    need_unit("STEP 2: write the firmware, then read the whole unit back (one session, about 40 minutes)", a.dry_run)
     rc = m.session(steps, owned=[Path(a.work)])
-    if rc != 0 and not a.dry_run:
-        print("mtkclient reported an error. Do NOT unplug yet: run verify-flash to see what is on the unit.")
     if a.dry_run:
         return 0
+    if not (after.exists() and after.stat().st_size == fb.stat().st_size):
+        # Do not fall through into a fresh read-back session: it would wait for the unit and catch the
+        # human's next replug, spending 20 minutes reading a half-written unit.
+        print("\nmtkclient stopped before the write and read-back finished (exit %d; log in %s)."
+              % (rc, Path(a.work) / "logs"))
+        print("The unit may be half-written: do NOT boot it. Its own backup is safe and nothing per-unit was touched.")
+        print("Next: unplug the speaker, then run the same `flash --backup ... --yes` again (it starts over and")
+        print("waits for the replug). Twice failing: docs/07-troubleshooting.md, or `restore`.")
+        return 6
     print("\nWrite finished. Checking the read-back ...")
     a.reuse = True
     return cmd_verify_flash(a, kit)
@@ -685,7 +730,7 @@ def cmd_verify_flash(a, kit):
     m = Mtk(a, kit)
     after = Path(a.work) / "after.bin"
     if not a.reuse or not after.exists():
-        need_unit("STEP 3: read the unit back to prove what was written")
+        need_unit("STEP 3: read the unit back to prove what was written", a.dry_run)
         if after.exists():
             after.unlink()
         m.session([("read_flash", {"file": after})], owned=[Path(a.work)])
@@ -733,10 +778,25 @@ def cmd_verify_flash(a, kit):
     return 0 if not fails else 4
 
 
-def cmd_verify_boot(a, kit):
+def find_adb():
     adb = shutil.which("adb")
+    if adb:
+        return adb
+    homes = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
+             str(Path.home() / "Library/Android/sdk"), str(Path.home() / "Android/Sdk"),
+             str(Path.home() / "AppData/Local/Android/Sdk")]
+    for h in filter(None, homes):
+        for name in ("adb", "adb.exe"):
+            p = Path(h) / "platform-tools" / name
+            if p.exists():
+                return str(p)
+    return None
+
+
+def cmd_verify_boot(a, kit):
+    adb = find_adb()
     if not adb:
-        die("adb not found")
+        die("adb not found (install Android platform-tools, or put adb on PATH; see docs/01-install.md)")
     def sh(cmd):
         return subprocess.run([adb] + cmd, capture_output=True, text=True, timeout=120)
     def prop(k):
@@ -767,6 +827,47 @@ def cmd_verify_boot(a, kit):
     write_json(Path(a.work) / "verify_boot.json", {"ok": bool(ok), "time": time.strftime("%F %T")})
     print("\n" + ("verify-boot: ALL PASS" if ok else "verify-boot: something is off, see docs/05-first-boot.md"))
     return 0 if ok else 5
+
+
+# Xiaomi's first-boot setup (com.xiaomi.mico.provision: terms -> Wi-Fi -> "scan with the Xiaomi app to add this
+# speaker") stops a freshly flashed speaker until someone signs in. When it finishes it sets secure "initialized"
+# = 1 and disables its own home screen; doing the same while nobody is signed in lets the speaker start straight
+# to its home screen. Xiaomi's privacy consent is left unset: whoever signs in later agrees then.
+SKIP_LOGIN = ("if [ \"$(settings get secure initialized)\" = 1 ]; then echo already; "
+              "elif dumpsys account | grep -q 'Account {name=.*type=com.xiaomi}'; then echo signed-in; "
+              "else settings put secure initialized 1; settings put global device_provisioned 1; "
+              "settings put secure user_setup_complete 1; "
+              "pm disable com.xiaomi.mico.provision/.DefaultActivity >/dev/null; "
+              "am force-stop com.xiaomi.mico.provision; "
+              "am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null; echo skipped; fi")
+UNDO_SKIP_LOGIN = ("settings delete secure initialized >/dev/null; settings put global device_provisioned 0; "
+                   "settings put secure user_setup_complete 0; "
+                   "pm enable com.xiaomi.mico.provision/.DefaultActivity >/dev/null; "
+                   "am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null; echo restored")
+
+
+def cmd_skip_login(a, kit):
+    adb = find_adb()
+    if not adb:
+        die("adb not found (install Android platform-tools, or put adb on PATH; see docs/01-install.md)")
+    def sh(cmd):
+        return subprocess.run([adb, "shell", cmd], capture_output=True, text=True, timeout=60).stdout.strip()
+    if sh("id -u") != "0":
+        die("adb shell is not root: run this on the flashed ROM after `verify-boot` passed")
+    if "mico.provision" not in sh("pm list packages com.xiaomi.mico.provision"):
+        die("this system has no Xiaomi first-boot setup (com.xiaomi.mico.provision); nothing to do")
+    if a.undo:
+        out = sh(UNDO_SKIP_LOGIN)
+        print("Xiaomi's first-boot setup is back on screen (terms, Wi-Fi, scan to add the speaker)." if "restored" in out
+              else "could not restore it: %s" % out)
+        return 0 if "restored" in out else 7
+    out = sh(SKIP_LOGIN)
+    msg = {"skipped": "done: the speaker now starts without the Xiaomi sign-in. Sign in later with "
+                      "`skip-login --undo` (or 「登录小米账号」 in the companion app).",
+           "already": "nothing to do: the Xiaomi setup has already been completed on this speaker.",
+           "signed-in": "nothing to do: a Xiaomi account is already signed in on this speaker."}
+    print(msg.get(out, "unexpected answer from the speaker: %s" % out))
+    return 0 if out in msg else 7
 
 
 def cmd_report(a, kit):
@@ -809,7 +910,7 @@ def cmd_restore(a, kit):
             if (Path(a.backup) / fn).exists():
                 steps.append(("write_preloader", {"file": Path(a.backup) / fn, "parttype": pt}))
     steps.append(("read_flash", {"file": back}))
-    need_unit("RESTORE: write the unit's own backup back, then read it back to compare (one session)")
+    need_unit("RESTORE: write the unit's own backup back, then read it back to compare (one session)", a.dry_run)
     m.session(steps, owned=[Path(a.work)])
     if a.dry_run:
         return 0
@@ -841,10 +942,12 @@ def main():
     p = sub.add_parser("report"); p.add_argument("--backup", required=True)
     p = sub.add_parser("restore"); p.add_argument("--backup", required=True); p.add_argument("--yes", action="store_true")
     p.add_argument("--with-preloader", action="store_true")
+    p = sub.add_parser("skip-login", help="optional: start without the Xiaomi account sign-in")
+    p.add_argument("--undo", action="store_true", help="bring the Xiaomi first-boot setup back (to sign in)")
     a = ap.parse_args()
     fn = {"doctor": cmd_doctor, "backup": cmd_backup, "check-backup": cmd_check_backup, "plan": cmd_plan,
           "flash": cmd_flash, "verify-flash": cmd_verify_flash, "verify-boot": cmd_verify_boot,
-          "report": cmd_report, "restore": cmd_restore}[a.cmd]
+          "report": cmd_report, "restore": cmd_restore, "skip-login": cmd_skip_login}[a.cmd]
     sys.exit(fn(a, kit))
 
 

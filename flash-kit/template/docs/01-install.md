@@ -40,6 +40,15 @@ Follow upstream `README-WINDOWS.md`: install **UsbDk** and the MediaTek USB VCOM
 automated installer). On Windows the tool adds `--noreconnect` to every `mtk` call automatically (community guides
 for this speaker require it). Use PowerShell or CMD; the kit's tool runs with plain `python`.
 
+## adb (for `verify-boot` and `skip-login`)
+Android SDK platform-tools: <https://developer.android.com/tools/releases/platform-tools> (macOS also
+`brew install android-platform-tools`). The tool finds `adb` on PATH or in the usual SDK folders
+(`~/Library/Android/sdk/platform-tools`, `$ANDROID_HOME`).
+
+## Agents
+Run the tool outside any command sandbox (raw USB, the macOS password dialog, network for the install), and run
+the long steps detached with a log. See START_HERE, "Before anything".
+
 ## Check
 ```bash
 python3 tools/lx04_flash.py doctor

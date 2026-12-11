@@ -25,6 +25,9 @@ Requires: verified backup, plan for that very backup, verdict ≠ STOP, confirma
 Plan B: composes `work/composed_flash.bin` (the unit's own partition table adapted, see 03), proves per-unit regions
 are unchanged, runs `mtk wf`. In the same session it reads the whole unit back to `work/after.bin` and then runs the
 `verify-flash` checks on it, so a single replug covers write and verification (~40 minutes).
+If the session ends before that read-back is complete (cable moved, dialog cancelled, handshake failure), `flash`
+stops with **exit 6** instead of starting a new read-back session of its own (that used to catch the human's next
+replug and spend 20 minutes reading a half-written unit). Then: unplug, run the same `flash` again.
 If your mtkclient's `wl` expects another extension than `.bin`, pass `--ext img`.
 
 ### verify-flash --backup DIR [--reuse]
@@ -37,11 +40,21 @@ Over adb: `ro.build.display.id` contains `PATECH MOD ROM V3`, model `LX04`, slot
 `--backup` it also re-reads the per-unit partitions through adb and compares them with the backup. Prints the size of
 `/data`. With several Android devices attached, set `ANDROID_SERIAL`.
 
+### skip-login [--undo]  (optional, after verify-boot)
+Over adb (root): marks Xiaomi's first-boot setup as done when nobody is signed in, so the speaker starts straight
+to its home screen instead of "scan with the Xiaomi app to add this speaker". `--undo` brings that setup back, for
+signing in. Details in `05-first-boot.md`. Changes three system settings and one component state; no partition.
+
 ### report --backup DIR
 Writes `work/report.txt` without serials, MACs or per-unit data.
 
 ### restore --backup DIR [--yes] [--with-preloader]
 `mtk wf flash.bin` (the unit's own full dump) and then reads back and compares. Only ever with the unit's *own* backup.
+
+## Long sessions and agents
+`backup`, `flash`, `verify-flash` and `restore` each hold one download-mode session for 20–40 minutes. Run them
+detached with a log (`nohup python3 -u tools/lx04_flash.py … < /dev/null > log 2>&1 &`) and poll the log; a command
+runner that kills them after a few minutes leaves the unit mid-session (see START_HERE, "Before anything").
 
 ## Interrupted runs
 Every step is restartable. `backup` keeps complete files; `flash` can be re-run (same plan) and `verify-flash` tells

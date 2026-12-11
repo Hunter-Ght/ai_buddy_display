@@ -115,7 +115,7 @@ class Env:
         self.ref = make_kit(self.kit)
         self.disk = root / "friend.disk"; make_disk(self.disk, friend_lay, seed)
         self.work = root / "work"; self.bk = root / "backup"
-        self.env = dict(os.environ, FAKE_DISK=str(self.disk), LX04_TOOL=str(self.kit / "tools/lx04_flash.py"))
+        self.env = dict(os.environ, FAKE_DISK=str(self.disk), LX04_TOOL=str(self.kit / "tools/lx04_flash.py"), LX04_NO_USB_WAIT="1", LX04_NO_ROOT="1")
 
     def run(self, *args, env=None, expect=0, stdin="\n"):
         cmd = [sys.executable, "-I", str(self.kit / "tools/lx04_flash.py"), "--work", str(self.work),
@@ -242,6 +242,21 @@ def scenario_bigger_emmc(tmp):
     r = e2.run("plan", "--backup", str(e2.bk), expect=3); assert "STOP" in r.stdout; ok("plan says STOP")
 
 
+def scenario_interrupted_write(tmp):
+    print("K) a write cut off part-way stops cleanly: no surprise read-back session, the rerun finishes the job")
+    fl = layout({"system_a": 120, "vendor_a": 60, "userdata": 500, "system_b": 200, "vendor_b": 90})
+    e = Env(tmp / "k", None, fl)
+    e.run("backup", "--out", str(e.bk))
+    e.run("plan", "--backup", str(e.bk))
+    reads = Path(str(e.disk) + ".reads")
+    n0 = int(reads.read_text())
+    r = e.run("flash", "--backup", str(e.bk), "--yes", env={"FAKE_WRITE_FAIL": "1"}, expect=6)
+    assert "do NOT boot" in r.stdout and int(reads.read_text()) == n0, r.stdout[-800:]
+    ok("flash stops with exit 6 and does not start a read-back of its own")
+    r = e.run("flash", "--backup", str(e.bk), "--yes")
+    assert "ALL PASS" in r.stdout, r.stdout[-1500:]; ok("running flash again writes and verifies the unit")
+
+
 def scenario_negative(tmp):
     print("H) the checks really fail when something is wrong (negative tests)")
     lay = layout({"system_a": 200, "vendor_a": 100, "userdata": 300})
@@ -266,7 +281,7 @@ def scenario_negative(tmp):
 if __name__ == "__main__":
     tmp = Path(tempfile.mkdtemp(prefix="lx04kit-"))
     try:
-        scenario_a(tmp); scenario_b(tmp); scenario_stop(tmp); scenario_backup_faults(tmp); scenario_bigger_emmc(tmp); scenario_negative(tmp)
+        scenario_a(tmp); scenario_b(tmp); scenario_stop(tmp); scenario_backup_faults(tmp); scenario_bigger_emmc(tmp); scenario_interrupted_write(tmp); scenario_negative(tmp)
         print("\nALL SCENARIOS PASSED")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -21,7 +21,7 @@ print("copying the unit's dump ...")
 shutil.copyfile(unit / "flash.bin", disk)
 shutil.copyfile(unit / "preloader_mmcblk0boot0.bin", str(disk) + ".boot1")
 shutil.copyfile(unit / "preloader_mmcblk0boot1.bin", str(disk) + ".boot2")
-env = dict(os.environ, FAKE_DISK=str(disk), LX04_TOOL=str(kit / "tools/lx04_flash.py"), LX04_NO_ROOT="1")
+env = dict(os.environ, FAKE_DISK=str(disk), LX04_TOOL=str(kit / "tools/lx04_flash.py"), LX04_NO_ROOT="1", LX04_NO_USB_WAIT="1")
 tool = [sys.executable, "-I", str(kit / "tools/lx04_flash.py"), "--work", str(work / "work"),
         "--mtk", "%s %s" % (sys.executable, HERE / "fake_mtk.py")]
 

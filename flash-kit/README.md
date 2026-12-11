@@ -16,7 +16,7 @@ scripts/build_flash_kit.py  turns such a dump into the package
 ```bash
 scripts/lx04_backup.sh                                    # -> ~/LX04-backup/<id>   (never published)
 python3 scripts/build_flash_kit.py ~/LX04-backup/<id> ~/LX04-flash-kit
-# -> ~/LX04-flash-kit/LX04-flash-kit-v1.0.0/ and .tar (+ .tar.sha256)
+# -> ~/LX04-flash-kit/LX04-flash-kit-v<version>/ and .tar (+ .tar.sha256)
 ```
 Only partitions that are identical on every unit are packaged; per-unit partitions, `metadata` and `userdata`
 are never copied (see `template/docs/03-partition-policy.md`).
@@ -24,7 +24,7 @@ are never copied (see `template/docs/03-partition-policy.md`).
 ## Test
 ```bash
 python3 flash-kit/tests/run_tests.py                                   # logic, ~5 s
-python3 flash-kit/tests/simulate_real.py ~/LX04-backup/<id> ~/LX04-flash-kit/LX04-flash-kit-v1.0.0   # real sizes, ~1 min
+python3 flash-kit/tests/simulate_real.py ~/LX04-backup/<id> ~/LX04-flash-kit/LX04-flash-kit-v<version>   # real sizes, ~1 min
 ```
 Neither touches a speaker. The procedure has also been run on a second physical unit from a Mac (stock LX04,
 Toshiba 3.69 GiB eMMC, factory A/B layout → plan B; see `template/docs/08-provenance.md`). A real-size rehearsal of

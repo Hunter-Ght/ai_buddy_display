@@ -5,6 +5,7 @@ pub mod antigravity_watcher;
 pub mod ble_bridge;
 pub mod workbuddy_watcher;
 pub mod cindy_watcher;
+pub mod claude_watcher;
 pub mod codex_watcher;
 pub mod device;
 pub mod edition;
@@ -2479,6 +2480,10 @@ pub fn run() {
                 let mut agy_watcher =
                     crate::antigravity_watcher::AntigravityWatcher::new(home.join(".gemini/antigravity"));
                 let mut wb_watcher = crate::workbuddy_watcher::WorkBuddyWatcher::new(home.join(".workbuddy"));
+                let mut claude_watcher = crate::claude_watcher::ClaudeSessionWatcher::new(home.join(".claude"));
+                // Claude Code's hooks, when installed, report the same sessions in more detail.
+                let mut claude_hooked = false;
+                let mut last_hook_check: Option<tokio::time::Instant> = None;
                 let mut last_quota_poll = tokio::time::Instant::now();
                 let mut last_minute_tick = tokio::time::Instant::now();
                 let mut last_night_dim: Option<bool> = None;
@@ -2487,13 +2492,14 @@ pub fn run() {
                 loop {
                     tick.tick().await;
 
-                    let (follow_codex, follow_cindy, follow_agy, follow_wb, poll_secs, night_now) = {
+                    let (follow_codex, follow_cindy, follow_agy, follow_wb, follow_claude, poll_secs, night_now) = {
                         let core = ctrl_poll.core.read().await;
                         (
                             core.settings.codex_auto_follow,
                             core.settings.cindy_auto_follow,
                             core.settings.antigravity_auto_follow,
                             core.settings.workbuddy_auto_follow,
+                            core.settings.claude_auto_follow,
                             core.settings.poll_interval_secs.max(30),
                             is_in_night_dim(&core.settings),
                         )
@@ -2508,6 +2514,18 @@ pub fn run() {
                         let events = codex_watcher.scan();
                         for ev in events {
                             ctrl_poll.ingest_agent_event(ev, "codex_session").await;
+                        }
+                    }
+
+                    if follow_claude {
+                        if last_hook_check.map_or(true, |t| t.elapsed() >= Duration::from_secs(30)) {
+                            last_hook_check = Some(tokio::time::Instant::now());
+                            claude_hooked = crate::hooks::inspect_hooks(&HookPaths::default_system()).claude_hook_configured;
+                        }
+                        if !claude_hooked {
+                            for ev in claude_watcher.scan() {
+                                ctrl_poll.ingest_agent_event(ev, "claude_session").await;
+                            }
                         }
                     }
 

@@ -186,6 +186,7 @@ export interface Settings {
   launch_at_login: boolean;
   codex_auto_follow: boolean;
   cindy_auto_follow: boolean;
+  claude_auto_follow: boolean;
   antigravity_auto_follow: boolean;
   workbuddy_auto_follow: boolean;
   workbuddy_monthly_credits: number;

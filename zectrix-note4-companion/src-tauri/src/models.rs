@@ -765,6 +765,10 @@ pub struct Settings {
     pub codex_auto_follow: bool,
     #[serde(default = "default_true")]
     pub cindy_auto_follow: bool,
+    /// Follow Claude Code by reading its local transcripts (no hooks needed; stands aside while
+    /// the hooks are installed).
+    #[serde(default = "default_true")]
+    pub claude_auto_follow: bool,
     /// Follow Antigravity conversations by reading its local conversation databases.
     #[serde(default = "default_true")]
     pub antigravity_auto_follow: bool,
@@ -852,6 +856,7 @@ impl Default for Settings {
             launch_at_login: false,
             codex_auto_follow: true,
             cindy_auto_follow: true,
+            claude_auto_follow: true,
             antigravity_auto_follow: true,
             lx04_bluetooth: true,
             lx04_ble_speakers: Vec::new(),

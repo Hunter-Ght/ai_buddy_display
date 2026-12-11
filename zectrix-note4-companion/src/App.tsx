@@ -1829,7 +1829,8 @@ export default function App() {
                       </div>
                       <span
                         className={`badge ${
-                          hooks.claude_hook_configured && hooks.claude_statusline_configured
+                          (hooks.claude_hook_configured && hooks.claude_statusline_configured) ||
+                          (hooks.claude_installed && snap.settings.claude_auto_follow)
                             ? "badge-ok"
                             : "badge-muted"
                         }`}
@@ -1837,7 +1838,9 @@ export default function App() {
                         {hooks.claude_hook_configured
                           ? "Hook + 额度已接入"
                           : hooks.claude_installed
-                            ? "点右上角一键接入"
+                            ? snap.settings.claude_auto_follow
+                              ? "已自动跟随"
+                              : "点右上角一键接入"
                             : "未安装"}
                       </span>
                     </div>
@@ -2048,6 +2051,21 @@ export default function App() {
                     className={`switch ${snap.settings.codex_auto_follow ? "on" : ""}`}
                     onClick={() =>
                       updateSettings({ codex_auto_follow: !snap.settings.codex_auto_follow })
+                    }
+                  />
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label">
+                    <span className="toggle-title">本机 Claude Code 自动跟随（不用装钩子）</span>
+                    <span className="toggle-sub">
+                      只读 Claude Code 本机对话记录：状态、最新说的话、正在做的动作和清单；装了钩子后由钩子接管，并可在音箱上允许/拒绝
+                    </span>
+                  </div>
+                  <button
+                    className={`switch ${snap.settings.claude_auto_follow ? "on" : ""}`}
+                    onClick={() =>
+                      updateSettings({ claude_auto_follow: !snap.settings.claude_auto_follow })
                     }
                   />
                 </div>

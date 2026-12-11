@@ -406,6 +406,18 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         if (card == null || !card.key().equals(next.key())) {
             waitShownAt = now;
         }
+        // A job that was showing in the side list takes the card by itself (it started waiting,
+        // failed, finished): it flies up from its row, so you see where it came from.
+        if (animate && card != null && !promotePending && next.jobId != null
+                && !next.jobId.equals(card.jobId)) {
+            for (int i = 0; i < side.size() && i < rowBox.length; i++) {
+                if (next.jobId.equals(side.get(i).id)) {
+                    promoteFrom.set(rowBox[i]);
+                    promotePending = true;
+                    break;
+                }
+            }
+        }
         if (card == null || !animate) {
             card = next;
             oldCard = null;
@@ -420,6 +432,14 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
             flipAt = -1L;
             slideAt = -1L;
             shakeAt = -1L;
+            if ("done".equals(next.scene) && pinnedJob == null) {
+                celebrateAt = now + PROMOTE_MS; // confetti and the seal once it has landed
+            } else if ("fail".equals(next.scene)) {
+                shakeAt = now + PROMOTE_MS;
+            }
+            if (pinnedJob == null) {
+                sfx(Sfx.POP, 1.1f);
+            }
         } else if (!card.scene.equals(next.scene)) {
             if ("done".equals(next.scene) && pinnedJob == null) {
                 celebrateAt = now + FLIP_OUT_MS + 60L;

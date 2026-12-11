@@ -187,7 +187,8 @@ fn today_value(tasks: &[AgentTask], now: i64) -> Value {
     let mut work_secs = 0i64;
     let mut longest = 0i64;
     for t in tasks {
-        if t.status == AgentStatus::Done && task_end(t, now) >= start {
+        // Only real finishes: quick replies and stops halfway are not "完成".
+        if t.status == AgentStatus::Done && crate::finish::is_real_done(&t.outcome) && task_end(t, now) >= start {
             done += 1;
         }
     }

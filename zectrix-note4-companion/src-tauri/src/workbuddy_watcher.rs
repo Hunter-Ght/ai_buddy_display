@@ -214,7 +214,8 @@ fn read_steps(root: &Path, id: &str) -> Option<TaskSteps> {
         .and_then(|v| v["activeForm"].as_str().or_else(|| v["subject"].as_str()))
         .map(|s| agent_text::clean_text(s, ACTION_MAX))
         .unwrap_or_default();
-    Some(TaskSteps { done, total, current })
+    let doing = items.iter().any(|v| v["status"].as_str() == Some("in_progress"));
+    Some(TaskSteps { done, total, current, doing })
 }
 
 fn decide(status: &str, turn: &Turn, quiet_secs: i64) -> AgentStatus {

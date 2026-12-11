@@ -138,6 +138,8 @@ impl ClaudeSessionWatcher {
                 headline: Some(headline),
                 action,
                 steps: summary.steps.clone(),
+                asks: summary.asks.clone().filter(|_| state == AgentStatus::Done),
+                background: state == AgentStatus::Done && summary.background,
                 // The transcript's own time: a silent running turn shows as quiet on the speaker.
                 timestamp: Some(if r.last_at > 0 { r.last_at } else { mtime }),
                 ..Default::default()

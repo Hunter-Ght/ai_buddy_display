@@ -79,6 +79,105 @@ pub fn clean_text(raw: &str, max: usize) -> String {
     cut(&text, max)
 }
 
+/// How a finished turn ends: the sentence that hands the work back to you, if it does. A
+/// question ("用哪种方案？") or a request ("插好了告诉我") counts; an offer after the work is
+/// done ("要不要我顺便再改一下？") does not, the work itself is finished. Code blocks and
+/// `cindy-ui` cards are skipped; only the last two sentences are read.
+pub fn asks_user(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+            return json_text(&v).and_then(|s| asks_user(&s));
+        }
+    }
+    let mut in_fence = false;
+    // (text, is a list item)
+    let mut lines: Vec<(String, bool)> = Vec::new();
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if l.starts_with("```") || l.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || l.is_empty() || l.starts_with('|') || l.starts_with('<') || is_rule(l) || l.starts_with("![") {
+            continue;
+        }
+        let body = l.trim_start_matches('#').trim();
+        let item = strip_list_marker(body);
+        let text = inline_markdown(item);
+        if !text.is_empty() {
+            lines.push((text, item.len() != body.len()));
+        }
+    }
+    let (last, last_is_item) = lines.last()?;
+    let sentences = |line: &str| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for ch in line.chars() {
+            cur.push(ch);
+            if matches!(ch, '。' | '！' | '？' | '!' | '?' | '；') {
+                let s = cur.trim().to_string();
+                if s.chars().count() > 1 {
+                    out.push(s);
+                }
+                cur.clear();
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur.trim().to_string());
+        }
+        out
+    };
+    let own = sentences(last);
+    let mut tail: Vec<String> = own.iter().rev().take(2).cloned().collect();
+    // A list at the end ("重启好了告诉我，我来测：" then the items): its intro line counts too.
+    if *last_is_item {
+        if let Some((intro, _)) = lines.iter().rev().find(|(_, item)| !item) {
+            if let Some(s) = sentences(intro).pop() {
+                tail.push(s);
+            }
+        }
+    }
+    let end = tail.first()?.clone();
+    let lower = |s: &str| s.to_lowercase();
+    const OFFERS: [&str; 13] = [
+        "要不要我", "需要我", "我可以", "我也可以", "如果你", "如果需要", "如果想", "到时我",
+        "want me to", "should i also", "if you'd like", "if you want", "let me know if",
+    ];
+    const REQUESTS: [&str; 23] = [
+        "告诉我", "跟我说", "你确认", "请确认", "确认一下", "等你", "需要你再", "需要你来", "请你", "麻烦你",
+        "你来选", "你来定", "选一个", "回复我", "你挑", "你选", "你看看", "你同意", "你觉得",
+        "please confirm", "let me know when", "once you've", "your call",
+    ];
+    // "需要推送的话告诉我" / "要的话跟我说" offer more; "你同意的话我就开工" waits for you.
+    let conditional_offer = |s: &str| {
+        s.find("的话").map_or(false, |i| {
+            let clause = s[..i].rsplit(['，', ',']).next().unwrap_or("");
+            clause.contains('要') || clause.contains('想')
+        })
+    };
+    let is_offer = |s: &str| OFFERS.iter().any(|o| lower(s).contains(o)) || conditional_offer(s);
+    let is_request = |s: &str| REQUESTS.iter().any(|r| lower(s).contains(r)) && !is_offer(s);
+    let is_question = |s: &str| (s.ends_with('？') || s.ends_with('?')) && !is_offer(s);
+    let hit = if is_question(&end) || is_request(&end) {
+        end.clone()
+    } else if is_offer(&end) {
+        return None;
+    } else {
+        tail.iter().skip(1).find(|s| is_request(s) || is_question(s))?.clone()
+    };
+    let hit = &hit;
+    let c = cut(hit, HEADLINE_MAX);
+    (!c.is_empty()).then_some(c)
+}
+
+/// A tool call that leaves work going after the turn ends: a background command or agent, a
+/// monitor, a scheduled wake-up. The agent comes back by itself when it finishes.
+pub fn starts_background(name: &str, input: &Value) -> bool {
+    matches!(name, "ScheduleWakeup" | "Monitor") && input["stop"].as_bool() != Some(true)
+        || input["run_in_background"].as_bool() == Some(true)
+}
+
 /// The readable text inside a JSON payload some roles store (`ask_user`, `error`, `thinking`).
 pub fn json_text(v: &Value) -> Option<String> {
     if let Some(q) = v["questions"].as_array().and_then(|a| a.first()) {
@@ -447,7 +546,8 @@ impl StepTracker {
             .or_else(|| self.items.iter().find(|(_, _, s)| *s == StepState::Todo))
             .map(|(_, l, _)| cut(&inline_markdown(l), ACTION_MAX))
             .unwrap_or_default();
-        Some(TaskSteps { done, total, current })
+        let doing = self.items.iter().any(|(_, _, s)| *s == StepState::Doing);
+        Some(TaskSteps { done, total, current, doing })
     }
 }
 
@@ -463,6 +563,10 @@ pub struct TranscriptSummary {
     pub prompt: Option<String>,
     pub action: Option<String>,
     pub steps: Option<TaskSteps>,
+    /// The end of the latest reply hands the work back to the user (see `asks_user`).
+    pub asks: Option<String>,
+    /// Background work was started since the last prompt or wake-up (see `starts_background`).
+    pub background: bool,
 }
 
 const TRANSCRIPT_READ_MAX: u64 = 16 * 1024 * 1024;
@@ -520,15 +624,19 @@ pub fn summarize_claude_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Trans
                 for item in content.as_array().into_iter().flatten() {
                     match item["type"].as_str() {
                         Some("text") => {
-                            let t = clean_text(item["text"].as_str().unwrap_or(""), HEADLINE_MAX);
+                            let raw = item["text"].as_str().unwrap_or("");
+                            let t = clean_text(raw, HEADLINE_MAX);
                             if !t.is_empty() {
                                 out.headline = Some(t);
+                                out.asks = asks_user(raw);
                             }
                         }
                         Some("tool_use") => {
                             let name = item["name"].as_str().unwrap_or("");
                             let input = &item["input"];
                             steps.feed_tool(name, input);
+                            out.asks = None;
+                            out.background |= starts_background(name, input);
                             out.action = Some(tool_action(name, input));
                         }
                         _ => {}
@@ -544,6 +652,11 @@ pub fn summarize_claude_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Trans
 
 fn start_turn(out: &mut TranscriptSummary, prompt: &str) {
     let p = prompt.trim();
+    // A prompt, or the notice that background work finished, wakes the agent up again: what it
+    // left running before is accounted for.
+    if p.starts_with("<task-notification") || !(p.is_empty() || p.starts_with('<') || p.starts_with("Caveat:")) {
+        out.background = false;
+    }
     // Slash-command plumbing and injected context are not a new request from the user.
     if p.is_empty() || p.starts_with('<') || p.starts_with("Caveat:") {
         return;
@@ -610,6 +723,13 @@ pub fn enrich_hook_event(ev: &mut IncomingAgentEvent) {
             headline = Some(m);
         }
         action = None;
+        // What the reporter already said stands; the payload and the transcript can add to it.
+        ev.asks = ev
+            .asks
+            .take()
+            .or_else(|| ev.last_assistant_message.as_deref().and_then(asks_user))
+            .or_else(|| summary.as_ref().and_then(|s| s.asks.clone()));
+        ev.background |= summary.as_ref().map_or(false, |s| s.background);
     }
 
     if ev.headline.is_none() {
@@ -632,6 +752,47 @@ pub fn enrich_hook_event(ev: &mut IncomingAgentEvent) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_reply_that_hands_the_work_back() {
+        // Questions and requests at the end hand the turn back.
+        assert_eq!(asks_user("改好了两版。\n\n你想用 A 还是 B？").as_deref(), Some("你想用 A 还是 B？"));
+        assert!(asks_user("现在写入。插好 USB 后告诉我。").is_some());
+        assert!(asks_user("Which layout should I keep?").is_some());
+        // Offers after finished work do not.
+        assert_eq!(asks_user("全部改完并推送了。要不要我顺便更新一下 README？"), None);
+        assert_eq!(asks_user("Done. Want me to also add tests?"), None);
+        assert_eq!(asks_user("测试全部通过，已经提交。"), None);
+        // A question earlier in the reply is not the ending.
+        assert_eq!(asks_user("为什么会这样？因为缓存没清。\n\n已经修好了。"), None);
+        // Code blocks and cindy-ui cards are skipped.
+        let ui = "已经修好了。\n\n```cindy-ui\n{\"label\":\"再来一次？\"}\n```";
+        assert_eq!(asks_user(ui), None);
+        let ask_ui = "两种都能做，你选哪个？\n\n```cindy-ui\n{\"label\":\"A\"}\n```";
+        assert!(asks_user(ask_ui).is_some());
+    }
+
+    #[test]
+    fn background_work_keeps_the_turn_going() {
+        assert!(starts_background("Bash", &json!({"command": "make", "run_in_background": true})));
+        assert!(starts_background("ScheduleWakeup", &json!({"delaySeconds": 600})));
+        assert!(!starts_background("ScheduleWakeup", &json!({"stop": true})));
+        assert!(!starts_background("Bash", &json!({"command": "ls"})));
+        let lines = [
+            r#"{"type":"user","message":{"content":"跑一下全部测试"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo test","run_in_background":true}}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"测试在后台跑，好了我再看。"}],"stop_reason":"end_turn"}}"#,
+        ];
+        let s = summarize_claude_lines(lines.iter().copied());
+        assert!(s.background);
+        // The finish notice wakes it up; the next ending stands on its own.
+        let mut more = lines.to_vec();
+        more.push(r#"{"type":"user","message":{"content":"<task-notification>done</task-notification>"}}"#);
+        more.push(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"全部通过。"}],"stop_reason":"end_turn"}}"#);
+        let s = summarize_claude_lines(more.iter().copied());
+        assert!(!s.background);
+        assert_eq!(s.asks, None);
+    }
 
     #[test]
     fn clean_text_skips_headings_tables_and_cards() {
@@ -666,10 +827,10 @@ mod tests {
         t.feed_result("Task #3 created successfully: 测试");
         t.feed_tool("TaskUpdate", &json!({"taskId":"1","status":"completed"}));
         t.feed_tool("TaskUpdate", &json!({"taskId":"2","status":"in_progress"}));
-        assert_eq!(t.steps(), Some(TaskSteps { done: 1, total: 3, current: "改卡片".into() }));
+        assert_eq!(t.steps(), Some(TaskSteps { done: 1, total: 3, current: "改卡片".into(), doing: true }));
         t.feed_tool("TaskUpdate", &json!({"taskId":"3","status":"deleted"}));
         t.feed_tool("TaskUpdate", &json!({"taskId":"2","status":"completed"}));
-        assert_eq!(t.steps(), Some(TaskSteps { done: 2, total: 2, current: String::new() }));
+        assert_eq!(t.steps(), Some(TaskSteps { done: 2, total: 2, current: String::new(), ..Default::default() }));
         // A new batch after everything finished starts over.
         t.feed_result("Task #4 created successfully: 下一轮");
         t.feed_result("Task #5 created successfully: 再下一步");
@@ -677,7 +838,7 @@ mod tests {
 
         let mut p = StepTracker::default();
         p.feed_tool("update_plan", &json!({"plan":[{"step":"a","status":"completed"},{"step":"b","status":"in_progress"},{"step":"c","status":"pending"}]}));
-        assert_eq!(p.steps(), Some(TaskSteps { done: 1, total: 3, current: "b".into() }));
+        assert_eq!(p.steps(), Some(TaskSteps { done: 1, total: 3, current: "b".into(), doing: true }));
     }
 
     #[test]
@@ -695,7 +856,7 @@ mod tests {
         assert_eq!(s.prompt.as_deref(), Some("帮我修一下登录"));
         assert_eq!(s.headline.as_deref(), Some("找到原因了：token 过期没刷新。"));
         assert_eq!(s.action.as_deref(), Some("修改 login.ts"));
-        assert_eq!(s.steps, Some(TaskSteps { done: 1, total: 2, current: "改代码".into() }));
+        assert_eq!(s.steps, Some(TaskSteps { done: 1, total: 2, current: "改代码".into(), doing: true }));
     }
 
     #[test]
@@ -722,3 +883,4 @@ mod tests {
         assert_eq!(done.detail.as_deref(), Some("测试全部通过。"));
     }
 }
+

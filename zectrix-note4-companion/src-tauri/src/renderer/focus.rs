@@ -119,6 +119,9 @@ pub fn jobs_value(ctx: &RenderContext) -> serde_json::Value {
                         "cur": s.current,
                     })),
                     "state": mascot::status_key(j.t.status),
+                    // How the turn ended (see `finish`): "done", "reply", "paused", "turn", "bg",
+                    // or "" (still running, or from before this existed).
+                    "fin": j.t.outcome,
                     "lane": lane_key(j.lane),
                     "start": j.t.started_at,
                     "upd": j.t.updated_at,
@@ -269,7 +272,9 @@ fn card_for(scene: FocusScene, jobs: &[Job], quotas: &[ProviderQuota], now: i64,
             let j = first(Lane::NeedsYou).expect("wait scene has a waiting job");
             let n = jobs.iter().filter(|j| j.lane == Lane::NeedsYou).count();
             let mut c = base(accent, deep);
-            c.tag = if n > 1 { format!("{} 在等你 · 1/{n}", who_upper(j)) } else { format!("{} 在等你", who_upper(j)) };
+            // A reply that hands the work back reads "轮到你了", not "在等你批准".
+            let what = if j.t.outcome == "turn" { "轮到你了" } else { "在等你" };
+            c.tag = if n > 1 { format!("{} {what} · 1/{n}", who_upper(j)) } else { format!("{} {what}", who_upper(j)) };
             c.job = Some(job_lines(j, format!("已等 {}", dur(now - j.t.updated_at))));
             c.pose = AgentStatus::Waiting;
             c
@@ -357,7 +362,7 @@ fn short(secs: i64) -> String {
 }
 
 fn board_done_today(jobs: &[Job]) -> usize {
-    jobs.iter().filter(|j| j.t.status == AgentStatus::Done).count()
+    jobs.iter().filter(|j| j.t.status == AgentStatus::Done && crate::finish::is_real_done(&j.t.outcome)).count()
 }
 
 fn overview(ctx: &RenderContext) -> String {
@@ -542,7 +547,14 @@ fn side_label(j: &Job, k: &Skin, now: i64) -> (&'static str, String) {
         Lane::Failed => (k.err, "出错".into()),
         Lane::Fresh => (k.done, "完成 ✓".into()),
         Lane::Running => (k.run, dur(now - j.t.started_at)),
-        Lane::Seen => (k.muted, if j.t.status == AgentStatus::Error { "已看过".into() } else { "已完成".into() }),
+        Lane::Seen => (
+            k.muted,
+            if j.t.status == AgentStatus::Error {
+                "已看过".into()
+            } else {
+                super::ink::quiet_end(j.t).unwrap_or_else(|| "已完成".into())
+            },
+        ),
     }
 }
 

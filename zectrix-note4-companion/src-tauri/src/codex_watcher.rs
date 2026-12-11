@@ -24,6 +24,8 @@ struct SessionCursor {
     /// What Codex last said in the current turn, the prompt that started it, its latest tool call
     /// and its `update_plan` checklist.
     said: Option<String>,
+    /// The last reply hands the work back (see `agent_text::asks_user`).
+    asks: Option<String>,
     prompt: Option<String>,
     action: Option<String>,
     question: Option<String>,
@@ -158,6 +160,7 @@ impl CodexSessionWatcher {
                         }
                         c.state = Some(AgentStatus::Working);
                         c.said = None;
+                        c.asks = None;
                         c.prompt = None;
                         c.action = None;
                         c.question = None;
@@ -165,6 +168,7 @@ impl CodexSessionWatcher {
                     }
                     ("event_msg", "task_complete" | "task_completed") => {
                         if let Some(m) = p["last_agent_message"].as_str() {
+                            c.asks = agent_text::asks_user(m);
                             let t = agent_text::clean_text(m, agent_text::HEADLINE_MAX);
                             if !t.is_empty() {
                                 c.said = Some(t);
@@ -266,6 +270,7 @@ impl CodexSessionWatcher {
                     headline: Some(headline),
                     action: Some(action),
                     steps: c.plan.steps(),
+                    asks: c.asks.clone().filter(|_| state == AgentStatus::Done),
                     ..Default::default()
                 });
             }

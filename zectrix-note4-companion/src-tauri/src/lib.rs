@@ -10,6 +10,7 @@ pub mod codex_watcher;
 pub mod device;
 pub mod edition;
 pub mod events_server;
+pub mod finish;
 pub mod gallery;
 pub mod demo;
 pub mod gift_audio;
@@ -413,8 +414,8 @@ impl AppController {
         }
     }
 
-    pub async fn ingest_agent_event(&self, ev: IncomingAgentEvent, source: &str) {
-        let new_status = ev.resolved_status();
+    pub async fn ingest_agent_event(&self, mut ev: IncomingAgentEvent, source: &str) {
+        let raw_status = ev.resolved_status();
         let now = ev.timestamp.unwrap_or_else(|| Utc::now().timestamp());
         let workspace = ev
             .workspace
@@ -432,15 +433,40 @@ impl AppController {
         if let Some(cwd) = ev.cwd.as_deref() {
             crate::changes::note_cwd(&id, cwd);
         }
-        // Every turn on its own, for the 今天 page's hours (the task keeps only the latest turn).
-        crate::worklog::record(&id, &ev.agent, new_status, now, ev.turn_started_at);
-        let (chime_to_play, sound_vol, turn) = {
+        let (chime_to_play, sound_vol, turn, quick_reply) = {
             let mut core = self.core.write().await;
-            let prev_status = core.tasks.iter().find(|t| t.id == id).map(|t| t.status);
+            let prev = core.tasks.iter().find(|t| t.id == id);
+            let prev_status = prev.map(|t| t.status);
+            // "轮到你了" ended the turn even though it shows as waiting.
+            let prev_ended = prev.map_or(true, |t| t.status.is_terminal() || t.outcome == "turn");
+            // A turn ending is not the task being done: see `finish`.
+            let outcome = (raw_status == AgentStatus::Done).then(|| {
+                let steps = ev.steps.as_ref().or_else(|| prev.and_then(|t| t.steps.as_ref()));
+                let start = ev
+                    .turn_started_at
+                    .or_else(|| prev.filter(|t| !prev_ended || t.status == AgentStatus::Working).map(|t| t.started_at))
+                    .unwrap_or(now);
+                crate::finish::classify(ev.asks.as_deref(), ev.background, steps, now - start)
+            });
+            let new_status = match outcome {
+                Some(crate::finish::Outcome::Background) => AgentStatus::Working,
+                Some(crate::finish::Outcome::Turn) => AgentStatus::Waiting,
+                _ => raw_status,
+            };
+            match outcome {
+                Some(crate::finish::Outcome::Turn) => ev.headline = ev.asks.clone().or(ev.headline.take()),
+                Some(crate::finish::Outcome::Background) => ev.action = Some("后台还在跑，好了会自己回来".into()),
+                _ => {}
+            }
+            let quiet = outcome.map_or(false, |o| o.quiet());
+            // Every turn on its own, for the 今天 page's hours (the task keeps only the latest turn).
+            let log_status = if new_status == AgentStatus::Working { new_status } else { raw_status };
+            crate::worklog::record(&id, &ev.agent, log_status, now, ev.turn_started_at);
             // A turn starts (note the project's state) or ends done (what did it change?).
             let turn = if !new_status.is_terminal()
                 && new_status != AgentStatus::Idle
-                && prev_status.map_or(true, |p| p.is_terminal() || p == AgentStatus::Idle)
+                && outcome.is_none()
+                && prev_ended
             {
                 Some(None)
             } else if new_status == AgentStatus::Done && prev_status != Some(AgentStatus::Done) {
@@ -451,7 +477,7 @@ impl AppController {
 
             if let Some(pos) = core.tasks.iter().position(|t| t.id == id) {
                 let mut task = core.tasks.remove(pos);
-                if task.status.is_terminal() && !new_status.is_terminal() {
+                if prev_ended && !new_status.is_terminal() && outcome.is_none() {
                     task.started_at = now;
                     // A new turn: last turn's sentence, action and checklist no longer apply.
                     task.headline.clear();
@@ -459,6 +485,7 @@ impl AppController {
                     task.steps = None;
                 }
                 task.status = new_status;
+                task.outcome = outcome.map(|o| o.key().to_string()).unwrap_or_default();
                 task.title = title;
                 task.workspace = workspace;
                 if let Some(d) = ev.detail {
@@ -482,7 +509,7 @@ impl AppController {
                 }
                 if new_status.is_terminal() {
                     task.finished_at = Some(now);
-                    task.acknowledged = false;
+                    task.acknowledged = quiet;
                 } else {
                     task.finished_at = None;
                 }
@@ -504,6 +531,7 @@ impl AppController {
                         },
                         steps: ev.steps,
                         status: new_status,
+                        outcome: outcome.map(|o| o.key().to_string()).unwrap_or_default(),
                         started_at: now,
                         updated_at: now,
                         finished_at: if new_status.is_terminal() {
@@ -511,7 +539,7 @@ impl AppController {
                         } else {
                             None
                         },
-                        acknowledged: false,
+                        acknowledged: quiet,
                         pid: ev.pid,
                         source: source.into(),
                     },
@@ -536,25 +564,39 @@ impl AppController {
             let chime = if is_fresh_event
                 && core.settings.sound_enabled
                 && !is_in_dnd(&core.settings)
+                && !quiet
             {
                 ChimeKind::from_transition(prev_status, new_status)
             } else {
                 None
             };
-            (chime, core.settings.sound_volume, turn)
+            let quick_reply = outcome == Some(crate::finish::Outcome::Reply) && is_fresh_event;
+            (chime, core.settings.sound_volume, turn, quick_reply)
         };
 
         if let Some(turn) = turn {
-            let id = id.clone();
+            let tid = id.clone();
             let trigger = self.render_trigger_tx.clone();
-            tokio::task::spawn_blocking(move || match turn {
-                None => crate::changes::turn_started(&id),
+            let job = tokio::task::spawn_blocking(move || match turn {
+                None => {
+                    crate::changes::turn_started(&tid);
+                    false
+                }
                 Some(at) => {
-                    if crate::changes::turn_finished(&id, at) {
+                    let found = crate::changes::turn_finished(&tid, at);
+                    if found {
                         let _ = trigger.send(false);
                     }
+                    found
                 }
             });
+            // A quick turn that changed files did real work after all: it is done.
+            if quick_reply && matches!(job.await, Ok(true)) {
+                let changed = crate::changes::stats_for(&id, Some(now)).map_or(false, |c| c.files > 0);
+                if changed {
+                    self.upgrade_reply_to_done(&id, now).await;
+                }
+            }
         }
 
         if let Some(kind) = chime_to_play {
@@ -566,6 +608,27 @@ impl AppController {
                 .await;
         }
 
+        let _ = self.render_trigger_tx.send(false);
+    }
+
+    /// A quick turn turned out to have changed files: it gets its "完成" after all.
+    async fn upgrade_reply_to_done(&self, id: &str, finished_at: i64) {
+        let chime = {
+            let mut core = self.core.write().await;
+            let Some(task) = core
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id && t.outcome == "reply" && t.finished_at == Some(finished_at))
+            else {
+                return;
+            };
+            task.outcome = "done".into();
+            task.acknowledged = false;
+            (core.settings.sound_enabled && !is_in_dnd(&core.settings)).then_some(core.settings.sound_volume)
+        };
+        if let Some(volume) = chime {
+            self.device.send(DeviceCommand::PlayChime { kind: ChimeKind::Done, volume }).await;
+        }
         let _ = self.render_trigger_tx.send(false);
     }
 
@@ -670,7 +733,8 @@ impl AppController {
             let mut knock = false;
             let Ok(mut done) = DONE.lock() else { return };
             done.retain(|id, _| core.tasks.iter().any(|t| &t.id == id && t.status == AgentStatus::Waiting));
-            for t in core.tasks.iter().filter(|t| t.status == AgentStatus::Waiting) {
+            // "轮到你了" after a finished reply is not knocked again; questions and approvals are.
+            for t in core.tasks.iter().filter(|t| t.status == AgentStatus::Waiting && t.outcome != "turn") {
                 let age = now - t.updated_at;
                 let level = AT.iter().filter(|&&a| age >= a).count();
                 let entry = done.entry(t.id.clone()).or_insert((t.updated_at, 0));
@@ -697,6 +761,25 @@ impl AppController {
         let mut changed = false;
         let mut core = self.core.write().await;
         for task in &mut core.tasks {
+            // "轮到你了" left unanswered, or background work the agent never came back from:
+            // it settles into a quiet "已回复" instead of holding the speaker.
+            let stale = match task.outcome.as_str() {
+                "turn" => task.status == AgentStatus::Waiting && now - task.updated_at > crate::finish::TURN_STALE_SECS,
+                "bg" => task.status == AgentStatus::Working && now - task.updated_at > crate::finish::BG_STALE_SECS,
+                _ => false,
+            };
+            if stale {
+                if task.outcome == "bg" {
+                    crate::worklog::record(&task.id, &task.agent, AgentStatus::Done, task.updated_at, None);
+                }
+                task.status = AgentStatus::Done;
+                task.outcome = "reply".into();
+                task.action.clear();
+                task.finished_at = Some(task.updated_at);
+                task.acknowledged = true;
+                changed = true;
+                continue;
+            }
             // Watchers read the agent's own record of whether a turn is still open; only hook
             // events (which can simply stop arriving) need the silence watchdog.
             if task.status == AgentStatus::Working

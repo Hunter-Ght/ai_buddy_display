@@ -726,10 +726,10 @@ final class FlapPage extends ScenePage implements Sprite.Painter, JobSheet.Host 
         if ("run".equals(j.lane)) {
             return "已飞 " + FocusPage.mins(nowSec - j.start);
         } else if ("wait".equals(j.lane)) {
-            return "等你 " + FocusPage.mins(nowSec - j.upd);
+            return (j.yourTurn() ? "轮到你 " : "等你 ") + FocusPage.mins(nowSec - j.upd);
         }
         long end = j.end > 0 ? j.end : j.upd;
-        return hhmm(end) + " " + ("fail".equals(j.lane) ? "出错" : "到达");
+        return hhmm(end) + " " + ("fail".equals(j.lane) ? "出错" : j.quietEnd() != null ? j.quietEnd() : "到达");
     }
 
     private List<String> wrapLines(String s, float maxW, int maxLines) {

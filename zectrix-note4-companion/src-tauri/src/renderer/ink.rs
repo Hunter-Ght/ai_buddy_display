@@ -11,6 +11,19 @@ use crate::models::{AgentStatus, AgentTask, RenderContext};
 // Job model: what each board shows, in priority order
 // ---------------------------------------------------------------------------
 
+/// What a finished turn that wasn't a real finish says instead of "完成" (see `finish`):
+/// a quick answer, or a stop in the middle of its own checklist.
+pub(super) fn quiet_end(t: &AgentTask) -> Option<String> {
+    match t.outcome.as_str() {
+        "reply" => Some("已回复".into()),
+        "paused" => Some(match t.steps.as_ref() {
+            Some(s) => format!("停在 {}/{}", s.done, s.total),
+            None => "停在中途".into(),
+        }),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Lane {
     NeedsYou,

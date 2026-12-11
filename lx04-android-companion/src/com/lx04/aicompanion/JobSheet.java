@@ -355,7 +355,7 @@ final class JobSheet implements Sprite.Painter {
 
     private String laneLabel(Scene.Job j, long nowSec) {
         if ("wait".equals(j.lane)) {
-            return "等你确认";
+            return j.yourTurn() ? "轮到你了" : "等你确认";
         } else if ("fail".equals(j.lane)) {
             return "出错了";
         } else if ("fresh".equals(j.lane)) {
@@ -363,7 +363,8 @@ final class JobSheet implements Sprite.Painter {
         } else if ("run".equals(j.lane)) {
             return "进行中 · " + FocusPage.mins(nowSec - j.start);
         }
-        return "error".equals(j.state) ? "已看过" : "已完成";
+        String quiet = j.quietEnd();
+        return "error".equals(j.state) ? "已看过" : quiet != null ? quiet : "已完成";
     }
 
     // ---- touch ------------------------------------------------------------------------------

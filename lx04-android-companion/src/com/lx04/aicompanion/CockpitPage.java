@@ -267,7 +267,7 @@ final class CockpitPage extends ScenePage implements Sprite.Painter, JobSheet.Ho
                 String a = j.agent == null ? "" : j.agent;
                 drawTextCentered(c, a.length() > 8 ? a.substring(0, 8) : a, cx, b.top + 88f, 84f);
                 setText(11f, MEDIUM, lampColor(j.lane));
-                drawTextCentered(c, lampWord(j.lane), cx, b.top + 106f, 84f);
+                drawTextCentered(c, lampWord(j), cx, b.top + 106f, 84f);
             } else {
                 setText(11f, MEDIUM, 0xFF4A5160);
                 drawTextCentered(c, "—", cx, b.top + 88f, 84f);
@@ -473,10 +473,10 @@ final class CockpitPage extends ScenePage implements Sprite.Painter, JobSheet.Ho
         }
     }
 
-    private static String lampWord(String lane) {
-        switch (lane) {
+    private static String lampWord(Scene.Job j) {
+        switch (j.lane) {
             case "wait":
-                return "等你确认";
+                return j.yourTurn() ? "轮到你了" : "等你确认";
             case "fail":
                 return "出错";
             case "run":
@@ -484,7 +484,7 @@ final class CockpitPage extends ScenePage implements Sprite.Painter, JobSheet.Ho
             case "fresh":
                 return "刚完成";
             default:
-                return "已看过";
+                return j.quietEnd() != null ? j.quietEnd() : "已看过";
         }
     }
 

@@ -199,7 +199,7 @@ final class TerminalPage extends ScenePage implements Sprite.Painter, JobSheet.H
             case "run":
                 return "RUN";
             default:
-                return "error".equals(j.state) ? "ERR" : "DONE";
+                return "error".equals(j.state) ? "ERR" : "reply".equals(j.fin) ? "REPLY" : "paused".equals(j.fin) ? "PAUSE" : "DONE";
         }
     }
 

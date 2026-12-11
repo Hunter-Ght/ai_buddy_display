@@ -640,7 +640,7 @@ final class BoardPage extends ScenePage implements Sprite.Painter, JobSheet.Host
         long end = j.end > 0 ? j.end : j.upd;
         switch (ln) {
             case "wait":
-                return "等你 " + FocusPage.mins(nowSec - j.upd);
+                return (j.yourTurn() ? "轮到你 " : "等你 ") + FocusPage.mins(nowSec - j.upd);
             case "fail":
                 return "出错 " + hhmm(end);
             case "run":
@@ -649,7 +649,7 @@ final class BoardPage extends ScenePage implements Sprite.Painter, JobSheet.Host
             case "fresh":
                 return "新 · 完成 " + hhmm(end);
             default:
-                return "完成 " + hhmm(end);
+                return (j.quietEnd() != null ? j.quietEnd() + " " : "完成 ") + hhmm(end);
         }
     }
 

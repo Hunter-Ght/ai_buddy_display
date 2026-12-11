@@ -337,12 +337,36 @@ pub struct CindyTurn {
     pub action: Option<String>,
     pub question: Option<String>,
     pub error: Option<String>,
+    /// The last reply hands the work back (see `agent_text::asks_user`).
+    pub asks: Option<String>,
+    /// Background work started in the latest leg of the turn (since `leg_start_ms`).
+    pub background: bool,
+}
+
+/// The end of a long message, cut on a line; a code block cut open at the top is closed off.
+fn message_tail(tail: &str) -> String {
+    let fences = tail.lines().filter(|l| l.trim_start().starts_with("```")).count();
+    if fences % 2 == 1 {
+        format!("```\n{tail}")
+    } else {
+        tail.to_string()
+    }
 }
 
 pub fn read_turn(rows_newest_first: &[Value]) -> CindyTurn {
+    read_turn_since(rows_newest_first, i64::MAX)
+}
+
+/// `leg_start_ms`: when the latest leg of the turn started (Cindy wakes a finished turn up again
+/// when its background work is done, without a new prompt).
+pub fn read_turn_since(rows_newest_first: &[Value], leg_start_ms: i64) -> CindyTurn {
     let mut t = CindyTurn::default();
+    let mut tool_after = false;
     for r in rows_newest_first {
         let text = r["text"].as_str().unwrap_or("");
+        if r["bg"].as_i64() == Some(1) && r["at"].as_i64().map_or(false, |at| at >= leg_start_ms) {
+            t.background = true;
+        }
         match r["role"].as_str().unwrap_or("") {
             "user" => {
                 let p = agent_text::clean_text(text, agent_text::HEADLINE_MAX);
@@ -355,6 +379,21 @@ pub fn read_turn(rows_newest_first: &[Value]) -> CindyTurn {
                 let s = agent_text::clean_text(text, agent_text::HEADLINE_MAX);
                 if !s.is_empty() {
                     t.said = Some(s);
+                    if !tool_after {
+                        let tail = r["tail"].as_str().map(message_tail);
+                        t.asks = agent_text::asks_user(tail.as_deref().unwrap_or(text));
+                    }
+                }
+            }
+            "tool_use" if t.said.is_none() => {
+                tool_after = true;
+                if t.action.is_none() {
+                    let tool = r["tool"].as_str().unwrap_or("");
+                    let input = r["input"]
+                        .as_str()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .unwrap_or(Value::Null);
+                    t.action = Some(agent_text::tool_action(tool, &input));
                 }
             }
             "tool_use" if t.action.is_none() => {
@@ -562,7 +601,13 @@ LIMIT 6;
                 continue;
             }
 
-            let turn = self.read_turn_rows(&db_path, session_id, rewind_filter);
+            // The latest leg of the turn (ms); without the column, the whole turn counts.
+            let leg_start_ms = row["turn_started"]
+                .as_i64()
+                .filter(|v| *v > 0)
+                .map(|v| if v > 10_000_000_000 { v } else { v * 1000 })
+                .unwrap_or(0);
+            let turn = self.read_turn_rows(&db_path, session_id, rewind_filter, leg_start_ms);
             let steps = self.read_steps(&db_path, session_id, rewind_filter);
 
             let (headline, action) = match status {
@@ -623,6 +668,8 @@ LIMIT 6;
                 headline: Some(headline),
                 action: Some(action.unwrap_or_default()),
                 steps,
+                asks: turn.asks.clone().filter(|_| status == AgentStatus::Done),
+                background: status == AgentStatus::Done && turn.background,
                 ..Default::default()
             });
         }
@@ -633,7 +680,7 @@ LIMIT 6;
 
     /// The latest messages of one session, newest first, with tool inputs reduced to the few
     /// fields an action label needs (a `Write` can carry a whole file).
-    fn read_turn_rows(&self, db: &Path, session_id: &str, rewind_filter: &str) -> CindyTurn {
+    fn read_turn_rows(&self, db: &Path, session_id: &str, rewind_filter: &str, leg_start_ms: i64) -> CindyTurn {
         let sid = sql_str(session_id);
         let sql = format!(
             r#"
@@ -652,7 +699,13 @@ SELECT m.role AS role,
     'prompt', substr(json_extract(m.content, '$.input.prompt'), 1, 200),
     'questions', json(json_extract(m.content, '$.input.questions'))
   ) END AS input,
-  CASE WHEN m.role IN ('assistant', 'user', 'ask_user', 'error') THEN substr(m.content, 1, 2000) END AS text
+  CASE WHEN m.role IN ('assistant', 'user', 'ask_user', 'error') THEN substr(m.content, 1, 2000) END AS text,
+  CASE WHEN m.role = 'assistant' AND length(m.content) > 2000 THEN substr(m.content, -3000) END AS tail,
+  CASE WHEN m.role = 'tool_use' AND json_valid(m.content) AND (
+    json_extract(m.content, '$.toolName') IN ('ScheduleWakeup', 'Monitor')
+    OR json_extract(m.content, '$.input.run_in_background') = 1
+  ) AND COALESCE(json_extract(m.content, '$.input.stop'), 0) != 1 THEN 1 ELSE 0 END AS bg,
+  m.created_at AS at
 FROM messages m
 WHERE m.session_id = {sid} {rewind_filter}
   AND m.role IN ('assistant', 'user', 'ask_user', 'error', 'tool_use')
@@ -661,7 +714,7 @@ LIMIT {TURN_LOOKBACK};
 "#
         );
         let rows = query_sqlite_json(db, &sql).unwrap_or_default();
-        read_turn(&rows)
+        read_turn_since(&rows, leg_start_ms)
     }
 
     /// Cindy's checklist for the session (Claude engine `TaskCreate`/`TaskUpdate`/`TodoWrite`,
@@ -995,7 +1048,7 @@ mod tests {
         assert_eq!(ev.event, "working");
         assert_eq!(ev.headline.as_deref(), Some("先说一下进展：读取代码已经看完。"));
         assert!(ev.action.as_deref().unwrap().starts_with("$ cargo test"));
-        assert_eq!(ev.steps, Some(TaskSteps { done: 1, total: 2, current: "改卡片".into() }));
+        assert_eq!(ev.steps, Some(TaskSteps { done: 1, total: 2, current: "改卡片".into(), ..Default::default() }));
         assert!(ev.title.as_deref().unwrap().chars().count() <= agent_text::TITLE_MAX);
 
         // The turn closes: Done, with what it said last.

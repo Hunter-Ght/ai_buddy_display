@@ -364,6 +364,10 @@ pub struct TaskSteps {
     /// The step being worked on (or the next one), empty when everything is done.
     #[serde(default)]
     pub current: String,
+    /// A step is marked in progress: the agent stopped in the middle of its plan. Pending steps
+    /// alone don't count (they are often a backlog for later).
+    #[serde(default)]
+    pub doing: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +388,9 @@ pub struct AgentTask {
     #[serde(default)]
     pub steps: Option<TaskSteps>,
     pub status: AgentStatus,
+    /// How the latest turn ended, see `finish::Outcome` ("" while it runs, or from older saves).
+    #[serde(default)]
+    pub outcome: String,
     pub started_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,

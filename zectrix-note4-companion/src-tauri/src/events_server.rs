@@ -36,6 +36,13 @@ pub struct IncomingAgentEvent {
     pub action: Option<String>,
     #[serde(default)]
     pub steps: Option<TaskSteps>,
+    /// A finished turn whose last reply hands the work back: the sentence that asks (see
+    /// `agent_text::asks_user`). Decides between "完成" and "轮到你了".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
+    /// The turn ended with background work still going (the agent will come back by itself).
+    #[serde(default)]
+    pub background: bool,
     /// Raw hook payload bits (Claude Code / Codex / Antigravity hooks); turned into the three
     /// lines above by `agent_text::enrich_hook_event` and never stored.
     #[serde(default, skip_serializing)]

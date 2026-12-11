@@ -608,7 +608,10 @@ fn board_card(s: &mut String, now: i64, j: &Job, x: f32, y: f32, k: (&str, &str,
             None => format!("已 {}", mins(now - j.t.started_at)),
         },
         Lane::Fresh => format!("新 · 完成 {}", hhmm(end)),
-        _ => format!("完成 {}", hhmm(end)),
+        _ => match super::ink::quiet_end(j.t) {
+            Some(q) => format!("{q} {}", hhmm(end)),
+            None => format!("完成 {}", hhmm(end)),
+        },
     };
     let right = if j.lane == Lane::Running { x + 202.0 } else { x + 220.0 };
     let meta_col = if matches!(j.lane, Lane::NeedsYou | Lane::Failed | Lane::Fresh) { lc } else { muted };
@@ -1123,11 +1126,11 @@ mod tests {
             device: DeviceState { status: DeviceLinkStatus::Connected, ..Default::default() },
             tasks: vec![
                 task("a", "Codex", "重构彩屏渲染", "把翻牌屏、终端和地铁线路改成彩色 800×480 原生动画", "运行 cargo test",
-                    AgentStatus::Working, Some(TaskSteps { done: 2, total: 5, current: "写渲染测试".into() })),
+                    AgentStatus::Working, Some(TaskSteps { done: 2, total: 5, current: "写渲染测试".into(), ..Default::default() })),
                 task("b", "Claude", "整理发布说明", "要不要顺便推送到主分支？", "", AgentStatus::Waiting, None),
                 task("c", "Cindy", "备份音箱固件", "备份已完成并校验通过", "", AgentStatus::Done, None),
                 task("d", "Claude Code", "刷机脚本", "补上刷机前的自动备份", "读取 flash.py",
-                    AgentStatus::Working, Some(TaskSteps { done: 1, total: 4, current: "写备份步骤".into() })),
+                    AgentStatus::Working, Some(TaskSteps { done: 1, total: 4, current: "写备份步骤".into(), ..Default::default() })),
             ],
             active_quotas: vec![q("Codex", 84.0), q("Claude", 23.0), q("Cindy", 8.0)],
             gift_card: GiftCardConfig::default(),
@@ -1178,7 +1181,7 @@ mod gallery_dump {
                 device: DeviceState { status: DeviceLinkStatus::Connected, ..Default::default() },
                 tasks: vec![
                     task("a", "Codex", "重构彩屏渲染", "把三套主题改成彩色原生动画", AgentStatus::Working,
-                        Some(TaskSteps { done: 2, total: 5, current: "写渲染测试".into() })),
+                        Some(TaskSteps { done: 2, total: 5, current: "写渲染测试".into(), ..Default::default() })),
                     task("b", "Claude", "整理发布说明", "要不要顺便推送到主分支？", AgentStatus::Waiting, None),
                     task("c", "Cindy", "备份音箱固件", "备份已完成并校验通过", AgentStatus::Done, None),
                 ],
@@ -1237,7 +1240,10 @@ fn d_meta(now: i64, j: &Job) -> String {
             None => format!("已 {}", mins(now - j.t.started_at)),
         },
         Lane::Fresh => format!("完成 {} · 用了 {}", hhmm(end), mins(end - j.t.started_at)),
-        Lane::Seen => format!("完成 {}", hhmm(end)),
+        Lane::Seen => match super::ink::quiet_end(j.t) {
+            Some(q) => format!("{q} {}", hhmm(end)),
+            None => format!("完成 {}", hhmm(end)),
+        },
     }
 }
 

@@ -510,7 +510,7 @@ abstract class DeckPage extends ScenePage implements Sprite.Painter, JobSheet.Ho
         long end = j.end > 0 ? j.end : j.upd;
         switch (it.lane) {
             case "wait":
-                return "等你 " + FocusPage.mins(now - j.upd);
+                return (j.yourTurn() ? "轮到你 " : "等你 ") + FocusPage.mins(now - j.upd);
             case "fail":
                 return "出错 " + hhmm(end);
             case "run":
@@ -521,7 +521,7 @@ abstract class DeckPage extends ScenePage implements Sprite.Painter, JobSheet.Ho
                 return "完成 " + hhmm(end) + (chg != null ? " · " + chg : " · 用了 " + FocusPage.mins(Math.max(0L, end - j.start)));
             }
             default:
-                return "完成 " + hhmm(end);
+                return (j.quietEnd() != null ? j.quietEnd() + " " : "完成 ") + hhmm(end);
         }
     }
 
@@ -667,6 +667,11 @@ abstract class DeckPage extends ScenePage implements Sprite.Painter, JobSheet.Ho
     /** Agent dot + who, left; status pill, right. Returns nothing. */
     protected void paintWhoRow(Canvas c, Item it, float x, float baseline, float w, float size) {
         String lbl = laneLabel(it.lane);
+        if (it.job != null && it.job.yourTurn() && "wait".equals(it.lane)) {
+            lbl = "轮到你了";
+        } else if (it.job != null && it.job.quietEnd() != null && "seen".equals(it.lane)) {
+            lbl = it.job.quietEnd();
+        }
         int lc = laneColor(it.lane);
         setText(size - 1f, BOLD, lc);
         float pillW = text.measureText(lbl) + 20f;

@@ -217,6 +217,12 @@ final class Scene {
         String state = "idle";
         /** wait, fail, fresh, run or seen. */
         String lane = "seen";
+        /**
+         * How its turn ended (the Mac's finish rule): "done" a real finish, "reply" a quick answer,
+         * "paused" stopped halfway through its checklist, "turn" its reply hands the work back to
+         * you, "bg" background work still going; "" while running or from an older Mac.
+         */
+        String fin = "";
         long start;
         long upd;
         long end = -1L;
@@ -224,6 +230,25 @@ final class Scene {
         int chgFiles = -1;
         int chgAdd;
         int chgDel;
+
+        /** Its reply hands the work back to you: "轮到你了", not a question tool or an approval. */
+        boolean yourTurn() {
+            return "turn".equals(fin);
+        }
+
+        /**
+         * What a finished job says when it wasn't a real finish: "已回复" for a quick answer,
+         * "停在 3/5" when it stopped halfway. Null for a real finish (it says 完成).
+         */
+        String quietEnd() {
+            if ("reply".equals(fin)) {
+                return "已回复";
+            }
+            if ("paused".equals(fin)) {
+                return stepTotal > 0 ? "停在 " + Math.min(stepDone, stepTotal) + "/" + stepTotal : "停在中途";
+            }
+            return null;
+        }
 
         /** Running with no news this long counts as quiet (a long build, or stuck). */
         static final long QUIET_SECS = 10L * 60L;
@@ -403,6 +428,7 @@ final class Scene {
             }
             job.state = j.optString("state", "idle");
             job.lane = j.optString("lane", "seen");
+            job.fin = j.optString("fin", "");
             job.start = j.optLong("start");
             job.upd = j.optLong("upd");
             job.end = j.isNull("end") ? -1L : j.optLong("end", -1L);

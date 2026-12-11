@@ -598,7 +598,9 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         c.jobId = j.id;
         c.c1 = accent();
         c.c2 = accentDeep();
-        c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + " 在等你";
+        String who = j.who().toUpperCase(java.util.Locale.ROOT);
+        // "轮到你了" leads: a long project name must not cut it off.
+        c.tag = j.yourTurn() ? "轮到你了 · " + who : who + " 在等你";
         jobLines(c, j, "已等 " + mins(nowSec - j.upd));
         c.actorState = "waiting";
         c.spriteState = "waiting";
@@ -671,7 +673,8 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
             c.c1 = dark ? 0xFF3A465C : 0xFF9AA8C0;
             c.c2 = dark ? 0xFF263042 : 0xFF6D7C98;
             boolean err = "error".equals(j.state);
-            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + (err ? " · 已看过" : " · 已完成");
+            String quiet = j.quietEnd();
+            c.tag = j.who().toUpperCase(java.util.Locale.ROOT) + (err ? " · 已看过" : " · " + (quiet != null ? quiet : "已完成"));
             long end = j.end > 0 ? j.end : j.upd;
             jobLines(c, j, (end > 0 ? hhmm(end) + " " : "") + (err ? "出过错" : "用了 " + mins(end - j.start)));
             c.actorState = "idle";
@@ -1369,7 +1372,7 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
 
     private String rowLabel(Scene.Job j, long nowSec) {
         if ("wait".equals(j.lane)) {
-            return "等你";
+            return j.yourTurn() ? "轮到你" : "等你";
         } else if ("fail".equals(j.lane)) {
             return "出错";
         } else if ("fresh".equals(j.lane)) {
@@ -1377,7 +1380,8 @@ final class FocusPage extends ScenePage implements CharacterActor.Listener, Spri
         } else if ("run".equals(j.lane)) {
             return mins(nowSec - j.start);
         }
-        return "error".equals(j.state) ? "已看过" : "已完成";
+        String quiet = j.quietEnd();
+        return "error".equals(j.state) ? "已看过" : quiet != null ? quiet : "已完成";
     }
 
     private int rowColor(Scene.Job j) {
